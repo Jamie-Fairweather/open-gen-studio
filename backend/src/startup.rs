@@ -3,10 +3,11 @@
 //! dialog instead of crashing with no window and no message.
 
 use crate::app_paths;
+use crate::commands::AppState;
 use crate::db::Db;
 use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, WebviewWindowBuilder};
 
 const RETRY: &str = "Retry";
 const USE_DEFAULT: &str = "Use default folder";
@@ -25,9 +26,10 @@ pub(crate) enum Recovery {
     Quit,
 }
 
-/// Resolve the library folder and open (and upgrade) its database.
-fn open_library(locator: &Path) -> Result<(PathBuf, Db), String> {
-    let dir = app_paths::startup_data_dir(locator)?;
+/// Resolve the library folder and open (and upgrade) its database. `default_root` is the
+/// default library folder ([`app_paths::preferred_default_root`]).
+fn open_library(locator: &Path, default_root: &Path) -> Result<(PathBuf, Db), String> {
+    let dir = app_paths::startup_data_dir(locator, default_root)?;
     let db = Db::open(&dir).map_err(|e| {
         format!(
             "Open Gen Studio couldn't open the library database in\n{}\n\n{e}",
@@ -41,6 +43,7 @@ fn open_library(locator: &Path) -> Result<(PathBuf, Db), String> {
 /// Returns `None` when the user chooses to quit.
 fn open_library_with_recovery(
     locator: &Path,
+    default_root: &Path,
     mut ask: impl FnMut(&str) -> Recovery,
 ) -> Option<(PathBuf, Db)> {
     // An error from applying the last choice (e.g. can't create the default folder)
@@ -49,7 +52,7 @@ fn open_library_with_recovery(
     loop {
         let error = match pending.take() {
             Some(e) => e,
-            None => match open_library(locator) {
+            None => match open_library(locator, default_root) {
                 Ok(opened) => return Some(opened),
                 Err(e) => e,
             },
@@ -142,9 +145,7 @@ pub(crate) fn exit_if_unsupported_platform(app: &AppHandle) {
         return;
     };
     show_fatal(&message);
-    log::logger().flush();
-    app.cleanup_before_exit();
-    std::process::exit(1);
+    quit(app);
 }
 
 /// Open the library for `setup`, showing the recovery dialog on failure.
@@ -152,7 +153,11 @@ pub(crate) fn exit_if_unsupported_platform(app: &AppHandle) {
 /// crash `setup` with no message.
 pub(crate) fn open_library_or_exit(app: &AppHandle) -> (PathBuf, Db) {
     let opened = match app_paths::locator_dir(app) {
-        Ok(locator) => open_library_with_recovery(&locator, |e| ask_native(&locator, e)),
+        Ok(locator) => {
+            // The recovery choices only rewrite the pointer, so the default stays put.
+            let default_root = app_paths::preferred_default_root(&locator);
+            open_library_with_recovery(&locator, &default_root, |e| ask_native(&locator, e))
+        }
         Err(e) => {
             show_fatal(&format!(
                 "Open Gen Studio couldn't find your user data folder.\n\n{e}"
@@ -162,22 +167,64 @@ pub(crate) fn open_library_or_exit(app: &AppHandle) -> (PathBuf, Db) {
     };
     match opened {
         Some(opened) => opened,
-        None => {
-            log::logger().flush();
-            app.cleanup_before_exit();
-            std::process::exit(1);
-        }
+        None => quit(app),
     }
 }
 
+/// Close the app now, with the log written out.
+fn quit(app: &AppHandle) -> ! {
+    log::logger().flush();
+    app.cleanup_before_exit();
+    std::process::exit(1);
+}
+
+/// Label of the app's one window (`tauri.conf.json`).
+pub(crate) const MAIN_WINDOW: &str = "main";
+
+/// Create the main window and show it. `setup` calls this last, once the library is open
+/// and [`AppState`] is managed.
+///
+/// The window is `"create": false` in `tauri.conf.json`, so Tauri doesn't make it before
+/// `setup` runs, and until this runs there is no webview: nothing can call a command, so no
+/// command can reach for `AppState` before it exists. Before, the webview loaded while the
+/// library recovery dialog was up; the dialog let the webview's calls through, and commands
+/// asking for the missing state panicked inside a WebView2 callback, which aborted the app.
+pub(crate) fn open_main_window(app: &AppHandle) {
+    if let Err(e) = build_main_window(app) {
+        show_fatal(&format!("Open Gen Studio couldn't open its window.\n\n{e}"));
+        quit(app);
+    }
+}
+
+/// [`open_main_window`] without the error dialog.
+fn build_main_window(app: &AppHandle) -> Result<(), String> {
+    if app.try_state::<AppState>().is_none() {
+        return Err("The window was opened before the library.".into());
+    }
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == MAIN_WINDOW)
+        .ok_or("The app's settings have no main window.")?;
+    let window = WebviewWindowBuilder::from_config(app, config)
+        .and_then(|builder| builder.build())
+        .map_err(|e| e.to_string())?;
+    // The window starts `visible: false` (splash). Fresh installs (Store cert) have no
+    // window-state file: without an explicit show the process looks crashed.
+    let _ = window.show();
+    Ok(())
+}
+
 /// Second launch: bring the running window forward. While startup is still
-/// running (or its error dialog is up) the window stays hidden; that dialog is
+/// running (or its error dialog is up) there is no window yet; that dialog is
 /// what the user needs to see.
 pub(crate) fn focus_existing_window(app: &AppHandle) {
-    if app.try_state::<crate::commands::AppState>().is_none() {
+    if app.try_state::<AppState>().is_none() {
         return;
     }
-    if let Some(win) = app.get_webview_window("main") {
+    if let Some(win) = app.get_webview_window(MAIN_WINDOW) {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
@@ -210,6 +257,47 @@ mod tests {
     }
 
     #[test]
+    fn tauri_creates_no_window_before_setup() {
+        // Tauri builds every window with `create: true` (the default) before `setup` runs,
+        // so its webview could call commands while the library recovery dialog is up, before
+        // `AppState` exists. `open_main_window` builds the window once the library is open.
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let windows = conf["app"]["windows"].as_array().expect("windows");
+        for window in windows {
+            assert_eq!(window["create"], false, "{window}");
+        }
+        assert!(
+            windows.iter().any(|w| w["label"] == MAIN_WINDOW),
+            "open_main_window looks the window up by its label"
+        );
+    }
+
+    #[test]
+    fn missing_default_library_starts_fresh_without_asking() {
+        // The library was the default (`%LOCALAPPDATA%\Open Gen Studio`) and was deleted
+        // to start over, while `data-root.json` still names it.
+        let base = tmp("fresh");
+        let loc = base.join("Roaming").join(app_paths::APP_DATA_FOLDER);
+        let default_root = base.join("Local").join(app_paths::APP_DATA_FOLDER);
+        fs::create_dir_all(&loc).unwrap();
+        fs::create_dir_all(&default_root).unwrap();
+        choose(&loc, &default_root);
+        fs::remove_dir_all(&default_root).unwrap();
+
+        let opened = open_library_with_recovery(&loc, &default_root, |e| panic!("asked: {e}"));
+        let (dir, db) = opened.expect("opens a new library");
+        drop(db);
+        assert_eq!(dir, default_root);
+        assert!(default_root.join("open-gen-studio.db").is_file());
+        assert!(
+            !app_paths::storage_chosen(&loc),
+            "first run asks where to keep the library again"
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn only_windows_runs_and_others_get_a_plain_message() {
         assert_eq!(unsupported_platform_message("windows"), None);
         for os in ["macos", "linux"] {
@@ -221,7 +309,7 @@ mod tests {
     #[test]
     fn opens_without_asking_when_healthy() {
         let loc = tmp("healthy");
-        let opened = open_library_with_recovery(&loc, |e| panic!("asked: {e}"));
+        let opened = open_library_with_recovery(&loc, &loc, |e| panic!("asked: {e}"));
         let (dir, db) = opened.expect("opens");
         drop(db);
         assert_eq!(dir, loc);
@@ -235,7 +323,7 @@ mod tests {
         choose(&loc, &gone);
         fs::remove_dir_all(&gone).unwrap();
         let mut asked = Vec::new();
-        let opened = open_library_with_recovery(&loc, |e| {
+        let opened = open_library_with_recovery(&loc, &loc, |e| {
             asked.push(e.to_string());
             Recovery::Quit
         });
@@ -256,7 +344,7 @@ mod tests {
         let drive = tmp("retry-drive");
         choose(&loc, &drive);
         fs::remove_dir_all(&drive).unwrap();
-        let opened = open_library_with_recovery(&loc, |_| {
+        let opened = open_library_with_recovery(&loc, &loc, |_| {
             // "Plug the drive back in", then Retry.
             fs::create_dir_all(&drive).unwrap();
             Recovery::Retry
@@ -274,7 +362,7 @@ mod tests {
         let gone = tmp("default-gone");
         choose(&loc, &gone);
         fs::remove_dir_all(&gone).unwrap();
-        let opened = open_library_with_recovery(&loc, |_| Recovery::UseDefault);
+        let opened = open_library_with_recovery(&loc, &loc, |_| Recovery::UseDefault);
         let (dir, db) = opened.expect("opens default");
         drop(db);
         assert_eq!(dir, app_paths::preferred_default_root(&loc));
@@ -293,7 +381,7 @@ mod tests {
             Recovery::UseFolder(gone.clone()),
         ];
         let mut asked = Vec::new();
-        let opened = open_library_with_recovery(&loc, |e| {
+        let opened = open_library_with_recovery(&loc, &loc, |e| {
             asked.push(e.to_string());
             answers.pop().unwrap()
         });
@@ -313,7 +401,7 @@ mod tests {
             conn.pragma_update(None, "user_version", 999).unwrap();
         }
         let mut asked = Vec::new();
-        let opened = open_library_with_recovery(&loc, |e| {
+        let opened = open_library_with_recovery(&loc, &loc, |e| {
             asked.push(e.to_string());
             Recovery::Quit
         });

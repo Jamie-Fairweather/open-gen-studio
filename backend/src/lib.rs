@@ -8,6 +8,7 @@ mod authenticode;
 mod blueprints;
 mod catalog_license;
 mod comfy;
+mod command_guard;
 mod commands;
 mod control_models;
 mod db;
@@ -102,7 +103,9 @@ fn shutdown_comfy(app: &tauri::AppHandle) {
 /// End a ComfyUI an earlier session left running (one the Job Object couldn't cover), so it
 /// stops holding VRAM before anything starts a new one.
 fn kill_leftover_comfy(app: &tauri::AppHandle) {
-    let state = app.state::<AppState>();
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
     let install = state.db.lock().ok().and_then(|db| {
         db.get_runtime_by_engine(comfy::ENGINE)
             .ok()
@@ -177,7 +180,10 @@ pub fn run() {
     }
 
     tauri_builder
-        .invoke_handler(builder.invoke_handler())
+        // A command that panics must not abort the app from inside a WebView2 callback.
+        .invoke_handler(command_guard::catch_command_panics(
+            builder.invoke_handler(),
+        ))
         .setup(move |app| {
             builder.mount_events(app);
 
@@ -249,7 +255,9 @@ pub fn run() {
                 if !app_paths::storage_chosen(&locator) {
                     return;
                 }
-                let state = handle.state::<AppState>();
+                let Some(state) = handle.try_state::<AppState>() else {
+                    return;
+                };
                 match commands::launch_install_action(&handle, &state) {
                     Ok(commands::LaunchInstall::Nothing) => {}
                     Ok(commands::LaunchInstall::Update) => {
@@ -265,11 +273,9 @@ pub fn run() {
                 }
             });
 
-            // Window starts `visible: false` (splash). Fresh installs (Store cert) have no
-            // window-state file — without an explicit show the process looks crashed.
-            if let Some(win) = app.get_webview_window("main") {
-                let _ = win.show();
-            }
+            // Last: the window (`create: false` in tauri.conf) only exists once the library is
+            // open and `AppState` is managed, so no command can run before either.
+            startup::open_main_window(app.handle());
 
             Ok(())
         })

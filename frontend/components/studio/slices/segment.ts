@@ -212,6 +212,9 @@ export const createSegmentSlice: StateCreator<
       set({ selectMask: claimed })
       const early = unclaimed.get(jobId)
       unclaimed.delete(jobId)
+      // Anything else held is from a job the editor gave up on: nothing claims it now.
+      for (const stale of unclaimed.values()) dropMask(stale)
+      unclaimed.clear()
       if (early) apply(claimed, early)
     },
 

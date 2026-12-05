@@ -42,7 +42,7 @@ import type { JobProgress } from "@/lib/host"
 import { notifyHostError } from "@/lib/host-error"
 import { notify, notifyInfo } from "@/lib/notify"
 import { createTestStudioStore } from "@/test/create-test-store"
-import { makeControlModel, makeGalleryItem } from "@/test/fixtures"
+import { makeControlModel, makeGalleryItem, makeJob } from "@/test/fixtures"
 
 const MODEL = makeControlModel({
   id: "wevisone-vl-4b",
@@ -214,6 +214,37 @@ describe("Select by name", () => {
     await asked
     expect(host.cancelJob).toHaveBeenCalledWith("sel9")
     expect(store.getState().selectMask).toBeNull()
+  })
+
+  it("lets go of a given-up job's mask that arrived while the next request was on its way", async () => {
+    const store = editorStore()
+    // The first select is cancelled once it has its job.
+    host.selectMaskByName.mockResolvedValueOnce(
+      makeJob({ id: "old", kind: "select-mask" })
+    )
+    await store.getState().handleSelectByName("the dog")
+    store.getState().resetSelectByName()
+
+    let answer: (job: { id: string }) => void = () => {}
+    host.selectMaskByName.mockImplementationOnce(
+      () => new Promise((resolve) => (answer = resolve as never))
+    )
+    const asked = store.getState().handleSelectByName("the cat")
+    // The old job finished anyway before the new request answered.
+    store.getState().handleSelectMaskProgress(
+      progress({
+        jobId: "old",
+        stage: "done",
+        maskPath: "C:/data/prompt-tools/upload_old.png",
+      })
+    )
+    answer({ id: "new" })
+    await asked
+    expect(store.getState().selectMask?.jobId).toBe("new")
+    expect(store.getState().selectedMask).toBeNull()
+    expect(host.discardTempToolImage).toHaveBeenCalledWith(
+      "C:/data/prompt-tools/upload_old.png"
+    )
   })
 
   it("drops what it found when the start image changes", async () => {

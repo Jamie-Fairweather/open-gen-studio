@@ -17,7 +17,7 @@ Practical how-tos for extending Open Gen Studio. Product words: [`CONTEXT.md`](.
 
 ## Quality gates
 
-CI ([`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)) runs on `windows-latest` for every push and pull request to `dev` and `main`: `bun run check`, `bun run test`, `bun run test:rust` and `bun run ipc:check`. It has no release or publish jobs. Merge a PR only when its run is green.
+CI ([`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)) runs on `windows-latest` for every push and pull request to `dev` and `main`: `bun run check`, `bun run test`, `bun run test:rust` and `bun run ipc:check`. It builds and publishes nothing (releases come from the separate [release workflow](../../.github/workflows/release.yml), see [Releases and version bumps](./release-version.md)). Merge a PR only when its run is green.
 
 Run the same gates locally before a large change (or anytime you want a full local gate):
 

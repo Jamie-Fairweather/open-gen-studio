@@ -84,7 +84,7 @@ sevenz-rust2 = "0.21"
 # folder) on the startup recovery dialog. Windows needs comctl32 v6 for that, which
 # build.rs embeds in every linked target.
 rfd = { version = "0.15", features = ["common-controls-v6"] }
-tungstenite = { version = "0.26", default-features = false, features = ["handshake"] }
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 arboard = "3"
 # Roaming / local app data folders for the "Remove all app data" clean-up, which runs

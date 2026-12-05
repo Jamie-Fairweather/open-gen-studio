@@ -12,6 +12,7 @@ import {
   DialogPanel,
   DialogPopup,
   DialogTitle,
+  type DialogPortalContainer,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { explainError } from "@/lib/explain-error"
@@ -30,6 +31,8 @@ export type TokenDialogProps = {
   tokenLabel: string
   tokenPlaceholder: string
   footerHint: ReactNode
+  /** Portal into this element instead of the body (inside a full-screen cover). */
+  container?: DialogPortalContainer
 }
 
 /**
@@ -41,11 +44,16 @@ export type TokenDialogProps = {
 export function TokenDialog({
   open,
   onOpenChange,
+  container,
   ...content
 }: TokenDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogPopup className="max-w-md" showCloseButton>
+      <DialogPopup
+        className="max-w-md"
+        showCloseButton
+        portalProps={{ container }}
+      >
         <TokenDialogContent {...content} />
       </DialogPopup>
     </Dialog>
@@ -61,7 +69,7 @@ function TokenDialogContent({
   tokenLabel,
   tokenPlaceholder,
   footerHint,
-}: Omit<TokenDialogProps, "open" | "onOpenChange">) {
+}: Omit<TokenDialogProps, "open" | "onOpenChange" | "container">) {
   const [token, setToken] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)

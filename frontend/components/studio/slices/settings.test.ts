@@ -428,6 +428,90 @@ describe("gated model access (INSTALL-12)", () => {
   })
 })
 
+describe("passInstallGates (setup)", () => {
+  const flux = { kind: "blueprint", id: "flux" } as const
+
+  it("waits through the token dialog, then the terms dialog, and never queues", async () => {
+    const store = storeWithCatalog()
+    access = "termsNotAccepted"
+    let result: boolean | null = null
+    const passed = store
+      .getState()
+      .passInstallGates(flux)
+      .then((ok) => (result = ok))
+
+    await vi.waitFor(() =>
+      expect(store.getState().hfTokenDialogOpen).toBe(true)
+    )
+    await store.getState().handleHfTokenDialogConfirm("hf_new")
+    expect(store.getState()).toMatchObject({
+      hfTokenDialogOpen: false,
+      gatedModelDialogOpen: true,
+      gatedModelRepos: [
+        expect.objectContaining({ id: "black-forest-labs/FLUX.1-dev" }),
+      ],
+    })
+    expect(result).toBeNull()
+
+    // "I've accepted" re-checks with Hugging Face, which now lets the account in.
+    access = "granted"
+    await store.getState().handleGatedModelDialogConfirm()
+    await passed
+    expect(result).toBe(true)
+    expect(store.getState()).toMatchObject({
+      gatedModelDialogOpen: false,
+      pendingInstall: null,
+    })
+    // Setup queues the download itself, once ComfyUI is installed.
+    expect(queued()).toEqual([])
+  })
+
+  it("resolves false when the user cancels a dialog", async () => {
+    const store = storeWithCatalog()
+    const passed = store.getState().passInstallGates(flux)
+    await vi.waitFor(() =>
+      expect(store.getState().hfTokenDialogOpen).toBe(true)
+    )
+    store.getState().dismissInstallGate()
+    await expect(passed).resolves.toBe(false)
+    expect(queued()).toEqual([])
+  })
+
+  it("resolves true at once when the token and terms are already in place", async () => {
+    tokens = makeProviderTokenStatus({ huggingface: true })
+    const store = storeWithCatalog()
+    await expect(store.getState().passInstallGates(flux)).resolves.toBe(true)
+    expect(store.getState().hfTokenDialogOpen).toBe(false)
+    expect(store.getState().gatedModelDialogOpen).toBe(false)
+    expect(queued()).toEqual([])
+  })
+
+  it("resolves false when the check fails", async () => {
+    const store = storeWithCatalog()
+    host.providerTokenStatus.mockRejectedValueOnce(new Error("tok"))
+    await expect(store.getState().passInstallGates(flux)).resolves.toBe(false)
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("tok"),
+      "Couldn't check what this Blueprint needs"
+    )
+  })
+
+  it("ends setup's wait when another install's gate replaces it, and queues that one", async () => {
+    const store = storeWithCatalog()
+    const passed = store.getState().passInstallGates(flux)
+    await vi.waitFor(() =>
+      expect(store.getState().hfTokenDialogOpen).toBe(true)
+    )
+    // A gate for another row replaces setup's wait, which then counts as cancelled.
+    await store.getState().handleInstallBlueprint("mixed")
+    await expect(passed).resolves.toBe(false)
+    expect(store.getState().pendingInstall).toMatchObject({ id: "mixed" })
+    await store.getState().handleHfTokenDialogConfirm("hf_new")
+    await store.getState().handleCivitaiTokenDialogConfirm("civ_new")
+    expect(queued()).toEqual([{ kind: "blueprint", id: "mixed" }])
+  })
+})
+
 describe("Settings token fields", () => {
   it("keeps env-var and credential-store-error status for Settings", async () => {
     const store = createTestStudioStore()

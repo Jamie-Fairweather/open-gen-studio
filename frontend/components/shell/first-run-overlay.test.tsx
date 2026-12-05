@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import type React from "react"
-import { act, render, screen, waitFor } from "@testing-library/react"
+import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { Blueprint, DownloadSpec } from "@/lib/host"
@@ -110,6 +110,11 @@ const store = vi.hoisted(() => ({
   }),
   setGpuVendorDialogOpen: vi.fn(),
   setFirstRunCoverReady: vi.fn(),
+  // Same contract as the real store: true once the token / licence dialogs are done,
+  // false on cancel.
+  passInstallGates: vi.fn<
+    (row: { kind: "blueprint"; id: string }) => Promise<boolean>
+  >(async () => true),
 }))
 
 const host = await vi.hoisted(async () => {
@@ -257,6 +262,7 @@ describe("FirstRunOverlay", () => {
       history: [],
     })
     store.handleInstallComfy.mockResolvedValue(undefined)
+    store.passInstallGates.mockResolvedValue(true)
     store.requestBlueprintInstall.mockResolvedValue({
       ok: true,
       status: "queued",
@@ -715,7 +721,7 @@ describe("FirstRunOverlay", () => {
     expect(getDataDirMoveActive()).toBe(false)
   })
 
-  it("goes from Blueprint straight to Install, never asking for a Hugging Face token", async () => {
+  it("goes from a pick that needs no account straight to Install, no token asked", async () => {
     const user = userEvent.setup()
     render(<FirstRunOverlay />)
 
@@ -736,6 +742,7 @@ describe("FirstRunOverlay", () => {
 
     expect(await screen.findByText("Installing")).toBeInTheDocument()
     expect(screen.queryByText(/Hugging Face/)).toBeNull()
+    expect(store.passInstallGates).not.toHaveBeenCalled()
     expect(host.setSetting).toHaveBeenCalledWith(
       "ui_first_run_v1",
       JSON.stringify({
@@ -744,6 +751,141 @@ describe("FirstRunOverlay", () => {
         specsBypassed: false,
       })
     )
+  })
+
+  describe("recommended picks and the account step", () => {
+    /** The three featured picks (FLUX 3 Klein and Krea 2 need a token) plus another. */
+    function useFeaturedPicks(fluxVramGb: number | null = null) {
+      const [krea, other] = store.blueprints
+      store.blueprints = [
+        { ...krea!, id: "z-image-turbo", name: "Z-Image Turbo" },
+        { ...krea!, requiresHfToken: true },
+        {
+          ...krea!,
+          id: "flux3-image-klein",
+          name: "FLUX 3 Image Klein",
+          requiresHfToken: true,
+          minimumVramGb: fluxVramGb,
+        },
+        other!,
+      ]
+    }
+
+    function cardNamed(name: string) {
+      return screen.getByText(name).closest("button")!
+    }
+
+    it("lists FLUX 3 Image Klein, Krea 2 Turbo and Z-Image Turbo in order, FLUX 3 picked", async () => {
+      useFeaturedPicks()
+      render(<FirstRunOverlay />)
+      const recommended = (await screen.findByText("Recommended")).closest(
+        "section"
+      )!
+      const names = Array.from(recommended.querySelectorAll("button")).map(
+        (b) => b.querySelector(".font-medium")?.textContent
+      )
+      expect(names).toEqual([
+        "FLUX 3 Image Klein",
+        "Krea 2 Turbo",
+        "Z-Image Turbo",
+      ])
+      expect(cardNamed("FLUX 3 Image Klein")).toHaveAttribute(
+        "aria-pressed",
+        "true"
+      )
+      // Token-needing picks are shown, with a note saying what they need.
+      expect(
+        within(cardNamed("FLUX 3 Image Klein")).getByText(
+          "Needs a free Hugging Face account"
+        )
+      ).toBeInTheDocument()
+      expect(
+        within(cardNamed("Z-Image Turbo")).queryByText(/Needs a free/)
+      ).toBeNull()
+    })
+
+    it("picks the first featured Blueprint that fits when FLUX 3 Image Klein doesn't", async () => {
+      // 12 GB detected; FLUX 3 Klein needs 16 GB here.
+      useFeaturedPicks(16)
+      render(<FirstRunOverlay />)
+      await screen.findByText("Recommended")
+      expect(cardNamed("Krea 2 Turbo")).toHaveAttribute("aria-pressed", "true")
+      expect(cardNamed("FLUX 3 Image Klein")).toHaveAttribute(
+        "aria-pressed",
+        "false"
+      )
+    })
+
+    it("runs the token and licence dialogs before Install for a pick that needs an account", async () => {
+      const user = userEvent.setup()
+      useFeaturedPicks()
+      let finishGates: (passed: boolean) => void = () => {}
+      store.passInstallGates.mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            finishGates = resolve
+          })
+      )
+      render(<FirstRunOverlay />)
+      await waitForEnabled("Continue")
+      await user.click(screen.getByRole("button", { name: "Continue" }))
+
+      expect(store.passInstallGates).toHaveBeenCalledWith({
+        kind: "blueprint",
+        id: "flux3-image-klein",
+      })
+      // Still on the picks while the dialogs are open: nothing installs yet.
+      expect(screen.getByRole("button", { name: "Checking…" })).toBeDisabled()
+      expect(screen.getByText("Setup · Blueprint")).toBeInTheDocument()
+      expect(host.setSetting).not.toHaveBeenCalledWith(
+        "ui_first_run_v1",
+        expect.stringContaining('"install"')
+      )
+
+      await act(async () => finishGates(true))
+      expect(await screen.findByText("Installing")).toBeInTheDocument()
+      expect(host.setSetting).toHaveBeenCalledWith(
+        "ui_first_run_v1",
+        JSON.stringify({
+          step: "install",
+          blueprintId: "flux3-image-klein",
+          specsBypassed: false,
+        })
+      )
+    })
+
+    it("goes back to the picks on cancel, suggesting Z-Image Turbo, which needs no dialogs", async () => {
+      const user = userEvent.setup()
+      useFeaturedPicks()
+      store.passInstallGates.mockResolvedValueOnce(false)
+      render(<FirstRunOverlay />)
+      await waitForEnabled("Continue")
+      await user.click(screen.getByRole("button", { name: "Continue" }))
+
+      expect(
+        await screen.findByText("No Hugging Face account?")
+      ).toBeInTheDocument()
+      expect(screen.getByText("Setup · Blueprint")).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled()
+
+      await user.click(
+        screen.getByRole("button", { name: "Use Z-Image Turbo" })
+      )
+      expect(cardNamed("Z-Image Turbo")).toHaveAttribute("aria-pressed", "true")
+      expect(screen.queryByText("No Hugging Face account?")).toBeNull()
+      await user.click(screen.getByRole("button", { name: "Continue" }))
+
+      expect(await screen.findByText("Installing")).toBeInTheDocument()
+      expect(store.passInstallGates).toHaveBeenCalledTimes(1)
+      expect(host.setSetting).toHaveBeenCalledWith(
+        "ui_first_run_v1",
+        JSON.stringify({
+          step: "install",
+          blueprintId: "z-image-turbo",
+          specsBypassed: false,
+        })
+      )
+    })
   })
 
   it("starts the ComfyUI download on the Blueprint step, before Install", async () => {

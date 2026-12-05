@@ -4,7 +4,7 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "dev": "next dev frontend",
+    "dev": "next dev frontend -H 127.0.0.1",
     "build": "bun scripts/build-frontend.mjs",
     "desktop": "tauri dev",
     "desktop:build": "tauri build",

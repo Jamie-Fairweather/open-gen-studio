@@ -30,10 +30,12 @@ Set it for every `cargo` and `bun run` command that builds Rust (`desktop`, `che
 ## Start
 
 ```bash
-bun run desktop          # Tauri shell + Next on http://localhost:3000
+bun run desktop          # Tauri shell + Next on http://127.0.0.1:3000
 ```
 
 `desktop` is the normal day-to-day path: Rust host (downloads, SQLite, Comfy supervision, IPC) plus the React UI. The main supported path is **Windows + NVIDIA** (official ComfyUI Windows Portable). `bun run dev` serves only the frontend in a browser, for UI work without the host.
+
+**The dev server listens on 127.0.0.1 only.** `bun run dev` passes `-H 127.0.0.1`, so other machines on your network can't reach `next dev` (Next's own default is every network interface), and `devUrl` in `backend/tauri.conf.json` points the Tauri window at the same address. Keep the two in step; `scripts/dev-server.test.mjs` checks they agree. This doesn't stop a website open in your browser from reaching the dev server while it runs; only a Next upgrade fixes that kind of advisory.
 
 **Dev builds optimise dependencies.** `backend/Cargo.toml` sets `[profile.dev.package."*"] opt-level = 3`, so every dependency is built optimised in dev builds and tests too, while the app crate itself keeps the dev default and still rebuilds quickly. Without it, LZMA decoding and SHA-256 run 20–50x slower in `tauri dev`: checking the 2 GB ComfyUI archive took about a minute, Extract took hours and checking a 12 GB model after its download about 5 minutes. The cost is a longer first dev build (and one after `cargo clean` or a dependency update), since the dependencies are compiled with optimisations once.
 

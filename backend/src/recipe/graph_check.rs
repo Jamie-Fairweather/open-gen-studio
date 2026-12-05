@@ -88,7 +88,7 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
                 ("clip_vision", CLIP_VISION),
             ],
         ),
-        "CLIPSetLastLayer" => spec(&[CLIP], &[("clip", CLIP)]),
+        "CLIPSetLastLayer" | "T5TokenizerOptions" => spec(&[CLIP], &[("clip", CLIP)]),
         // Conditioning.
         "CLIPTextEncode" => spec(&[CONDITIONING], &[("clip", CLIP)]),
         "ConditioningZeroOut" | "FluxGuidance" => {

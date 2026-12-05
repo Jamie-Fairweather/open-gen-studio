@@ -329,6 +329,104 @@ fn qwen_image_is_2512_with_the_template_settings_and_card_negative() {
     assert_eq!(graph[latent]["inputs"]["width"], 1024);
 }
 
+#[test]
+fn chroma_is_chroma1_hd_fp8mixed_with_the_shared_t5_and_template_graph() {
+    // T06: the id stays `chroma` so installs, saved settings and images keep working.
+    let manifest = load("chroma");
+    assert_eq!(manifest.name, "Chroma1-HD");
+    assert_eq!(manifest.minimum_vram_gb, Some(12));
+    let role = |role: &str| {
+        manifest
+            .models
+            .iter()
+            .find(|m| m.role == role)
+            .unwrap_or_else(|| panic!("{role}"))
+    };
+    let unet = role("unet");
+    assert_eq!(unet.filename, "Chroma1-HD-fp8mixed.safetensors");
+    assert_eq!(
+        unet.url,
+        "https://huggingface.co/Comfy-Org/Chroma1-HD/resolve/595f6c4194ea076c87f2d88f753f331edc221644/split_files/diffusion_models/Chroma1-HD-fp8mixed.safetensors"
+    );
+    assert!(unet
+        .sha256
+        .as_deref()
+        .unwrap_or_default()
+        .starts_with("a2928ca6"));
+
+    // The fp8 T5 comes from exactly where the Flux.1 Blueprints get it, so a Flux user
+    // already has it.
+    let t5 = role("text_encoder");
+    let flux_t5 = load("flux-dev")
+        .models
+        .into_iter()
+        .find(|m| m.filename == "t5xxl_fp8_e4m3fn_scaled.safetensors")
+        .expect("Flux.1 Dev ships the fp8 T5");
+    assert_eq!(t5.filename, flux_t5.filename);
+    assert_eq!(t5.path, flux_t5.path);
+    assert_eq!((&t5.url, &t5.sha256), (&flux_t5.url, &flux_t5.sha256));
+    assert_eq!(role("vae").filename, "ae.safetensors");
+    // A Chroma Blueprint made in the Creator starts from the same T5.
+    let slot = arch_profile(RecipeArch::Chroma)
+        .slots
+        .iter()
+        .find(|s| s.role == "text_encoder")
+        .expect("text_encoder slot");
+    assert_eq!(slot.default_url, Some(t5.url.as_str()));
+
+    // What the Studio sends untouched is the image_chroma_text_to_image template:
+    // EmptySD3LatentImage 1024x1024, ModelSamplingAuraFlow 1, CLIPLoader type `chroma`
+    // through T5TokenizerOptions(0, 0) into both prompts, CFG 3.5, euler, beta, 26 steps.
+    let graph = compile_ok("chroma", &manifest, &ui_values(&manifest));
+    let unet_loader = nodes_of_class(&graph, "UNETLoader")[0];
+    assert_eq!(
+        graph[unet_loader]["inputs"]["unet_name"],
+        "Chroma1-HD-fp8mixed.safetensors"
+    );
+    assert_eq!(graph[unet_loader]["inputs"]["weight_dtype"], "default");
+    let clip_loader = nodes_of_class(&graph, "CLIPLoader")[0];
+    assert_eq!(
+        graph[clip_loader]["inputs"]["clip_name"],
+        "t5xxl_fp8_e4m3fn_scaled.safetensors"
+    );
+    assert_eq!(graph[clip_loader]["inputs"]["type"], "chroma");
+    let latent = nodes_of_class(&graph, "EmptySD3LatentImage")[0];
+    assert_eq!(graph[latent]["inputs"]["width"], 1024);
+    assert_eq!(graph[latent]["inputs"]["height"], 1024);
+    let shift = nodes_of_class(&graph, "ModelSamplingAuraFlow")[0];
+    assert_eq!(graph[shift]["inputs"]["shift"].as_f64(), Some(1.0));
+    let ks = nodes_of_class(&graph, "KSampler")[0];
+    assert_eq!(graph[ks]["inputs"]["cfg"].as_f64(), Some(3.5));
+    assert_eq!(graph[ks]["inputs"]["sampler_name"], "euler");
+    assert_eq!(graph[ks]["inputs"]["scheduler"], "beta");
+    assert_eq!(graph[ks]["inputs"]["steps"], 26);
+    assert_eq!(graph[ks]["inputs"]["denoise"].as_f64(), Some(1.0));
+    assert_eq!(link_of(&graph, ks, "model"), Some((shift, 0)));
+
+    let [tokenizer] = nodes_of_class(&graph, "T5TokenizerOptions")[..] else {
+        panic!("one T5TokenizerOptions");
+    };
+    assert_eq!(graph[tokenizer]["inputs"]["min_padding"], 0);
+    assert_eq!(graph[tokenizer]["inputs"]["min_length"], 0);
+    assert_eq!(link_of(&graph, tokenizer, "clip"), Some((clip_loader, 0)));
+    for (input, text) in [("positive", PROMPT), ("negative", NEGATIVE)] {
+        let (encoder, _) = link_of(&graph, ks, input).expect(input);
+        assert_eq!(class_of(&graph, encoder), "CLIPTextEncode", "{input}");
+        assert_eq!(graph[encoder]["inputs"]["text"], text, "{input}");
+        assert_eq!(
+            link_of(&graph, encoder, "clip"),
+            Some((tokenizer, 0)),
+            "{input} is tokenized with the template's options"
+        );
+    }
+
+    // With LoRAs, the tokenizer options copy the patched CLIP, so both prompts see them.
+    let graph = compile_ok("chroma", &manifest, &with_loras(ui_values(&manifest)));
+    let tip = assert_lora_chain("chroma", &graph);
+    let tokenizer = nodes_of_class(&graph, "T5TokenizerOptions")[0];
+    assert_eq!(link_of(&graph, tokenizer, "clip"), Some((tip.as_str(), 1)));
+}
+
 /// True for one `org/repo` Hugging Face repo id.
 fn is_hf_repo_id(repo: &str) -> bool {
     let parts: Vec<&str> = repo.split('/').collect();

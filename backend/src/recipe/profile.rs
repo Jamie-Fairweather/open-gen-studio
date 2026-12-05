@@ -217,6 +217,9 @@ const FLUX2_VAE: &str =
 const QWEN_VAE: &str = "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/vae/qwen_image_vae.safetensors";
 const T5XXL_FP16: &str =
     "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp16.safetensors";
+/// The fp8 T5-XXL the Flux.1, SD 3.5 and Chroma Blueprints share (half the size of fp16).
+const T5XXL_FP8_SCALED: &str =
+    "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp8_e4m3fn_scaled.safetensors";
 const CLIP_L: &str =
     "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/clip_l.safetensors";
 
@@ -467,11 +470,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
                     "CLIP-G",
                     "https://huggingface.co/stabilityai/stable-diffusion-3.5-large/resolve/ceddf0a7fdf2064ea28e2213e3b84e4afa170a0f/text_encoders/clip_g.safetensors",
                 ),
-                text_encoder(
-                    "t5",
-                    "T5-XXL",
-                    "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp8_e4m3fn_scaled.safetensors",
-                ),
+                text_encoder("t5", "T5-XXL", T5XXL_FP8_SCALED),
             ] },
             controlnet: Some(RecipeArch::Sd35),
             tuning: ArchTuning {
@@ -484,7 +483,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
             label: "Chroma",
             slots: const { &[
                 UNET,
-                text_encoder("text_encoder", "T5 text encoder", T5XXL_FP16),
+                text_encoder("text_encoder", "T5 text encoder", T5XXL_FP8_SCALED),
                 vae("VAE", FLUX_AE),
             ] },
             prompt_target: PromptTarget::Flux,

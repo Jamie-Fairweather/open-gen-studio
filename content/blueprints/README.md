@@ -26,7 +26,7 @@ Shipped vs candidate arches: [`docs/contributing/architecture-catalog.md`](../..
 | `noobai-vpred`       | `illustrious` | NoobAI XL V-Pred                             |
 | `sd35-large`         | `sd3.5`       | TripleCLIP                                   |
 | `sd35-large-turbo`   | `sd3.5`       | Few-step turbo                               |
-| `chroma`             | `chroma`      | Chroma Unlocked v50                          |
+| `chroma`             | `chroma`      | Chroma1-HD (fp8), real negatives             |
 
 ## Layout
 
@@ -153,7 +153,7 @@ Each model with a `url` pins the SHA-256 of the file it downloads. The app check
 | `illustrious`   | Checkpoint + clip skip (−2) + `ModelSamplingDiscrete` (v_prediction / zsnr)                                          | when `capabilities.negative` and CFG &gt; 1 |
 | `qwen-image`    | UNET + CLIP (`qwen_image`) + VAE + EmptySD3Latent + AuraFlow                                                         | when `capabilities.negative` and CFG &gt; 1 |
 | `sd3.5`         | Checkpoint + TripleCLIP (`clip_l` / `clip_g` / `t5`) + EmptySD3Latent + ModelSamplingSD3                             | when `capabilities.negative` and CFG &gt; 1 |
-| `chroma`        | UNET + CLIP (`chroma`) + Flux VAE + EmptySD3Latent + AuraFlow                                                        | when `capabilities.negative` and CFG &gt; 1 |
+| `chroma`        | UNET + CLIP (`chroma`) + `T5TokenizerOptions` (0, 0) + Flux VAE + EmptySD3Latent + AuraFlow                          | when `capabilities.negative` and CFG &gt; 1 |
 
 ### Model `role`
 

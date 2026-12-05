@@ -5,8 +5,9 @@ import {
   type Img2ImgRequest,
   type InpaintArea,
 } from "@/lib/generated/bindings"
-import { isRecipeArch, RECIPE_ARCH_PROFILES } from "@/lib/arch"
-import type { StudioTab } from "@/lib/host"
+import { isRecipeArch, RECIPE_ARCHES, RECIPE_ARCH_PROFILES } from "@/lib/arch"
+import { isInstalled } from "@/lib/blueprint-helpers"
+import type { Blueprint, StudioTab } from "@/lib/host"
 import {
   clampOutpaint,
   inpaintSupported,
@@ -89,6 +90,39 @@ export function editSupported(
   const profile = RECIPE_ARCH_PROFILES[arch]
   if (profile.edit === null) return false
   return !profile.editNeedsEditFlow || flowType?.trim() === "edit"
+}
+
+/**
+ * The archs whose Blueprints can edit, as people read them ("Flux.2, FLUX 3 or
+ * Qwen Image"), for saying which Blueprints to install for Edit. From the Rust
+ * profile table.
+ */
+export function editArchList(): string {
+  const labels = RECIPE_ARCHES.filter(
+    (arch) => RECIPE_ARCH_PROFILES[arch].edit !== null
+  ).map((arch) => RECIPE_ARCH_PROFILES[arch].label)
+  if (labels.length <= 1) return labels.join("")
+  return `${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}`
+}
+
+/** An installed Blueprint the Studio can switch to for an edit. */
+export type EditBlueprint = { id: string; name: string }
+
+/**
+ * The installed Image Blueprints that can edit a picture (`editSupported`), in
+ * Catalog order: what Edit offers when the active Blueprint can't edit.
+ */
+export function editBlueprints(
+  blueprints: readonly Blueprint[]
+): EditBlueprint[] {
+  return blueprints
+    .filter(
+      (bp) =>
+        bp.category === "image" &&
+        isInstalled(bp) &&
+        editSupported(bp.arch, bp.flowType)
+    )
+    .map((bp) => ({ id: bp.id, name: bp.name }))
 }
 
 /**

@@ -5,9 +5,13 @@ import {
   BrushIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  ClipboardIcon,
+  DownloadIcon,
+  FolderOpenIcon,
   ImageIcon,
   InfoIcon,
   MinusIcon,
+  PencilIcon,
   PlusIcon,
   RotateCcwIcon,
   ScalingIcon,
@@ -26,11 +30,21 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from "react"
 import { Button } from "@/components/ui/button"
+import { Menu, MenuPopup, MenuTrigger } from "@/components/ui/menu"
 import { WithTooltip } from "@/components/ui/tooltip"
 import type { ImageInfo } from "@/lib/image-info"
 import { cn } from "@/lib/utils"
+import {
+  ALL_IMAGE_ACTIONS,
+  EDIT_ELSEWHERE,
+  EditBlueprintItems,
+  INPAINT_UNAVAILABLE,
+  controlUnavailable,
+  type ImageActionSupport,
+} from "./image-actions"
 import { ImageInfoPanel } from "./image-info-panel"
 
 /** View zoom: 1 = fit-to-viewport. Pixel % = fitScale * viewZoom * 100. */
@@ -76,6 +90,21 @@ type ImageLightboxProps = {
   /** Inpaint or outpaint the image shown: start from it and open the mask editor. */
   onInpaint?: () => void
   /**
+   * Edit the image shown (start from it in Edit mode), then close the viewer. With
+   * `blueprintId`, switch to that edit-capable Blueprint first.
+   */
+  onEdit?: (blueprintId?: string) => void
+  /** Offer to install a Blueprint that can edit, when none is installed. */
+  onInstallEditBlueprint?: () => void
+  /** What the active Blueprint can do; unsaid, every action is open. */
+  imageActions?: ImageActionSupport
+  /** Copy the image shown to the clipboard. */
+  onCopy?: () => void
+  /** Save the image shown under a name and folder the user chooses. */
+  onSaveAs?: () => void
+  /** Show the image shown in the file manager. */
+  onReveal?: () => void
+  /**
    * Show gallery image `id` in the viewer: the one the image shown was upscaled or
    * varied from (the info panel's "Made from" link).
    */
@@ -87,6 +116,37 @@ type Size = { w: number; h: number }
 /** Thin rule between toolbar groups. */
 function ToolbarDivider() {
   return <span aria-hidden className="mx-0.5 h-5 w-px bg-border/70" />
+}
+
+/** A round icon button in the bottom toolbar, with its tooltip. */
+function ToolbarButton({
+  label,
+  tooltip = label,
+  disabled,
+  onClick,
+  children,
+}: {
+  label: string
+  tooltip?: string
+  disabled?: boolean
+  onClick: () => void
+  children: ReactNode
+}) {
+  return (
+    <WithTooltip label={tooltip}>
+      <Button
+        type="button"
+        size="icon-sm"
+        variant="ghost"
+        className="size-9 rounded-full"
+        aria-label={label}
+        disabled={disabled}
+        onClick={onClick}
+      >
+        {children}
+      </Button>
+    </WithTooltip>
+  )
 }
 
 function fitScaleFor(viewport: Size, natural: Size): number {
@@ -104,7 +164,8 @@ function clamp(n: number, min: number, max: number) {
 /**
  * Inspect overlay with pixel-zoom (fit = 1×, cap 800% native). Wheel/drag operate in image pixels, not CSS scale alone.
  * Arrow keys step through the gallery and Delete deletes, when the caller passes those actions; the
- * toolbar offers the same plus Upscale and Reuse, and an info panel (I) shows what made the image.
+ * toolbar offers the same actions, in the same groups, as the gallery tile's menu (Create, Prompt,
+ * File), and an info panel (I) shows what made the image.
  * A new `src` keeps zoom and pan (live preview frames stream in); a new `viewKey` resets them.
  */
 export function ImageLightbox({
@@ -125,6 +186,12 @@ export function ImageLightbox({
   onVary,
   onUseAsControl,
   onInpaint,
+  onEdit,
+  onInstallEditBlueprint,
+  imageActions = ALL_IMAGE_ACTIONS,
+  onCopy,
+  onSaveAs,
+  onReveal,
   onShowSource,
 }: ImageLightboxProps) {
   // Shown by default so "what made this?" is never hidden; I or the button hides it.
@@ -342,6 +409,9 @@ export function ImageLightbox({
 
   function onKeyDown(e: ReactKeyboardEvent<HTMLDivElement>) {
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return
+    // Keys in a portalled popup (the Edit menu) bubble here through React: Delete
+    // there must not delete the image, nor arrows step to another.
+    if (!e.currentTarget.contains(e.target as Node)) return
     const action =
       e.key === "ArrowLeft"
         ? onPrevious
@@ -363,16 +433,17 @@ export function ImageLightbox({
   const atFit = viewZoom <= MIN_VIEW_ZOOM + 0.001 && pan.x === 0 && pan.y === 0
   const atMaxPixel = pixelZoom >= MAX_PIXEL_ZOOM - 0.001
   const showInfo = info !== null && infoOpen
-  const hasImageActions = Boolean(
-    onImageToPrompt ||
-    onReusePrompt ||
-    onReuseSettings ||
+  // The groups match the gallery tile's menu: Create, Prompt, File.
+  const hasCreate = Boolean(
+    onVary ||
+    onEdit ||
+    onInpaint ||
     onUpscale ||
     onRemoveBackground ||
-    onVary ||
-    onUseAsControl ||
-    onInpaint
+    onUseAsControl
   )
+  const hasPrompt = Boolean(onReusePrompt || onReuseSettings || onImageToPrompt)
+  const hasFile = Boolean(onCopy || onSaveAs || onReveal)
 
   /** Run a hand-off action (its result lands in the Studio), then close. */
   function handOff(action: () => void) {
@@ -497,120 +568,148 @@ export function ImageLightbox({
             ) : null}
 
             <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center p-3 sm:p-5">
-              <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-border/60 bg-card/85 p-1 shadow-lg backdrop-blur-md">
-                {onImageToPrompt ? (
-                  <WithTooltip label="Image to Prompt">
-                    <Button
-                      type="button"
-                      size="icon-sm"
-                      variant="ghost"
-                      className="size-9 rounded-full"
-                      aria-label="Image to Prompt"
-                      onClick={() => handOff(onImageToPrompt)}
-                    >
-                      <ImageIcon className="size-4" />
-                    </Button>
-                  </WithTooltip>
-                ) : null}
-                {onUpscale ? (
-                  <WithTooltip label="Upscale or refine">
-                    <Button
-                      type="button"
-                      size="icon-sm"
-                      variant="ghost"
-                      className="size-9 rounded-full"
-                      aria-label="Upscale or refine"
-                      onClick={() => handOff(onUpscale)}
-                    >
-                      <ScalingIcon className="size-4" />
-                    </Button>
-                  </WithTooltip>
-                ) : null}
-                {onRemoveBackground ? (
-                  <WithTooltip label="Remove background">
-                    <Button
-                      type="button"
-                      size="icon-sm"
-                      variant="ghost"
-                      className="size-9 rounded-full"
-                      aria-label="Remove background"
-                      onClick={() => handOff(onRemoveBackground)}
-                    >
-                      <ScissorsIcon className="size-4" />
-                    </Button>
-                  </WithTooltip>
-                ) : null}
+              <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1 rounded-3xl border border-border/60 bg-card/85 p-1 shadow-lg backdrop-blur-md">
                 {onVary ? (
-                  <WithTooltip label="Vary: start from this image">
-                    <Button
-                      type="button"
-                      size="icon-sm"
-                      variant="ghost"
-                      className="size-9 rounded-full"
-                      aria-label="Vary"
-                      onClick={() => handOff(onVary)}
-                    >
-                      <ShuffleIcon className="size-4" />
-                    </Button>
-                  </WithTooltip>
+                  <ToolbarButton
+                    label="Vary"
+                    tooltip="Vary: start from this image"
+                    onClick={() => handOff(onVary)}
+                  >
+                    <ShuffleIcon className="size-4" />
+                  </ToolbarButton>
                 ) : null}
-                {onUseAsControl ? (
-                  <WithTooltip label="Use as control image (ControlNet)">
-                    <Button
-                      type="button"
-                      size="icon-sm"
-                      variant="ghost"
-                      className="size-9 rounded-full"
-                      aria-label="Use as control image"
-                      onClick={() => handOff(onUseAsControl)}
-                    >
-                      <ScanIcon className="size-4" />
-                    </Button>
-                  </WithTooltip>
+                {onEdit && imageActions.canEdit ? (
+                  <ToolbarButton
+                    label="Edit"
+                    tooltip="Edit: say what to change"
+                    onClick={() => handOff(onEdit)}
+                  >
+                    <PencilIcon className="size-4" />
+                  </ToolbarButton>
+                ) : null}
+                {onEdit && !imageActions.canEdit ? (
+                  <Menu>
+                    <WithTooltip label={EDIT_ELSEWHERE}>
+                      <MenuTrigger
+                        render={
+                          <Button
+                            type="button"
+                            size="icon-sm"
+                            variant="ghost"
+                            className="size-9 rounded-full"
+                            aria-label="Edit"
+                          />
+                        }
+                      >
+                        <PencilIcon className="size-4" />
+                      </MenuTrigger>
+                    </WithTooltip>
+                    <MenuPopup side="top">
+                      <EditBlueprintItems
+                        blueprints={imageActions.editBlueprints}
+                        onPick={(id) => handOff(() => onEdit(id))}
+                        onInstall={
+                          onInstallEditBlueprint
+                            ? () => handOff(onInstallEditBlueprint)
+                            : undefined
+                        }
+                      />
+                    </MenuPopup>
+                  </Menu>
                 ) : null}
                 {onInpaint ? (
-                  <WithTooltip label="Inpaint or outpaint: paint what to change">
-                    <Button
-                      type="button"
-                      size="icon-sm"
-                      variant="ghost"
-                      className="size-9 rounded-full"
-                      aria-label="Inpaint or outpaint"
-                      onClick={() => handOff(onInpaint)}
-                    >
-                      <BrushIcon className="size-4" />
-                    </Button>
-                  </WithTooltip>
+                  <ToolbarButton
+                    label="Inpaint or outpaint"
+                    tooltip={
+                      imageActions.canInpaint
+                        ? "Inpaint or outpaint: paint what to change"
+                        : INPAINT_UNAVAILABLE
+                    }
+                    disabled={!imageActions.canInpaint}
+                    onClick={() => handOff(onInpaint)}
+                  >
+                    <BrushIcon className="size-4" />
+                  </ToolbarButton>
                 ) : null}
+                {onUpscale ? (
+                  <ToolbarButton
+                    label="Upscale or refine"
+                    onClick={() => handOff(onUpscale)}
+                  >
+                    <ScalingIcon className="size-4" />
+                  </ToolbarButton>
+                ) : null}
+                {onRemoveBackground ? (
+                  <ToolbarButton
+                    label="Remove background"
+                    onClick={() => handOff(onRemoveBackground)}
+                  >
+                    <ScissorsIcon className="size-4" />
+                  </ToolbarButton>
+                ) : null}
+                {onUseAsControl ? (
+                  <ToolbarButton
+                    label="Use as control image"
+                    tooltip={
+                      imageActions.canUseAsControl
+                        ? "Use as control image (ControlNet)"
+                        : controlUnavailable()
+                    }
+                    disabled={!imageActions.canUseAsControl}
+                    onClick={() => handOff(onUseAsControl)}
+                  >
+                    <ScanIcon className="size-4" />
+                  </ToolbarButton>
+                ) : null}
+                {hasCreate && hasPrompt ? <ToolbarDivider /> : null}
                 {onReusePrompt ? (
-                  <WithTooltip label="Reuse prompt">
-                    <Button
-                      type="button"
-                      size="icon-sm"
-                      variant="ghost"
-                      className="size-9 rounded-full"
-                      aria-label="Reuse prompt"
-                      onClick={() => handOff(onReusePrompt)}
-                    >
-                      <TypeIcon className="size-4" />
-                    </Button>
-                  </WithTooltip>
+                  <ToolbarButton
+                    label="Reuse prompt"
+                    onClick={() => handOff(onReusePrompt)}
+                  >
+                    <TypeIcon className="size-4" />
+                  </ToolbarButton>
                 ) : null}
                 {onReuseSettings ? (
-                  <WithTooltip label="Reuse all settings">
-                    <Button
-                      type="button"
-                      size="icon-sm"
-                      variant="ghost"
-                      className="size-9 rounded-full"
-                      aria-label="Reuse all settings"
-                      onClick={() => handOff(onReuseSettings)}
-                    >
-                      <SlidersHorizontalIcon className="size-4" />
-                    </Button>
-                  </WithTooltip>
+                  <ToolbarButton
+                    label="Reuse all settings"
+                    onClick={() => handOff(onReuseSettings)}
+                  >
+                    <SlidersHorizontalIcon className="size-4" />
+                  </ToolbarButton>
                 ) : null}
-                {hasImageActions ? <ToolbarDivider /> : null}
+                {onImageToPrompt ? (
+                  <ToolbarButton
+                    label="Image to Prompt"
+                    onClick={() => handOff(onImageToPrompt)}
+                  >
+                    <ImageIcon className="size-4" />
+                  </ToolbarButton>
+                ) : null}
+                {(hasCreate || hasPrompt) && hasFile ? (
+                  <ToolbarDivider />
+                ) : null}
+                {/* File actions keep the viewer open. */}
+                {onCopy ? (
+                  <ToolbarButton label="Copy to clipboard" onClick={onCopy}>
+                    <ClipboardIcon className="size-4" />
+                  </ToolbarButton>
+                ) : null}
+                {onSaveAs ? (
+                  <ToolbarButton
+                    label="Save as"
+                    tooltip="Save as…"
+                    onClick={onSaveAs}
+                  >
+                    <DownloadIcon className="size-4" />
+                  </ToolbarButton>
+                ) : null}
+                {onReveal ? (
+                  <ToolbarButton label="Show in Explorer" onClick={onReveal}>
+                    <FolderOpenIcon className="size-4" />
+                  </ToolbarButton>
+                ) : null}
+                {hasCreate || hasPrompt || hasFile ? <ToolbarDivider /> : null}
                 <WithTooltip label="Zoom out">
                   <Button
                     type="button"

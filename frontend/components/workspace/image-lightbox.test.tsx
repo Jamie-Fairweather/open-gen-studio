@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { ImageInfo } from "@/lib/image-info"
+import { expectNoAxeViolations } from "@/test/axe"
 import { ImageLightbox } from "./image-lightbox"
 
 // The info panel's ScrollArea waits on animations jsdom does not have.
@@ -556,5 +557,199 @@ describe("ImageLightbox info panel and actions", () => {
     ]) {
       expect(screen.queryByRole("button", { name })).toBeNull()
     }
+  })
+})
+
+describe("ImageLightbox matches the gallery menu", () => {
+  beforeEach(() => {
+    global.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver
+  })
+
+  /** Every action the toolbar can offer, as mocks. */
+  function actions() {
+    return {
+      onVary: vi.fn(),
+      onEdit: vi.fn(),
+      onInpaint: vi.fn(),
+      onUpscale: vi.fn(),
+      onRemoveBackground: vi.fn(),
+      onUseAsControl: vi.fn(),
+      onReusePrompt: vi.fn(),
+      onReuseSettings: vi.fn(),
+      onImageToPrompt: vi.fn(),
+      onCopy: vi.fn(),
+      onSaveAs: vi.fn(),
+      onReveal: vi.fn(),
+      onDelete: vi.fn(),
+      onInstallEditBlueprint: vi.fn(),
+    }
+  }
+
+  it("lists the actions in the menu's order: Create, Prompt, File", async () => {
+    render(
+      <ImageLightbox open onOpenChange={vi.fn()} src="/a.png" {...actions()} />
+    )
+    await screen.findByAltText("Generated image")
+    const names = screen
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label"))
+    const order = [
+      "Vary",
+      "Edit",
+      "Inpaint or outpaint",
+      "Upscale or refine",
+      "Remove background",
+      "Use as control image",
+      "Reuse prompt",
+      "Reuse all settings",
+      "Image to Prompt",
+      "Copy to clipboard",
+      "Save as",
+      "Show in Explorer",
+    ]
+    expect(names.filter((n) => order.includes(n!))).toEqual(order)
+  })
+
+  it("Edit hands the image over and closes; the file actions keep it open", async () => {
+    const onOpenChange = vi.fn()
+    const a = actions()
+    render(
+      <ImageLightbox open onOpenChange={onOpenChange} src="/a.png" {...a} />
+    )
+    for (const [name, handler] of [
+      ["Copy to clipboard", a.onCopy],
+      ["Save as", a.onSaveAs],
+      ["Show in Explorer", a.onReveal],
+    ] as const) {
+      await userEvent.click(await screen.findByRole("button", { name }))
+      expect(handler).toHaveBeenCalledTimes(1)
+    }
+    expect(onOpenChange).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }))
+    expect(a.onEdit).toHaveBeenCalledWith()
+    expect(onOpenChange).toHaveBeenLastCalledWith(false)
+  })
+
+  it("Edit offers the Blueprints that can when this one can't", async () => {
+    const onOpenChange = vi.fn()
+    const a = actions()
+    render(
+      <ImageLightbox
+        open
+        onOpenChange={onOpenChange}
+        src="/a.png"
+        {...a}
+        imageActions={{
+          canEdit: false,
+          editBlueprints: [{ id: "klein", name: "FLUX.2 klein 4B" }],
+          canInpaint: true,
+          canUseAsControl: true,
+        }}
+      />
+    )
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }))
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "FLUX.2 klein 4B" })
+    )
+    expect(a.onEdit).toHaveBeenCalledWith("klein")
+    expect(onOpenChange).toHaveBeenLastCalledWith(false)
+  })
+
+  it("Edit says none can edit and offers to install one", async () => {
+    const a = actions()
+    render(
+      <ImageLightbox
+        open
+        onOpenChange={vi.fn()}
+        src="/a.png"
+        {...a}
+        imageActions={{
+          canEdit: false,
+          editBlueprints: [],
+          canInpaint: true,
+          canUseAsControl: true,
+        }}
+      />
+    )
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }))
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Install one…" })
+    )
+    expect(a.onInstallEditBlueprint).toHaveBeenCalled()
+    expect(a.onEdit).not.toHaveBeenCalled()
+  })
+
+  it("keys in the Edit menu don't reach the viewer's own shortcuts", async () => {
+    const a = actions()
+    const onPrevious = vi.fn()
+    const onNext = vi.fn()
+    render(
+      <ImageLightbox
+        open
+        onOpenChange={vi.fn()}
+        src="/a.png"
+        {...a}
+        onPrevious={onPrevious}
+        onNext={onNext}
+        imageActions={{
+          canEdit: false,
+          editBlueprints: [{ id: "klein", name: "FLUX.2 klein 4B" }],
+          canInpaint: true,
+          canUseAsControl: true,
+        }}
+      />
+    )
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }))
+    const item = await screen.findByRole("menuitem", {
+      name: "FLUX.2 klein 4B",
+    })
+    item.focus()
+    // Delete in the menu must not delete the image, nor arrows step to another.
+    await userEvent.keyboard("{Delete}{Backspace}{ArrowLeft}{ArrowRight}")
+    expect(a.onDelete).not.toHaveBeenCalled()
+    expect(onPrevious).not.toHaveBeenCalled()
+    expect(onNext).not.toHaveBeenCalled()
+  })
+
+  it("greys out Inpaint and Use as control image where the Blueprint can't", async () => {
+    const a = actions()
+    render(
+      <ImageLightbox
+        open
+        onOpenChange={vi.fn()}
+        src="/a.png"
+        {...a}
+        imageActions={{
+          canEdit: true,
+          editBlueprints: [],
+          canInpaint: false,
+          canUseAsControl: false,
+        }}
+      />
+    )
+    const inpaint = await screen.findByRole("button", {
+      name: "Inpaint or outpaint",
+    })
+    const control = screen.getByRole("button", {
+      name: "Use as control image",
+    })
+    expect(inpaint).toHaveAttribute("aria-disabled", "true")
+    expect(control).toHaveAttribute("aria-disabled", "true")
+    await userEvent.click(inpaint)
+    await userEvent.click(control)
+    expect(a.onInpaint).not.toHaveBeenCalled()
+    expect(a.onUseAsControl).not.toHaveBeenCalled()
+  })
+
+  it("has no axe violations with every action", async () => {
+    render(
+      <ImageLightbox open onOpenChange={vi.fn()} src="/a.png" {...actions()} />
+    )
+    await screen.findByAltText("Generated image")
+    await expectNoAxeViolations()
   })
 })

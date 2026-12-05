@@ -385,6 +385,7 @@ fn read_blueprint(entry: ListEntry, installed: &InstalledModels, probe_remote: b
         category: manifest.category,
         description: manifest.description,
         arch: manifest.arch,
+        flow_type: manifest.flow_type,
         runtime: manifest.runtime,
         source,
         minimum_vram_gb: manifest.minimum_vram_gb,
@@ -680,6 +681,36 @@ mod tests {
         }
         let shared = super::super::crud::locate_in(Some(&user), Some(&official), "shared").unwrap();
         assert_eq!(shared.source, CatalogOrigin::Official);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_row_carries_the_manifest_flow_type() {
+        let root = temp_root("bp-list-flow-type");
+        let user = root.join("user");
+        let edit_dir = user.join("qwen-edit");
+        fs::create_dir_all(&edit_dir).unwrap();
+        let manifest = serde_json::json!({
+            "id": "qwen-edit",
+            "name": "Qwen Edit",
+            "category": "image",
+            "runtime": "comfyui",
+            "arch": "qwen-image",
+            "flowType": "edit",
+        });
+        fs::write(edit_dir.join("manifest.json"), manifest.to_string()).unwrap();
+        add_recipe(&user, "plain", "plain", "Plain");
+        let installed = InstalledModels::empty(&root.join("models"));
+
+        let rows: Vec<Blueprint> = list_entries(Vec::new(), scan_root(&user))
+            .into_iter()
+            .map(|entry| read_blueprint(entry, &installed, false))
+            .collect();
+        let row = |id: &str| rows.iter().find(|b| b.id == id).unwrap();
+
+        // The Studio needs it to tell a Qwen-Image-Edit Blueprint from a plain Qwen one.
+        assert_eq!(row("qwen-edit").flow_type, "edit");
+        assert_eq!(row("plain").flow_type, "");
         let _ = fs::remove_dir_all(&root);
     }
 }

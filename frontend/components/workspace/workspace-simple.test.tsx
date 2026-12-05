@@ -196,13 +196,18 @@ describe("workspace simple", () => {
     await userEvent.click(screen.getByLabelText("Image: hi"))
     expect(onSelect).toHaveBeenCalledWith("g1")
     expect(onSelect).not.toHaveBeenCalledWith(null)
-    await userEvent.click(screen.getByLabelText("Copy to clipboard"))
-    expect(onCopy).toHaveBeenCalled()
-    await userEvent.click(screen.getByLabelText("Image to Prompt"))
+    // Everything but Favourite and Delete is in the tile's ⋯ menu.
+    const fromMenu = async (name: string) => {
+      await userEvent.click(screen.getByLabelText("More actions"))
+      await userEvent.click(await screen.findByRole("menuitem", { name }))
+    }
+    await fromMenu("Copy to clipboard")
+    expect(onCopy).toHaveBeenCalledWith("g1")
+    await fromMenu("Image to Prompt")
     expect(onImageToPrompt).toHaveBeenCalled()
-    await userEvent.click(screen.getByLabelText("Reuse prompt"))
+    await fromMenu("Reuse prompt")
     expect(onReusePrompt).toHaveBeenCalled()
-    await userEvent.click(screen.getByLabelText("Reuse all settings"))
+    await fromMenu("Reuse all settings")
     expect(onReuseSettings).toHaveBeenCalled()
     await userEvent.click(screen.getByLabelText("Delete"))
     expect(onDelete).toHaveBeenCalled()

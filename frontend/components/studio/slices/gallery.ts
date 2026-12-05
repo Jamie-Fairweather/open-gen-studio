@@ -205,8 +205,11 @@ export type GallerySlice = {
   handleSaveGalleryItemAs: (id: string) => Promise<void>
   /** Drag images out of the app as files; call from `dragstart` while the button is down. */
   handleDragOutGalleryItems: (ids: string[]) => Promise<void>
-  /** Show the image on stage in the file manager; the gallery folder while Live shows. */
-  handleRevealGalleryItem: () => Promise<void>
+  /**
+   * Show gallery image `id` in the file manager. Without one, the image on stage;
+   * the gallery folder while Live shows.
+   */
+  handleRevealGalleryItem: (id?: string | null) => Promise<void>
   /**
    * Show the next (1) or previous (-1) image on stage, in gallery order with Live
    * first. Stepping past the last loaded image loads older pages.
@@ -235,6 +238,13 @@ export type GallerySlice = {
    * outpaint are kept to edit on.
    */
   handleInpaintGalleryImage: (item: GalleryItem) => void
+  /**
+   * Edit a gallery image in one step: it becomes the start image and the prompt
+   * bar switches to Edit mode, so the prompt says what to change (the prompt is
+   * left as it is). With `blueprintId`, that (edit-capable) Blueprint is picked
+   * first, for when the active one can't edit.
+   */
+  handleEditGalleryImage: (item: GalleryItem, blueprintId?: string) => void
   /** The gallery image the Upscale dialog is open for; null while it is closed. */
   upscaleTarget: GalleryItem | null
   /** Open the Upscale dialog for a gallery image (a stable callback for every tile). */
@@ -372,11 +382,13 @@ function createGalleryPaging(
 /**
  * Start the next Generate from a gallery image (Vary, and inpaint on top): on
  * the Image tab, with its prompt when it has one and the size matched to its
- * shape. False for anything but an image.
+ * shape. False for anything but an image. `keepPrompt` leaves the prompt alone
+ * (an edit's prompt says what to change, not what the picture shows).
  */
 function startFromGalleryImage(
   get: () => StudioStore,
-  item: GalleryItem
+  item: GalleryItem,
+  { keepPrompt = false }: { keepPrompt?: boolean } = {}
 ): boolean {
   if (item.category !== "image") return false
   const state = get()
@@ -389,7 +401,7 @@ function startFromGalleryImage(
   const known = width > 0 && height > 0
   state.setStartImage({ path: item.path, sourceId: item.id, fitted: known })
   if (known) state.applySize(aspectIdFromSize(width, height), state.sideLength)
-  if (recipe?.prompt) state.setPrompt(recipe.prompt)
+  if (recipe?.prompt && !keepPrompt) state.setPrompt(recipe.prompt)
   return true
 }
 
@@ -615,10 +627,10 @@ export const createGallerySlice: StateCreator<
     }
   },
 
-  handleRevealGalleryItem: async () => {
-    // What the stage shows, so the file just generated (still followed live) is
-    // the one selected in Explorer.
-    const id = selectStageItem(get())?.id ?? null
+  handleRevealGalleryItem: async (asked) => {
+    // Else what the stage shows, so the file just generated (still followed
+    // live) is the one selected in Explorer.
+    const id = asked ?? selectStageItem(get())?.id ?? null
     try {
       await revealGalleryItem(id)
     } catch (e) {
@@ -872,6 +884,23 @@ export const createGallerySlice: StateCreator<
     // An edit takes no mask.
     get().setEditMode(false)
     get().setInpaintEditorOpen(true)
+  },
+
+  handleEditGalleryImage: (item, blueprintId) => {
+    if (item.category !== "image") return
+    // Pick first, on the Image tab: the Blueprint's detail (and with it Edit
+    // mode) loads in the background, and the start image and mode stay.
+    if (blueprintId && blueprintId !== get().selectedId) {
+      get().navigateTab("image")
+      get().selectBlueprint(blueprintId)
+    }
+    if (!startFromGalleryImage(get, item, { keepPrompt: true })) return
+    get().setEditMode(true)
+    notifySuccess(
+      "Editing this image",
+      "Say what to change in the prompt, then Generate.",
+      REUSE_TOAST_ID
+    )
   },
 
   openUpscaleDialog: (item) => set({ upscaleTarget: item }),

@@ -22,7 +22,10 @@ import {
   resolveFirstRunComplete,
   SETTING_FIRST_RUN_COMPLETE,
 } from "@/lib/first-run"
-import { pickDefaultBlueprintId } from "@/lib/blueprint-helpers"
+import {
+  defaultUpscaleModelId,
+  pickDefaultBlueprintId,
+} from "@/lib/blueprint-helpers"
 import { listGalleryFirstPages } from "@/lib/gallery-pages"
 import { unfinishedJobs } from "@/lib/download-snapshot"
 import { notifyHostError } from "@/lib/host-error"
@@ -221,7 +224,11 @@ export async function runStartupLoad(
       if (live.upscaleModels.length > 0) {
         const knownUpscaleIds = new Set(live.upscaleModels.map((u) => u.id))
         live.setUpscaleModelId(
-          resolveSessionUpscaleModelId(restored.upscaleModelId, knownUpscaleIds)
+          resolveSessionUpscaleModelId(
+            restored.upscaleModelId,
+            knownUpscaleIds,
+            defaultUpscaleModelId(live.upscaleModels)
+          )
         )
       }
       if (isKnownToolsPath(restored.toolsPath)) {
@@ -294,11 +301,20 @@ export async function runStartupLoad(
     .then((upscalers) => {
       const s = getStore()
       s.setUpscaleModels(upscalers)
+      const machineDefault = defaultUpscaleModelId(upscalers)
       if (session) {
         const knownUpscaleIds = new Set(upscalers.map((u) => u.id))
         s.setUpscaleModelId(
-          resolveSessionUpscaleModelId(session.upscaleModelId, knownUpscaleIds)
+          resolveSessionUpscaleModelId(
+            session.upscaleModelId,
+            knownUpscaleIds,
+            machineDefault
+          )
         )
+      } else {
+        // No saved session (yet): Refine starts on this machine's default,
+        // SeedVR2 where the card runs it. A session read later still wins.
+        s.setUpscaleModelId(machineDefault)
       }
       return upscalers
     })

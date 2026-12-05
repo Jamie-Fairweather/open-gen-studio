@@ -24,7 +24,7 @@ const CUSTOM_NODES: &[(&str, &str)] = &[
 /// The custom node `id` and its name.
 ///
 /// # Errors
-/// When `id` is not one of them (Ultimate SD Upscale, SUPIR and Prompt Tools' node have
+/// When `id` is not one of them (Ultimate SD Upscale and Prompt Tools' old node have
 /// rows of their own).
 pub(crate) fn custom_node(id: &str) -> Result<(&'static str, &'static str), String> {
     CUSTOM_NODES

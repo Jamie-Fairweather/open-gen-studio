@@ -257,32 +257,6 @@ fn dll_usable(path: &Path, min_bytes: u64) -> bool {
         .unwrap_or(false)
 }
 
-/// Copy a requirements file into `python_embeded` so unpackaged `pip` can open it.
-///
-/// Under MSIX, the host may see files via AppData redirection while child
-/// `python.exe` opens the literal Roaming path and gets ENOENT.
-///
-/// The staged copy has torch / torchvision / torchaudio / numpy lines commented out:
-/// the portable owns those (see `pip_guard`), and PyPI would only offer CPU torch.
-pub fn stage_requirements_for_pip(root: &Path, reqs: &Path) -> Result<PathBuf, String> {
-    if !reqs.is_file() {
-        return Err(format!("requirements file missing: {}", reqs.display()));
-    }
-    let root = process_portable_root(root);
-    let embed = root.join("python_embeded");
-    if !embed.is_dir() {
-        return Err("python_embeded missing - cannot stage requirements".into());
-    }
-    let staged = embed.join(".oga_staged_requirements.txt");
-    let bytes = fs::read(reqs).map_err(|e| format!("failed to read {}: {e}", reqs.display()))?;
-    let filtered =
-        super::pip_guard::strip_portable_owned_requirements(&String::from_utf8_lossy(&bytes));
-    fs::write(&staged, filtered)
-        .map_err(|e| format!("failed to stage requirements into python_embeded: {e}"))?;
-    // Prefer the short (junction) path string for pip -r; do not expand junctions.
-    Ok(staged)
-}
-
 /// True when pip writes under `site-packages` would exceed classic Windows MAX_PATH (260).
 /// Common under MSIX (`Packages\…\LocalCache\Roaming\…`).
 pub fn path_too_long_for_pip(root: &Path) -> bool {
@@ -493,6 +467,7 @@ pub(crate) fn write_extra_model_paths(portable_root: &Path, models: &Path) -> Re
         "ipadapter",
         "embeddings",
         "upscale_models",
+        "model_patches",
         "LLM",
     ] {
         fs::create_dir_all(models.join(sub)).map_err(|e| e.to_string())?;
@@ -519,6 +494,7 @@ open_gen_studio:
   ipadapter: ipadapter
   embeddings: embeddings
   upscale_models: upscale_models
+  model_patches: model_patches
   LLM: LLM
 "#
     );
@@ -718,6 +694,12 @@ mod tests {
             crate::control_models::IPADAPTER_MODELS_DIR,
             crate::control_models::STYLE_MODELS_DIR,
             crate::control_models::CLIP_VISION_MODELS_DIR,
+            // Every folder an upscaler's files go in (`model_patches`: SUPIR, read by
+            // core's ModelPatchLoader; `diffusion_models` and `vae`: SeedVR2).
+            "upscale_models",
+            "model_patches",
+            "diffusion_models",
+            "vae",
         ] {
             assert!(yaml.contains(&format!("  {folder}: {folder}\n")), "{yaml}");
             assert!(models.join(folder).is_dir(), "{folder}");

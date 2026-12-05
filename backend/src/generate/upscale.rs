@@ -184,7 +184,7 @@ fn load_source(
 
 /// Resolve the job's values (the upscale model must be installed) and pick its Blueprint.
 /// Ultimate SD Upscale refines with the Blueprint that made the image, so that Blueprint, its
-/// models and its LoRAs must be installed; a plain upscale model or SUPIR needs no Blueprint.
+/// models and its LoRAs must be installed; a plain upscale model, SeedVR2 or SUPIR needs no Blueprint.
 fn prepare(
     app: &AppHandle,
     source: &SourceRecord,

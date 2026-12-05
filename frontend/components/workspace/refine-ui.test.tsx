@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
-vi.mock("./refine-derived", () => ({
+vi.mock("./refine-derived", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./refine-derived")>()),
   deriveRefineState: (args: { modelId: string; usduEnabled: boolean }) => ({
     selected: {
       id: args.modelId || "m1",
@@ -21,7 +22,7 @@ vi.mock("./refine-derived", () => ({
     usduBusy: false,
     outW: 1024,
     outH: 1024,
-    isSupir: args.modelId === "supir",
+    restorer: args.modelId === "supir" ? ("SUPIR" as const) : null,
     effectiveScale: 4,
     turboArch: true,
   }),
@@ -321,7 +322,7 @@ describe("refine ui", () => {
         height={512}
         outW={2048}
         outH={2048}
-        isSupir={false}
+        restorer={null}
         usduEnabled
         effectiveScale={4}
       />
@@ -346,7 +347,7 @@ describe("refine ui", () => {
         height={512}
         outW={2048}
         outH={2048}
-        isSupir={false}
+        restorer={null}
         usduEnabled
         effectiveScale={4}
       />
@@ -371,7 +372,7 @@ describe("refine ui", () => {
         height={512}
         outW={1024}
         outH={1024}
-        isSupir
+        restorer="SUPIR"
         usduEnabled={false}
         effectiveScale={2}
       />
@@ -392,7 +393,7 @@ describe("refine ui", () => {
         onInstallModel={onInstallModel}
         outW={null}
         outH={null}
-        isSupir={false}
+        restorer={null}
         usduEnabled={false}
         effectiveScale={4}
       />
@@ -415,7 +416,7 @@ describe("refine ui", () => {
         onInstallModel={onInstallModel}
         outW={null}
         outH={null}
-        isSupir={false}
+        restorer={null}
         usduEnabled={false}
         effectiveScale={2}
       />
@@ -547,7 +548,7 @@ describe("refine ui", () => {
         height={512}
         outW={1024}
         outH={1024}
-        isSupir={false}
+        restorer={null}
         usduEnabled={false}
         effectiveScale={2}
       />

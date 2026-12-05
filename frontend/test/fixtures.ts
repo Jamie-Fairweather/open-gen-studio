@@ -208,6 +208,7 @@ export function makeUpscaler(
     scale: 4,
     kind: "sr",
     ready: true,
+    isDefault: false,
     ...partial,
   }
 }

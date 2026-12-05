@@ -336,12 +336,12 @@ describe("createRefineSlice", () => {
       removed: 0,
       kept: 1,
       skipped: 0,
-      failed: ["checkpoints/SUPIR-v0Q_fp16.safetensors"],
+      failed: ["model_patches/SUPIR-v0Q_fp16.safetensors"],
     })
     await store.getState().beginUpscaleUninstall("supir-v0q")
     expect(notifyWarning).toHaveBeenCalledWith(
       "SUPIR v0Q",
-      expect.stringContaining("checkpoints/SUPIR-v0Q_fp16.safetensors")
+      expect.stringContaining("model_patches/SUPIR-v0Q_fp16.safetensors")
     )
 
     // Refused (a queued job uses it): explained, never thrown.

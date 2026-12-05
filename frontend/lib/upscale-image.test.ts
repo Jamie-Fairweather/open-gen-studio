@@ -86,10 +86,18 @@ describe("buildUpscaleRequest", () => {
     )
   })
 
-  it("never asks SUPIR to refine, and resolves a model the list lacks", () => {
+  it("never asks SUPIR or SeedVR2 to refine, and resolves a model the list lacks", () => {
     expect(
       buildUpscaleRequest({ ...picks, modelId: supir.id }, [sr, supir])
     ).toEqual({ modelId: supir.id, usdu: false })
+    const seedvr2 = makeUpscaler({
+      id: "seedvr2-3b",
+      kind: "seedvr2",
+      scale: 2,
+    })
+    expect(
+      buildUpscaleRequest({ ...picks, modelId: seedvr2.id }, [sr, seedvr2])
+    ).toEqual({ modelId: seedvr2.id, usdu: false })
     expect(
       buildUpscaleRequest({ ...picks, modelId: "gone", usduEnabled: false }, [
         sr,

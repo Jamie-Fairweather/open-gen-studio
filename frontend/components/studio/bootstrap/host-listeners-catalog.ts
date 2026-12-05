@@ -53,7 +53,6 @@ export function readyToast(
     case "upscale":
       // ComfyUI restarts itself to load a new node, so there is nothing to ask of anyone.
       if (spec.id === "usdu") return { title: "Ultimate SD Upscale ready" }
-      if (spec.id === "supir") return { title: "SUPIR ready" }
       if (spec.id.startsWith("supir-")) return { title: "SUPIR weights ready" }
       return { title: "Upscale model ready" }
     case "control-model":

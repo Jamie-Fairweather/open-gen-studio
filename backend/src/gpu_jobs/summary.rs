@@ -60,10 +60,10 @@ fn remove_background_prompt(params_json: &str) -> Option<String> {
         .map(|s| truncate_prompt(&s, 160))
 }
 
-/// True when an Upscale job refines with Ultimate SD Upscale after enlarging (SUPIR does its
-/// own refining, so the toggle does nothing for it).
+/// True when an Upscale job refines with Ultimate SD Upscale after enlarging (SUPIR and
+/// SeedVR2 do their own refining, so the toggle does nothing for them).
 fn refines(request: &UpscaleRequest) -> bool {
-    request.usdu && !crate::upscale::model_needs_supir(&request.model_id)
+    request.usdu && !crate::upscale::model_refines_itself(&request.model_id)
 }
 
 /// Label of an Upscale job: whether it only enlarges, or refines too.
@@ -690,13 +690,15 @@ mod tests {
             upscale_meta(&refine).as_deref(),
             Some("4x UltraSharp · refine 2×")
         );
-        // SUPIR refines by itself: the toggle changes nothing.
-        let supir = UpscaleRequest {
-            model_id: "supir-v0q".into(),
-            usdu: true,
-            ..UpscaleRequest::default()
-        };
-        assert_eq!(upscale_label(&supir), "Upscale image");
+        // SUPIR and SeedVR2 refine by themselves: the toggle changes nothing.
+        for model in ["supir-v0q", "seedvr2-3b"] {
+            let restore = UpscaleRequest {
+                model_id: model.into(),
+                usdu: true,
+                ..UpscaleRequest::default()
+            };
+            assert_eq!(upscale_label(&restore), "Upscale image", "{model}");
+        }
     }
 
     #[test]

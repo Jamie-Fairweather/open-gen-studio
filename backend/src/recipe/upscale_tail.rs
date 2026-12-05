@@ -75,7 +75,7 @@ pub(crate) fn denoise_schedule_steps(steps: i64, denoise: f64) -> i64 {
     full.clamp(SPLIT_SCHEDULE_STEPS_MIN, SPLIT_SCHEDULE_STEPS_MAX)
 }
 
-/// Append shared SR / SUPIR / Ultimate SD Upscale after decode; rewire SaveImage.
+/// Append shared SR / SeedVR2 / SUPIR / Ultimate SD Upscale after decode; rewire SaveImage.
 ///
 /// When the resolved upscale names a source image (an Upscale job), that image is loaded in
 /// the decode's place and every node that no longer feeds the save (the sampler, the empty
@@ -108,8 +108,9 @@ pub(crate) fn finish_with_upscale(
     Ok(graph)
 }
 
-/// An Upscale job's graph without a Blueprint: `LoadImage` -> upscale model or SUPIR ->
-/// `SaveImage`. Ultimate SD Upscale samples with a Blueprint's models, so it can't run here.
+/// An Upscale job's graph without a Blueprint: `LoadImage` -> upscale model, SeedVR2 or
+/// SUPIR -> `SaveImage`. Ultimate SD Upscale samples with a Blueprint's models, so it
+/// can't run here.
 pub(crate) fn compile_image_upscale(
     values: &HashMap<String, Value>,
     opts: &UpscaleCompileOpts,
@@ -152,8 +153,14 @@ fn insert_tail(
     recipe: Option<(&ManifestFile, &RecipeWiring)>,
 ) -> Result<String, String> {
     let first_id = next_node_id(obj, 200);
-    if opts.kind == upscale::UpscaleKind::Supir {
-        return Ok(insert_supir(obj, first_id, values, opts, image_link));
+    match opts.kind {
+        upscale::UpscaleKind::Supir => {
+            return Ok(insert_supir(obj, first_id, values, opts, image_link))
+        }
+        upscale::UpscaleKind::Seedvr2 => {
+            return Ok(insert_seedvr2(obj, first_id, values, opts, image_link))
+        }
+        upscale::UpscaleKind::Sr => {}
     }
     let loader_key = first_id.to_string();
     obj.insert(
@@ -206,7 +213,44 @@ fn wire_save(obj: &mut Map<String, Value>, save_id: &str, output_key: &str) -> R
     Ok(())
 }
 
-/// Insert `SUPIR_Upscale` at `id`; returns its key.
+/// Adds nodes to a graph at the first free ids from a starting id, in order.
+struct NodeIds {
+    next: u64,
+}
+
+impl NodeIds {
+    /// Insert `node` at the next free id; returns its key.
+    fn add(&mut self, obj: &mut Map<String, Value>, node: Value) -> String {
+        let id = next_node_id(obj, self.next);
+        self.next = id + 1;
+        let key = id.to_string();
+        obj.insert(key.clone(), node);
+        key
+    }
+}
+
+/// `ImageScaleBy` enlarging `image_link` `scale` times with lanczos, the resize both
+/// restore models start from.
+fn scale_by_node(image_link: Value, scale: u32) -> Value {
+    json!({
+        "class_type": "ImageScaleBy",
+        "inputs": {
+            "image": image_link,
+            "upscale_method": "lanczos",
+            "scale_by": f64::from(scale.max(1))
+        }
+    })
+}
+
+/// Insert SUPIR on ComfyUI's own nodes from `id` on; returns the key of the node whose
+/// output 0 is the restored image.
+///
+/// The shape of ComfyUI's SUPIR template (`utility_image_upscale_supir`): the image is
+/// resized, `ModelPatchLoader` loads the SUPIR weights from `model_patches`, `SUPIRApply`
+/// patches the SDXL checkpoint with them and the resized image, a sampler draws the image
+/// at that size from an empty latent, and `ColorTransfer` matches its colors to the
+/// resized image. The template's 10 steps at CFG 1.5 suit its Lightning checkpoint; our
+/// RealVisXL V5.0 is a full SDXL model, so it samples longer at a normal CFG.
 fn insert_supir(
     obj: &mut Map<String, Value>,
     id: u64,
@@ -214,58 +258,205 @@ fn insert_supir(
     opts: &UpscaleCompileOpts,
     image_link: Value,
 ) -> String {
-    let key = id.to_string();
+    let mut ids = NodeIds { next: id };
     let sdxl = opts
-        .sdxl_filename
+        .companion_filename
         .clone()
         .unwrap_or_else(|| upscale::SUPIR_SDXL_FILENAME.to_string());
-    // lightning/numpy seed_everything only accepts 0..=u32::MAX.
-    let seed = i64_val(values, "seed", 0).rem_euclid(1 << 32);
     let prompt = str_val(values, "prompt", "");
-    let a_prompt = if prompt.is_empty() {
+    let positive = if prompt.is_empty() {
         "high quality, detailed".into()
     } else {
         format!("{prompt}, high quality, detailed")
     };
-    // SUPIR scale_by is a pre-resize; keep modest (2×) - full 4× is very VRAM-heavy.
-    let scale_by = (opts.scale as f64).clamp(1.0, 2.0);
-    obj.insert(
-        key.clone(),
+    let checkpoint = ids.add(
+        obj,
         json!({
-            "class_type": "SUPIR_Upscale",
+            "class_type": "CheckpointLoaderSimple",
+            "inputs": { "ckpt_name": sdxl }
+        }),
+    );
+    let patch = ids.add(
+        obj,
+        json!({
+            "class_type": "ModelPatchLoader",
+            "inputs": { "name": opts.filename }
+        }),
+    );
+    // A 2× pre-resize: SUPIR samples the whole image at once, so 4× is very VRAM-heavy.
+    let resized = ids.add(obj, scale_by_node(image_link, opts.scale.clamp(1, 2)));
+    let model = ids.add(
+        obj,
+        json!({
+            "class_type": "SUPIRApply",
             "inputs": {
-                "supir_model": opts.filename,
-                "sdxl_model": sdxl,
-                "image": image_link,
-                "seed": seed,
-                "resize_method": "lanczos",
-                "scale_by": scale_by,
-                "steps": 20,
-                "restoration_scale": -1.0,
-                "cfg_scale": 4.0,
-                "a_prompt": a_prompt,
-                "n_prompt": "bad quality, blurry, messy",
-                "s_churn": 5,
-                "s_noise": 1.003,
-                "control_scale": 1.0,
-                "cfg_scale_start": 4.0,
-                "control_scale_start": 0.0,
-                "color_fix_type": "Wavelet",
-                "keep_model_loaded": false,
-                "use_tiled_vae": true,
-                "encoder_tile_size_pixels": 512,
-                "decoder_tile_size_latent": 64,
-                "diffusion_dtype": "auto",
-                "encoder_dtype": "auto",
-                "batch_size": 1,
-                "use_tiled_sampling": false,
-                "fp8_unet": true,
-                "fp8_vae": false,
-                "sampler": "RestoreEDMSampler"
+                "model": [checkpoint, 0],
+                "model_patch": [patch, 0],
+                "vae": [checkpoint, 2],
+                "image": [resized, 0],
+                // The template's values.
+                "strength_start": 1.0,
+                "strength_end": 0.9,
+                "restore_cfg": 4.0,
+                "restore_cfg_s_tmin": 0.05
             }
         }),
     );
-    key
+    let encode = |text: String| {
+        json!({
+            "class_type": "CLIPTextEncode",
+            "inputs": { "clip": [checkpoint, 1], "text": text }
+        })
+    };
+    let positive = ids.add(obj, encode(positive));
+    let negative = ids.add(obj, encode("bad quality, blurry, messy".into()));
+    let size = ids.add(
+        obj,
+        json!({
+            "class_type": "GetImageSize",
+            "inputs": { "image": [resized, 0] }
+        }),
+    );
+    let latent = ids.add(
+        obj,
+        json!({
+            "class_type": "EmptyLatentImage",
+            "inputs": { "width": [size, 0], "height": [size, 1], "batch_size": 1 }
+        }),
+    );
+    let sampled = ids.add(
+        obj,
+        json!({
+            "class_type": "KSampler",
+            "inputs": {
+                "model": [model, 0],
+                "positive": [positive, 0],
+                "negative": [negative, 0],
+                "latent_image": [latent, 0],
+                "seed": i64_val(values, "seed", 0),
+                "steps": 20,
+                "cfg": 4.0,
+                "sampler_name": "dpmpp_2m_sde",
+                "scheduler": "karras",
+                "denoise": 1.0
+            }
+        }),
+    );
+    let decoded = ids.add(
+        obj,
+        json!({
+            "class_type": "VAEDecode",
+            "inputs": { "samples": [sampled, 0], "vae": [checkpoint, 2] }
+        }),
+    );
+    ids.add(
+        obj,
+        json!({
+            "class_type": "ColorTransfer",
+            "inputs": {
+                "image_target": [decoded, 0],
+                "image_ref": [resized, 0],
+                "method": "mkl_lab",
+                "source_stats": "per_frame",
+                "strength": 1.0
+            }
+        }),
+    )
+}
+
+/// Insert SeedVR2 on ComfyUI's own nodes from `id` on; returns the key of the node whose
+/// output 0 is the restored image.
+///
+/// ComfyUI's SeedVR2 image template (`utility_seedvr2_3b_int8_upscale_image`): the image is
+/// resized, padded for the model (`SeedVR2Preprocess`) and encoded with SeedVR2's VAE; the
+/// model restores it in one step (euler, simple, CFG 1, denoise 1) conditioned on that
+/// latent (`SeedVR2Conditioning`); the result is decoded and cropped back to the resized
+/// image (`SeedVR2PostProcessing`, no color correction, as in the template). The template's
+/// `ResizeImageMaskNode` "scale by multiplier" (lanczos) is the plain `ImageScaleBy` here.
+fn insert_seedvr2(
+    obj: &mut Map<String, Value>,
+    id: u64,
+    values: &HashMap<String, Value>,
+    opts: &UpscaleCompileOpts,
+    image_link: Value,
+) -> String {
+    let mut ids = NodeIds { next: id };
+    let vae_name = opts
+        .companion_filename
+        .clone()
+        .unwrap_or_else(|| upscale::SEEDVR2_VAE_FILENAME.to_string());
+    let model = ids.add(
+        obj,
+        json!({
+            "class_type": "UNETLoader",
+            "inputs": { "unet_name": opts.filename, "weight_dtype": "default" }
+        }),
+    );
+    let vae = ids.add(
+        obj,
+        json!({
+            "class_type": "VAELoader",
+            "inputs": { "vae_name": vae_name }
+        }),
+    );
+    let resized = ids.add(obj, scale_by_node(image_link, opts.scale));
+    let padded = ids.add(
+        obj,
+        json!({
+            "class_type": "SeedVR2Preprocess",
+            "inputs": { "resized_images": [resized, 0] }
+        }),
+    );
+    let latent = ids.add(
+        obj,
+        json!({
+            "class_type": "VAEEncode",
+            "inputs": { "pixels": [padded, 0], "vae": [vae, 0] }
+        }),
+    );
+    let conditioning = ids.add(
+        obj,
+        json!({
+            "class_type": "SeedVR2Conditioning",
+            "inputs": { "model": [model, 0], "vae_conditioning": [latent, 0] }
+        }),
+    );
+    let sampled = ids.add(
+        obj,
+        json!({
+            "class_type": "KSampler",
+            "inputs": {
+                "model": [model, 0],
+                "positive": [conditioning, 0],
+                "negative": [conditioning, 1],
+                "latent_image": [latent, 0],
+                "seed": i64_val(values, "seed", 0),
+                "steps": 1,
+                "cfg": 1.0,
+                "sampler_name": "euler",
+                "scheduler": "simple",
+                "denoise": 1.0
+            }
+        }),
+    );
+    let decoded = ids.add(
+        obj,
+        json!({
+            "class_type": "VAEDecode",
+            "inputs": { "samples": [sampled, 0], "vae": [vae, 0] }
+        }),
+    );
+    ids.add(
+        obj,
+        json!({
+            "class_type": "SeedVR2PostProcessing",
+            "inputs": {
+                "images": [decoded, 0],
+                "original_resized_images": [resized, 0],
+                "color_correction_method": "none"
+            }
+        }),
+    )
 }
 
 /// Insert the Ultimate SD Upscale node at `id` (plus its sigma nodes on the

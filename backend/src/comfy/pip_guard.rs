@@ -5,10 +5,10 @@
 //! torch for Windows, so a custom node's bare `torch` line (worse with `--upgrade`) makes
 //! pip swap the GPU build for a CPU one and ComfyUI can no longer generate.
 //!
-//! Every pip run over requirements we don't own goes through three guards:
-//! 1. [`super::paths::stage_requirements_for_pip`] comments out portable-owned lines,
-//! 2. pip gets `-c` [`PipConstraints`] pinning those packages to the portable's versions,
-//! 3. [`verify_torch_gpu`] proves afterwards that torch is still the portable's GPU build
+//! Every pip run for a pack goes through two guards (and installs only the packages the
+//! pack names, never a custom node's whole `requirements.txt`):
+//! 1. pip gets `-c` [`PipConstraints`] pinning those packages to the portable's versions,
+//! 2. [`verify_torch_gpu`] proves afterwards that torch is still the portable's GPU build
 //!    and can see the GPU.
 //!
 //! A runtime pip already broke is caught by [`torch_build_mismatch`]: install planning then
@@ -78,7 +78,7 @@ impl PipConstraints {
 const PIP_ERROR_LINES: usize = 20;
 
 /// Run `pip install <args>` with the portable's Python to install `what`'s packages (e.g.
-/// "SUPIR"), with ComfyUI stopped for the whole run ([`super::supervisor::stop_for_pip`]).
+/// "ControlNet preprocessors"), with ComfyUI stopped for the whole run ([`super::supervisor::stop_for_pip`]).
 /// pip (and what it started) is killed when the job is paused or cancelled.
 ///
 /// # Errors
@@ -459,39 +459,6 @@ fn normalize_name(name: &str) -> String {
     name.trim().to_ascii_lowercase().replace(['-', '.'], "_")
 }
 
-fn is_portable_owned(name: &str) -> bool {
-    let name = normalize_name(name);
-    PORTABLE_OWNED_PACKAGES.iter().any(|p| *p == name)
-}
-
-/// Project name a requirements line installs (`None` for blanks, comments, options).
-fn requirement_name(line: &str) -> Option<&str> {
-    let t = line.trim_start_matches('\u{feff}').trim_start();
-    if t.is_empty() || t.starts_with('#') || t.starts_with('-') {
-        return None;
-    }
-    let end = t
-        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')))
-        .unwrap_or(t.len());
-    (end > 0).then(|| &t[..end])
-}
-
-/// Comment out requirement lines for packages the portable owns (torch & co).
-///
-/// The portable already provides them as a matched GPU set; any pin or bare name in a
-/// custom node's file can only make pip fetch PyPI's CPU wheels.
-pub(crate) fn strip_portable_owned_requirements(src: &str) -> String {
-    let mut out = String::with_capacity(src.len() + 64);
-    for line in src.lines() {
-        if requirement_name(line).is_some_and(is_portable_owned) {
-            out.push_str("# provided by the ComfyUI portable: ");
-        }
-        out.push_str(line);
-        out.push('\n');
-    }
-    out
-}
-
 /// Constraints body from site-packages entry names (`torch-2.9.0+cu130.dist-info`, …).
 fn constraints_from_dist_infos<'a>(
     source: &str,
@@ -530,8 +497,8 @@ mod tests {
     #[test]
     fn a_pip_failure_keeps_the_end_of_what_pip_said() {
         let stderr: String = (1..=30).map(|i| format!("line {i}\n")).collect();
-        let message = pip_failure_message("SUPIR", "Collecting x\n", &stderr);
-        assert!(message.starts_with("pip could not install the Python packages for SUPIR:\n"));
+        let message = pip_failure_message("IP-Adapter", "Collecting x\n", &stderr);
+        assert!(message.starts_with("pip could not install the Python packages for IP-Adapter:\n"));
         assert!(message.ends_with("line 30"), "{message}");
         assert!(message.contains("line 11\n"));
         assert!(!message.contains("line 10\n"), "only the last lines");
@@ -717,25 +684,6 @@ xpu: Optional[str] = None\n";
         let nvidia = wrong_torch_message(PortableKind::NvidiaCu126, &build("2.15.0+cpu"));
         assert!(nvidia.contains("CPU-only build"), "{nvidia}");
         assert!(nvidia.contains("restore the CUDA build"), "{nvidia}");
-    }
-
-    #[test]
-    fn strips_portable_owned_requirements_only() {
-        let src =
-            "torch\nTorchVision>=0.20\ntorchaudio==2.1.0+cpu\nnumpy<2 ; python_version > \"3.8\"\n\
-torch @ https://example.com/torch.whl\ntransformers\naccelerate>=0.20\nPillow\n\
-# torch is needed\n\u{feff}torch\n--extra-index-url https://example.com\ntorchsde\n";
-        let out = strip_portable_owned_requirements(src);
-        let active: Vec<&str> = out
-            .lines()
-            .filter(|l| requirement_name(l).is_some())
-            .collect();
-        assert_eq!(
-            active,
-            ["transformers", "accelerate>=0.20", "Pillow", "torchsde"]
-        );
-        assert!(out.contains("# provided by the ComfyUI portable: torch\n"));
-        assert!(out.contains("--extra-index-url https://example.com\n"));
     }
 
     #[test]

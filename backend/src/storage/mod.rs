@@ -98,8 +98,8 @@ pub struct StorageExtra {
     pub spec: DownloadSpec,
     /// What it is called.
     pub name: String,
-    /// Space its own files take. A file it shares (SUPIR's SDXL checkpoint) isn't counted,
-    /// and Uninstall keeps that file while another pack needs it.
+    /// Space its own files take. A file it shares (SUPIR's SDXL checkpoint, SeedVR2's VAE)
+    /// isn't counted, and Uninstall keeps that file while another pack needs it.
     pub bytes: u64,
 }
 
@@ -116,8 +116,8 @@ pub struct StorageReport {
     /// What can be freed now; only kinds with something to free.
     pub cleanups: Vec<StorageCleanup>,
     /// Installed upscalers, ControlNet and style reference models, optional custom nodes
-    /// (a left-over SUPIR node, Ultimate SD Upscale, the ControlNet preprocessors,
-    /// IP-Adapter), each Prompt Tools model and the old one, each with its own Uninstall.
+    /// (Ultimate SD Upscale, the ControlNet preprocessors, IP-Adapter), each Prompt Tools
+    /// model and the old one, each with its own Uninstall.
     pub extras: Vec<StorageExtra>,
     /// Every place "Remove all app data" deletes from.
     pub data_locations: Vec<String>,
@@ -327,8 +327,6 @@ fn extras(app: &AppHandle) -> Result<Vec<StorageExtra>, String> {
 /// The extras to list, given the ledger `installed` and where each managed custom node is
 /// installed (`node_dir` by pin id, whether or not it is there; `None` without a ComfyUI):
 /// - each upscaler whose weights are installed;
-/// - the SUPIR node when it is on disk with no SUPIR model installed (a SUPIR model's own
-///   Uninstall takes it otherwise);
 /// - Ultimate SD Upscale when its node is on disk;
 /// - each ControlNet or style reference row that is installed, or partly installed with a
 ///   download no installed row shares ([`crate::control_models::installed_entries`]);
@@ -354,17 +352,6 @@ fn extra_rows(
             bytes: scan::tree_size(&models.join(rel)),
         })
         .collect();
-    if let Some(dir) = on_disk(upscale::SUPIR_NODE_ID) {
-        if upscale::supir_node_left_over(installed, true) {
-            rows.push(StorageExtra {
-                spec: DownloadSpec::Upscale {
-                    id: upscale::SUPIR_NODE_ID.into(),
-                },
-                name: "SUPIR node".into(),
-                bytes: scan::tree_size(&dir),
-            });
-        }
-    }
     if let Some(dir) = on_disk(upscale::USDU_NODE_ID) {
         rows.push(StorageExtra {
             spec: DownloadSpec::Upscale {
@@ -616,9 +603,10 @@ mod tests {
     }
 
     #[test]
-    fn extras_list_installed_upscalers_a_left_over_supir_node_and_prompt_tools() {
+    fn extras_list_installed_upscalers_and_prompt_tools() {
         let base = crate::user_packs::tests::temp_root("storage-extras");
         let models = base.join("models");
+        // The old SUPIR custom node, left on disk by an earlier version.
         let node = base.join("custom_nodes").join("ComfyUI-SUPIR");
         let sr_url = upscale_url("4x-UltraSharp.pth");
         let qwen = PromptToolsModelId::Qwen9B.known_file();
@@ -630,7 +618,6 @@ mod tests {
         let installed = InstalledModels::new(models.clone(), rows.clone());
 
         let nodes = |pin_id: &str| (pin_id == "supir").then(|| node.clone());
-        // No SUPIR node on disk yet.
         let extras = extra_rows(&installed, nodes, None);
         let listed: Vec<(&str, u64)> = extras.iter().map(|e| (e.name.as_str(), e.bytes)).collect();
         assert_eq!(
@@ -651,22 +638,18 @@ mod tests {
             }
         );
 
-        // A SUPIR node with no SUPIR model is a left-over, listed with its size.
+        // SUPIR runs on ComfyUI's own nodes now: a left-over SUPIR custom node folder is
+        // not the app's any more, so it is never listed (and never deleted).
         fs::create_dir_all(&node).unwrap();
         fs::write(node.join("nodes.py"), vec![0u8; 5]).unwrap();
-        let extras = extra_rows(&installed, nodes, None);
-        let node_row = extras
-            .iter()
-            .find(|e| e.spec == DownloadSpec::Upscale { id: "supir".into() })
-            .expect("left-over SUPIR node listed");
-        assert_eq!(node_row.bytes, 5);
+        assert_eq!(extra_rows(&installed, nodes, None), extras);
 
-        // With a SUPIR model installed the node is part of it: only the model is listed.
+        // A SUPIR model is listed like any other upscaler.
         let supir_url = upscale_url("SUPIR-v0Q_fp16.safetensors");
         let mut with_supir = rows;
         with_supir.push(downloaded(
             &models,
-            "checkpoints/SUPIR-v0Q_fp16.safetensors",
+            "model_patches/SUPIR-v0Q_fp16.safetensors",
             &supir_url,
             9,
         ));

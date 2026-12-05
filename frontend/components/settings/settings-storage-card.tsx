@@ -361,7 +361,7 @@ export function SettingsStorageCard({
   )
 }
 
-/** One upscaler, SUPIR node or Prompt Tools model: its name, size and Uninstall button. */
+/** One upscaler, custom node or Prompt Tools model: its name, size and Uninstall button. */
 function ExtraRow({
   extra,
   busy,

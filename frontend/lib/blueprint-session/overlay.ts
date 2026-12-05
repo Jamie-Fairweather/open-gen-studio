@@ -32,12 +32,16 @@ export function filterSessionLoras(
   return stack.filter((e) => knownIds.has(e.id))
 }
 
-/** Keep a known upscale model; else official default if present; else the stored id. */
+/**
+ * Keep a known upscale model; else this machine's default (`defaultId`, see
+ * `defaultUpscaleModelId`) if present; else the stored id.
+ */
 export function resolveSessionUpscaleModelId(
   modelId: string,
-  knownIds: Set<string>
+  knownIds: Set<string>,
+  defaultId: string = DEFAULT_UPSCALE_MODEL_ID
 ): string {
   if (knownIds.has(modelId)) return modelId
-  if (knownIds.has(DEFAULT_UPSCALE_MODEL_ID)) return DEFAULT_UPSCALE_MODEL_ID
-  return modelId || DEFAULT_UPSCALE_MODEL_ID
+  if (knownIds.has(defaultId)) return defaultId
+  return modelId || defaultId
 }

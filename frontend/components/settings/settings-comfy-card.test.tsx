@@ -43,8 +43,8 @@ const pins: RuntimePinsStatus = {
       matches: false,
     },
     {
-      id: "supir",
-      label: "SUPIR",
+      id: "ipadapter",
+      label: "IP-Adapter",
       expected: "1",
       installed: "1",
       matches: true,

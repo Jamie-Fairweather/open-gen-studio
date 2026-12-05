@@ -5,6 +5,7 @@ import type {
   LoraPack,
   LoraStackEntry,
   StudioTab,
+  UpscaleKind,
 } from "@/lib/host"
 import { DEFAULT_UPSCALE_MODEL_ID } from "@/lib/generated/bindings"
 import { defaultUsduDenoise, defaultUsduSteps } from "@/lib/host"
@@ -92,20 +93,43 @@ export function seedLockedNote(seed: number): string {
 }
 
 /**
+ * The upscale model Refine starts on for this machine: the one the host marks
+ * `isDefault` (SeedVR2 3B where the NVIDIA card runs it, the plain upscaler
+ * on AMD, Intel or an older card), else the plain default.
+ */
+export function defaultUpscaleModelId(
+  models: readonly { id: string; isDefault?: boolean }[]
+): string {
+  return models.find((m) => m.isDefault)?.id ?? DEFAULT_UPSCALE_MODEL_ID
+}
+
+/**
  * The upscale model Refine uses: the stored id when the list knows it, else
- * the official default, else the first model listed. The Refine menu and the
- * Generate payload both resolve through this, so they never disagree. With no
- * list yet, the stored id is kept.
+ * this machine's default, else the first model listed. The Refine menu and
+ * the Generate payload both resolve through this, so they never disagree. With
+ * no list yet, the stored id is kept.
  */
 export function resolveUpscaleModelId(
-  models: readonly { id: string }[],
+  models: readonly { id: string; isDefault?: boolean }[],
   modelId: string
 ): string {
   if (models.some((m) => m.id === modelId)) return modelId
-  if (models.some((m) => m.id === DEFAULT_UPSCALE_MODEL_ID)) {
-    return DEFAULT_UPSCALE_MODEL_ID
-  }
+  const fallback = defaultUpscaleModelId(models)
+  if (models.some((m) => m.id === fallback)) return fallback
   return models[0]?.id ?? (modelId || DEFAULT_UPSCALE_MODEL_ID)
+}
+
+/**
+ * What Refine calls a model that restores detail as it upscales (SUPIR,
+ * SeedVR2), or null for a plain upscale model. A restore model refines by
+ * itself, so Ultimate SD Upscale never runs after it.
+ */
+export function restorerName(
+  model: { kind: UpscaleKind } | undefined
+): "SUPIR" | "SeedVR2" | null {
+  if (model?.kind === "supir") return "SUPIR"
+  if (model?.kind === "seedvr2") return "SeedVR2"
+  return null
 }
 
 /** Refine / USDU settings stored on gallery items as `values.upscale`. */

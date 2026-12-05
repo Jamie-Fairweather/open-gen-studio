@@ -18,13 +18,15 @@ describe("GenerationStatus", () => {
       <GenerationStatus
         lane={{
           state: "running",
-          message: "Ensuring SUPIR…",
+          message: "Installing Ultimate SD Upscale…",
           step: null,
           max: null,
         }}
       />
     )
-    expect(screen.getByRole("status")).toHaveTextContent("Ensuring SUPIR…")
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Installing Ultimate SD Upscale…"
+    )
     rerender(
       <GenerationStatus
         lane={{

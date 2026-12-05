@@ -410,12 +410,11 @@ describe("registerHostListeners", () => {
       downloadSnapshot: { active: null, paused: [], queued: [], history: [] },
       runtimes: [{ engine: "other", status: "ready" } as never],
     })
-    for (const id of ["usdu", "supir", "supir-weights", "other"]) {
+    for (const id of ["usdu", "supir-weights", "other"]) {
       cbs.catalog.emit({ spec: upscaleSpec(id), stage: "done", message: "m" })
     }
     for (const title of [
       "Ultimate SD Upscale ready",
-      "SUPIR ready",
       "SUPIR weights ready",
       "Upscale model ready",
     ]) {
@@ -462,19 +461,19 @@ describe("registerHostListeners", () => {
     await vi.waitFor(() => expect(cbs.catalog.get()).toBeTruthy())
 
     cbs.catalog.emit({
-      spec: upscaleSpec("supir"),
+      spec: upscaleSpec("seedvr2-3b"),
       stage: "done",
       message: "Ready",
     })
     cbs.catalog.emit({
-      spec: upscaleSpec("supir"),
+      spec: upscaleSpec("seedvr2-3b"),
       stage: "error",
-      message: "SUPIR pip install failed",
+      message: "SeedVR2 download failed",
     })
 
-    expect(notifySuccess).toHaveBeenCalledWith("SUPIR ready", undefined)
+    expect(notifySuccess).toHaveBeenCalledWith("Upscale model ready", undefined)
     expect(notifyHostError).toHaveBeenCalledWith(
-      "SUPIR pip install failed",
+      "SeedVR2 download failed",
       "Upscale install failed"
     )
     expect(store.getState().runtimeMessage).toBe("Preparing Python…")
@@ -858,9 +857,11 @@ describe("registerHostListeners", () => {
     cbs.jobProgress.emit({
       stage: "upscale",
       jobId: "g",
-      message: "Ensuring SUPIR…",
+      message: "Installing Ultimate SD Upscale…",
     })
-    expect(selectGenerateLane(store.getState()).message).toBe("Ensuring SUPIR…")
+    expect(selectGenerateLane(store.getState()).message).toBe(
+      "Installing Ultimate SD Upscale…"
+    )
     cbs.jobProgress.emit({
       stage: "queue",
       jobId: "g",

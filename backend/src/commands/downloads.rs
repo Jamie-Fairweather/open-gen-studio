@@ -35,7 +35,7 @@ pub async fn ensure_download(
 }
 
 /// Remove what the Catalog row `spec` installed that nothing else needs: an upscale model
-/// (and SUPIR's node with the last SUPIR model), the SUPIR node on its own, Ultimate SD
+/// (with the file a SUPIR or SeedVR2 model shares, once nothing else needs it), Ultimate SD
 /// Upscale, a ControlNet or style reference model, the ControlNet preprocessors or
 /// IP-Adapter node, or the Prompt Tools model. Blueprints and LoRAs work too, though their
 /// screens have their own commands. Refused for the ComfyUI runtime.

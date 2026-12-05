@@ -138,4 +138,4 @@ Do this once, with the secrets in place:
 
 ## Quality gates
 
-The [CI workflow](../../.github/workflows/ci.yml) runs the [quality gates](./README.md#quality-gates) on every push and PR to `dev` and `main`, so check that the latest CI run on `dev` is green before merging into `rc` or `main`. CI never builds, packs or publishes anything; only the release workflows do, on pushes to `rc` and `main`, and they run the checks and tests again before building. Issue/PR templates are still deferred.
+The [CI workflow](../../.github/workflows/ci.yml) runs the [quality gates](./README.md#quality-gates) on every PR into `dev` and `main` and on every push to `main`, but not on pushes to `dev`. Before merging into `rc` or `main`, check that the PRs merged into `dev` since the last release were green, or run CI by hand on `dev` (**Actions → CI → Run workflow**), which runs every check. CI never builds, packs or publishes anything; only the release workflows do, on pushes to `rc` and `main`, and they run the checks and tests again before building. Issue/PR templates are still deferred.

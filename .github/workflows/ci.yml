@@ -1,17 +1,25 @@
 # The same gates as `bun run check:full` + `bun run ipc:check` (see
-# docs/contributing/README.md#quality-gates), on Windows, the platform the app
-# ships for. No release or publish jobs: releases come from release-rc.yml and
-# release.yml (docs/contributing/release-version.md).
+# docs/contributing/README.md#quality-gates). The Rust and frontend halves run on
+# Windows, the platform the app ships for, and only when a pull request changes
+# files they read (scripts/ci-changes.mjs decides). Pushes to main and runs by hand
+# always run everything. No release or publish jobs: releases come from
+# release-rc.yml and release.yml (docs/contributing/release-version.md).
+#
+# Branch protection should require the `CI result` check: it passes when every job
+# passed or was skipped on purpose, and fails when one failed or was cancelled.
 name: CI
 
+# No pushes to dev: every change there arrived through a pull request that ran CI,
+# and the back-merge from main brings commits main already checked.
 on:
-  push:
-    branches: [dev, main]
   pull_request:
     branches: [dev, main]
+  push:
+    branches: [main]
+  workflow_dispatch:
 
-# A new push to a PR cancels the run it replaces. Pushes to dev and main are
-# never cancelled, so every merged commit gets its own result.
+# A new push to a PR cancels the run it replaces. Pushes to main are never
+# cancelled, so every release commit gets its own result.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -20,15 +28,46 @@ permissions:
   contents: read
 
 jobs:
-  check:
-    name: Check and test (Windows)
-    runs-on: windows-latest
-    timeout-minutes: 90
-    env:
-      CARGO_TERM_COLOR: always
-      # Incremental builds only help a warm local target dir; in CI they make the
-      # cache bigger and the build slower.
-      CARGO_INCREMENTAL: 0
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      rust: ${{ steps.changes.outputs.rust }}
+      frontend: ${{ steps.changes.outputs.frontend }}
+      ipc: ${{ steps.changes.outputs.ipc }}
+    steps:
+      # Full history, so the script can find where the PR branched off its base.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - name: Work out which checks to run
+        id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        # Not piped into tee: the default shell has no pipefail, so a failing script
+        # would pass with empty outputs and skip both halves. `$(...)` fails the step.
+        run: |
+          decision=$(bun scripts/ci-changes.mjs --event "$EVENT" --ref "$REF" --base "$BASE")
+          echo "$decision"
+          echo "$decision" >> "$GITHUB_OUTPUT"
+
+  # Cheap checks that cover every file, docs included, so they run every time:
+  # Prettier, the app version check, and the tests that read the docs (links and
+  # Blueprint tables). Ubuntu is enough: .gitattributes checks every text file out
+  # with LF and .prettierrc writes LF, so Prettier sees the same files as on
+  # Windows.
+  always:
+    name: Format, version and docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
@@ -43,6 +82,72 @@ jobs:
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: bun-${{ runner.os }}-
 
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Prettier
+        run: bunx prettier --check .
+
+      - name: App version check
+        run: bun run release:check
+
+      # Also in the frontend job's full Vitest run; here so a docs-only change, or
+      # a Rust change that moves a file the docs link to, is still checked.
+      - name: Doc links and Blueprint tables
+        run: bunx vitest run --project node scripts/doc-links scripts/doc-blueprints
+
+  frontend:
+    name: Frontend (Windows)
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - name: Cache Bun packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: ESLint
+        run: bun run lint:frontend
+
+      - name: Vitest
+        run: bun run test
+
+  rust:
+    name: Rust (Windows)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.ipc == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: always
+      # Incremental builds only help a warm local target dir; in CI they make the
+      # cache bigger and the build slower.
+      CARGO_INCREMENTAL: 0
+      RUST_CHANGED: ${{ needs.changes.outputs.rust }}
+      IPC_CHANGED: ${{ needs.changes.outputs.ipc }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
       # Pinned by commit: the action has no 1.100.1 branch. The version matches
       # rust-toolchain.toml; bump both together.
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
@@ -55,21 +160,54 @@ jobs:
         with:
           workspaces: backend -> target
 
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      # clippy with -D warnings and the doc lints.
+      - name: Clippy
+        if: env.RUST_CHANGED == 'true'
+        run: bun run lint:rust
 
-      # typecheck, ESLint, clippy with -D warnings (`lint:rust`), Prettier +
-      # cargo fmt check, and the app version check.
-      - name: bun run check
-        run: bun run check
-
-      - name: Vitest
-        run: bun run test
+      - name: cargo fmt
+        if: env.RUST_CHANGED == 'true'
+        run: cargo fmt --manifest-path backend/Cargo.toml --check
 
       - name: Rust tests
+        if: env.RUST_CHANGED == 'true'
         run: bun run test:rust
+
+      # ipc:check formats the bindings with Prettier, so it needs node_modules.
+      - name: Cache Bun packages
+        if: env.IPC_CHANGED == 'true'
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+
+      - name: Install dependencies
+        if: env.IPC_CHANGED == 'true'
+        run: bun install --frozen-lockfile
 
       # Regenerates the TypeScript bindings from Rust and fails if they differ
       # from what is committed.
       - name: IPC bindings are up to date
+        if: env.IPC_CHANGED == 'true'
         run: bun run ipc:check
+
+  result:
+    name: CI result
+    needs: [changes, always, frontend, rust]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # `skipped` is fine: the change didn't touch what that job checks.
+      - name: Every job passed or was skipped on purpose
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for result in $RESULTS; do
+            case "$result" in
+              success | skipped) ;;
+              *) echo "::error title=CI failed::A job ended with '$result'."; exit 1 ;;
+            esac
+          done

@@ -31,7 +31,7 @@ Example prompts for generating `thumbnail.png` (or `.jpg` / `.webp`) for each of
 | `pony`           | Start with `score_9, score_8_up, score_7_up…`; Danbooru-ish tags; `rating_safe` for SFW | Yes                  | [Pony V6 model card](https://civitai.com/models/257749), [score tags explainer](https://civitai.com/articles/4248/what-is-score9-and-how-to-use-it-in-pony-diffusion) |
 | `illustrious`    | Danbooru tags + quality prefix; Euler; CFG ~4-5                                         | Yes                  | [NoobAI V-Pred README](https://huggingface.co/Laxhar/noobai-XL-Vpred-0.75)                                                                                            |
 | `sd3.5`          | Natural language; short focused negatives                                               | Yes                  | [SD 3.5 guides](https://apatero.com/blog/sd-35-large-complete-guide-comfyui-2025)                                                                                     |
-| `chroma`         | Flux-like natural language + real CFG / negatives                                       | Yes                  | [lodestones/Chroma1-Base](https://huggingface.co/lodestones/Chroma1-Base)                                                                                             |
+| `chroma`         | Flux-like natural language + real CFG / negatives                                       | Yes                  | [lodestones/Chroma1-HD](https://huggingface.co/lodestones/Chroma1-HD)                                                                                                 |
 
 ---
 
@@ -340,7 +340,7 @@ nsfw, worst quality, old, early, low quality, lowres, signature, username, logo,
 
 ---
 
-## `chroma` — Chroma Unlocked
+## `chroma` — Chroma1-HD
 
 **Showcase:** bold color / fashion with real CFG + negatives.
 

@@ -81,8 +81,6 @@ enum StepWork {
         /// The node's pin id.
         pin_id: String,
     },
-    /// Install SUPIR's Python packages.
-    SupirDeps,
     /// Install the ControlNet preprocessors' Python packages and weights (after their node).
     ControlNetAuxPrepare,
     /// Install the custom nodes Blueprint `id` needs.
@@ -112,6 +110,9 @@ enum StepWork {
     Nothing,
 }
 
+/// Pin id of the SUPIR custom node older versions installed (see [`StepWork::parse`]).
+const OLD_SUPIR_PIN: &str = "supir";
+
 impl StepWork {
     /// Read a step of `kind` from its `spec_json`.
     ///
@@ -128,11 +129,17 @@ impl StepWork {
                 dest: PathBuf::from(text("dest").ok_or("http step missing dest")?),
                 sha256: text("sha256").map(String::from),
             }),
-            DownloadStepKind::GitNode => Ok(Self::GitNode {
-                pin_id: text("pinId").ok_or("git_node missing pinId")?.to_string(),
-            }),
+            // A SUPIR job an older version queued still lists the SUPIR custom node and its
+            // pip step. SUPIR runs on ComfyUI's own nodes now, so both have nothing left to
+            // do and the job goes on to the weights.
+            DownloadStepKind::GitNode => match text("pinId").ok_or("git_node missing pinId")? {
+                OLD_SUPIR_PIN => Ok(Self::Nothing),
+                pin_id => Ok(Self::GitNode {
+                    pin_id: pin_id.to_string(),
+                }),
+            },
             DownloadStepKind::Pip => match text("action").unwrap_or("") {
-                "supir_deps" => Ok(Self::SupirDeps),
+                "supir_deps" => Ok(Self::Nothing),
                 other => Err(format!("unknown pip action: {other}")),
             },
             DownloadStepKind::Action => {
@@ -281,7 +288,6 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
             run_http_step(app, job_id, step, &url, &dest, sha256.as_deref())
         }
         StepWork::GitNode { pin_id } => upscale::ensure_pinned_node(app, &pin_id),
-        StepWork::SupirDeps => upscale::prepare_supir(app),
         StepWork::ControlNetAuxPrepare => crate::control_models::ensure_preprocessors(app),
         StepWork::BlueprintNodes { id } => {
             // Checked again here: the pack on disk may have changed (or a Mine pack now
@@ -576,9 +582,14 @@ mod tests {
             parse(DownloadStepKind::Pip, json!({ "action": "qwenvl_deps" })),
             Err("unknown pip action: qwenvl_deps".into())
         );
+        // A SUPIR job an older version queued skips the old node and its pip step.
         assert_eq!(
             parse(DownloadStepKind::Pip, json!({ "action": "supir_deps" })),
-            Ok(StepWork::SupirDeps)
+            Ok(StepWork::Nothing)
+        );
+        assert_eq!(
+            parse(DownloadStepKind::GitNode, json!({ "pinId": "supir" })),
+            Ok(StepWork::Nothing)
         );
         assert_eq!(
             parse(

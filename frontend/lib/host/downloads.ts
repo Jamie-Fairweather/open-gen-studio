@@ -17,8 +17,8 @@ export async function ensureDownload(
 
 /**
  * Remove what the Catalog row `spec` installed that nothing else needs via
- * `uninstall_catalog_row`: an upscale model (SUPIR's node goes with the last SUPIR model),
- * a left-over SUPIR node, or the Prompt Tools model. Refused, with the reason, while a
+ * `uninstall_catalog_row`: an upscale model (with the file a SUPIR or SeedVR2 model shares),
+ * Ultimate SD Upscale, or the Prompt Tools model. Refused, with the reason, while a
  * queued job uses it; files still in use come back in `failed`.
  */
 export async function uninstallCatalogRow(

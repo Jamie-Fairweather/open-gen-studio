@@ -548,9 +548,9 @@ fn usdu_honors_explicit_scale_steps_denoise() {
     assert_eq!(g["201"]["inputs"]["denoise"], 0.35);
 }
 
-#[test]
-fn compiles_krea2_with_supir() {
-    let m = manifest_from(json!({
+/// The Krea 2 manifest the upscale tail tests compile with.
+fn krea2_manifest() -> ManifestFile {
+    manifest_from(json!({
         "id": "krea2-turbo",
         "name": "Krea 2",
         "category": "image",
@@ -562,10 +562,36 @@ fn compiles_krea2_with_supir() {
             { "filename": "te.safetensors", "path": "text_encoders", "role": "text_encoder" },
             { "filename": "vae.safetensors", "path": "vae", "role": "vae" }
         ]
-    }));
+    }))
+}
+
+/// The key of the one node of `class` in `graph` (panics when there is none or several).
+fn only_node<'a>(graph: &'a Value, class: &str) -> (&'a str, &'a Value) {
+    let found: Vec<(&str, &Value)> = graph
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, n)| n["class_type"] == class)
+        .map(|(k, n)| (k.as_str(), n))
+        .collect();
+    assert_eq!(found.len(), 1, "one {class} in {graph:#}");
+    found[0]
+}
+
+/// Whether `graph` has any node of `class`.
+fn has_class(graph: &Value, class: &str) -> bool {
+    graph
+        .as_object()
+        .unwrap()
+        .values()
+        .any(|n| n["class_type"] == class)
+}
+
+#[test]
+fn compiles_krea2_with_supir_on_core_nodes() {
+    let m = krea2_manifest();
     let mut values = HashMap::new();
     values.insert("prompt".into(), json!("portrait"));
-    // Above numpy/lightning u32 max - must wrap for SUPIR.
     values.insert("seed".into(), json!(4_745_625_442_457_469i64));
     values.insert(
         "upscale".into(),
@@ -575,22 +601,161 @@ fn compiles_krea2_with_supir() {
             "scale": 2,
             "kind": "supir",
             "usdu": false,
-            "sdxlFilename": "sd_xl_base_1.0.safetensors"
+            "companionFilename": "RealVisXL_V5.0_fp16.safetensors"
         }),
     );
     let g = compile(&m, &values).unwrap();
-    assert_eq!(g["200"]["class_type"], "SUPIR_Upscale");
+    let problems = crate::recipe::graph_check::graph_problems(&g);
+    assert!(problems.is_empty(), "{problems:?}");
+    // Core nodes only: the old custom node's class is gone, and nothing needs a pin.
+    assert!(!has_class(&g, "SUPIR_Upscale"));
+    assert!(crate::pins::managed_pin_ids_for_workflow(&g).is_empty());
+
+    let (patch, loader) = only_node(&g, "ModelPatchLoader");
+    assert_eq!(loader["inputs"]["name"], "SUPIR-v0Q_fp16.safetensors");
+    // RealVisXL V5.0 is a checkpoint of its own: the tail loads it beside Krea 2.
+    let (ckpt, sdxl) = only_node(&g, "CheckpointLoaderSimple");
     assert_eq!(
-        g["200"]["inputs"]["supir_model"],
-        "SUPIR-v0Q_fp16.safetensors"
+        sdxl["inputs"]["ckpt_name"],
+        "RealVisXL_V5.0_fp16.safetensors"
     );
+    let (resize, resized) = only_node(&g, "ImageScaleBy");
     assert_eq!(
-        g["200"]["inputs"]["sdxl_model"],
-        "sd_xl_base_1.0.safetensors"
+        resized["inputs"]["image"],
+        json!(["8", 0]),
+        "the decoded image"
     );
-    assert_eq!(g["200"]["inputs"]["scale_by"], 2.0);
-    assert_eq!(g["200"]["inputs"]["seed"], 112_990_077);
-    assert_eq!(g["9"]["inputs"]["images"], json!(["200", 0]));
+    assert_eq!(resized["inputs"]["scale_by"], 2.0);
+    let (apply, supir) = only_node(&g, "SUPIRApply");
+    assert_eq!(supir["inputs"]["model"], json!([ckpt, 0]));
+    assert_eq!(supir["inputs"]["model_patch"], json!([patch, 0]));
+    assert_eq!(supir["inputs"]["vae"], json!([ckpt, 2]));
+    assert_eq!(supir["inputs"]["image"], json!([resize, 0]));
+    assert_eq!(supir["inputs"]["restore_cfg"], 4.0);
+
+    // The sampler that restores runs on the patched SDXL model (Krea 2's has its own).
+    let restore = g
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|n| n["class_type"] == "KSampler" && n["inputs"]["model"] == json!([apply, 0]))
+        .expect("a sampler on the SUPIR model");
+    // Core's KSampler takes any 64-bit seed: no wrapping any more.
+    assert_eq!(restore["inputs"]["seed"], 4_745_625_442_457_469i64);
+    // It draws at the resized image's size.
+    let (size, _) = only_node(&g, "GetImageSize");
+    assert_eq!(g[size]["inputs"]["image"], json!([resize, 0]));
+    let latent = restore["inputs"]["latent_image"][0].as_str().unwrap();
+    assert_eq!(g[latent]["inputs"]["width"], json!([size, 0]));
+    assert_eq!(g[latent]["inputs"]["height"], json!([size, 1]));
+
+    let (color, transfer) = only_node(&g, "ColorTransfer");
+    assert_eq!(transfer["inputs"]["image_ref"], json!([resize, 0]));
+    assert_eq!(g["9"]["inputs"]["images"], json!([color, 0]));
+}
+
+#[test]
+fn compiles_krea2_with_seedvr2_like_the_official_template() {
+    let m = krea2_manifest();
+    let mut values = HashMap::new();
+    values.insert("seed".into(), json!(7));
+    values.insert(
+        "upscale".into(),
+        json!({
+            "modelId": "seedvr2-3b",
+            "filename": "seedvr2_3b_int8_convrot.safetensors",
+            "scale": 2,
+            "kind": "seedvr2",
+            "usdu": false,
+            "companionFilename": "seedvr2_ema_vae_fp16.safetensors"
+        }),
+    );
+    let g = compile(&m, &values).unwrap();
+    let problems = crate::recipe::graph_check::graph_problems(&g);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert!(crate::pins::managed_pin_ids_for_workflow(&g).is_empty());
+
+    let model = g
+        .as_object()
+        .unwrap()
+        .iter()
+        .find(|(_, n)| n["inputs"]["unet_name"] == "seedvr2_3b_int8_convrot.safetensors")
+        .map(|(k, _)| k.as_str())
+        .expect("the SeedVR2 model's UNETLoader");
+    let vae = g
+        .as_object()
+        .unwrap()
+        .iter()
+        .find(|(_, n)| n["inputs"]["vae_name"] == "seedvr2_ema_vae_fp16.safetensors")
+        .map(|(k, _)| k.as_str())
+        .expect("SeedVR2's VAELoader");
+
+    let (resize, resized) = only_node(&g, "ImageScaleBy");
+    assert_eq!(
+        resized["inputs"]["image"],
+        json!(["8", 0]),
+        "the decoded image"
+    );
+    assert_eq!(resized["inputs"]["upscale_method"], "lanczos");
+    assert_eq!(resized["inputs"]["scale_by"], 2.0);
+    let (pre, padded) = only_node(&g, "SeedVR2Preprocess");
+    assert_eq!(padded["inputs"]["resized_images"], json!([resize, 0]));
+    let encode = g
+        .as_object()
+        .unwrap()
+        .iter()
+        .find(|(_, n)| n["class_type"] == "VAEEncode" && n["inputs"]["pixels"] == json!([pre, 0]))
+        .map(|(k, n)| (k.as_str(), n))
+        .expect("the padded image encoded");
+    assert_eq!(encode.1["inputs"]["vae"], json!([vae, 0]));
+    let (cond, conditioning) = only_node(&g, "SeedVR2Conditioning");
+    assert_eq!(conditioning["inputs"]["model"], json!([model, 0]));
+    assert_eq!(
+        conditioning["inputs"]["vae_conditioning"],
+        json!([encode.0, 0])
+    );
+
+    // One step from the encoded latent, as in the template.
+    let (sampled, sampler) = g
+        .as_object()
+        .unwrap()
+        .iter()
+        .find(|(_, n)| n["class_type"] == "KSampler" && n["inputs"]["model"] == json!([model, 0]))
+        .expect("the SeedVR2 sampler");
+    let inputs = &sampler["inputs"];
+    assert_eq!(inputs["positive"], json!([cond, 0]));
+    assert_eq!(inputs["negative"], json!([cond, 1]));
+    assert_eq!(inputs["latent_image"], json!([encode.0, 0]));
+    assert_eq!(
+        (
+            &inputs["steps"],
+            &inputs["cfg"],
+            &inputs["sampler_name"],
+            &inputs["scheduler"],
+            &inputs["denoise"],
+            &inputs["seed"]
+        ),
+        (
+            &json!(1),
+            &json!(1.0),
+            &json!("euler"),
+            &json!("simple"),
+            &json!(1.0),
+            &json!(7)
+        )
+    );
+
+    let (post, finished) = only_node(&g, "SeedVR2PostProcessing");
+    let decode = finished["inputs"]["images"][0].as_str().unwrap();
+    assert_eq!(g[decode]["class_type"], "VAEDecode");
+    assert_eq!(g[decode]["inputs"]["samples"], json!([sampled, 0]));
+    assert_eq!(g[decode]["inputs"]["vae"], json!([vae, 0]));
+    assert_eq!(
+        finished["inputs"]["original_resized_images"],
+        json!([resize, 0])
+    );
+    assert_eq!(finished["inputs"]["color_correction_method"], "none");
+    assert_eq!(g["9"]["inputs"]["images"], json!([post, 0]));
 }
 
 /// Low-sigma steps ComfyUI's `SplitSigmasDenoise` keeps from a `total`-step
@@ -873,19 +1038,7 @@ fn z_image_honours_weight_dtype() {
 
 #[test]
 fn supir_prompt_suffix_without_prompt() {
-    let m = manifest_from(json!({
-        "id": "krea2-turbo",
-        "name": "Krea 2",
-        "category": "image",
-        "runtime": "comfyui",
-        "flowType": "txt2img",
-        "arch": "krea2",
-        "models": [
-            { "filename": "unet.safetensors", "path": "diffusion_models", "role": "unet" },
-            { "filename": "te.safetensors", "path": "text_encoders", "role": "text_encoder" },
-            { "filename": "vae.safetensors", "path": "vae", "role": "vae" }
-        ]
-    }));
+    let m = krea2_manifest();
     let upscale = json!({
         "filename": "SUPIR-v0Q_fp16.safetensors",
         "scale": 2,
@@ -893,14 +1046,37 @@ fn supir_prompt_suffix_without_prompt() {
     });
     let mut values = HashMap::new();
     values.insert("upscale".into(), upscale);
+    // The SUPIR prompts are the CLIP encodes on the SDXL checkpoint's CLIP.
+    let supir_prompts = |g: &Value| -> Vec<String> {
+        let (ckpt, sdxl) = only_node(g, "CheckpointLoaderSimple");
+        // Without a resolved companion the tail still names SUPIR's checkpoint.
+        assert_eq!(
+            sdxl["inputs"]["ckpt_name"],
+            crate::upscale::SUPIR_SDXL_FILENAME
+        );
+        g.as_object()
+            .unwrap()
+            .values()
+            .filter(|n| {
+                n["class_type"] == "CLIPTextEncode" && n["inputs"]["clip"] == json!([ckpt, 1])
+            })
+            .map(|n| n["inputs"]["text"].as_str().unwrap().to_string())
+            .collect()
+    };
     let g = compile(&m, &values).unwrap();
-    assert_eq!(g["200"]["inputs"]["a_prompt"], "high quality, detailed");
+    assert_eq!(
+        supir_prompts(&g),
+        ["high quality, detailed", "bad quality, blurry, messy"]
+    );
 
     values.insert("prompt".into(), json!("a cat"));
     let g = compile(&m, &values).unwrap();
     assert_eq!(
-        g["200"]["inputs"]["a_prompt"],
-        "a cat, high quality, detailed"
+        supir_prompts(&g),
+        [
+            "a cat, high quality, detailed",
+            "bad quality, blurry, messy"
+        ]
     );
 }
 

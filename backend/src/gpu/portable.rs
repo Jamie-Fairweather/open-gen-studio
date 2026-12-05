@@ -52,6 +52,20 @@ pub fn primary_adapter(adapters: &[GpuAdapter], vendor: GpuVendor) -> Option<&Gp
         })
 }
 
+/// Lowest compute capability whose cards run int8 weights fast (RTX 20-series, Turing).
+const NVIDIA_INT8_MIN_COMPUTE_CAP: f32 = 7.5;
+
+/// True when this machine runs ComfyUI on an NVIDIA card that runs int8 weights (such as
+/// SeedVR2's): setup picks NVIDIA, and its main card is an RTX 20-series or newer. False on
+/// AMD, Intel, CPU, an older card, or one whose compute capability is unknown.
+pub fn runs_int8_weights(gpu: &GpuInfo) -> bool {
+    gpu.vendor == Some(GpuVendor::Nvidia)
+        && primary_adapter(&gpu.adapters, GpuVendor::Nvidia)
+            .and_then(|a| a.compute_cap.as_deref())
+            .and_then(parse_f32)
+            .is_some_and(|cap| cap >= NVIDIA_INT8_MIN_COMPUTE_CAP)
+}
+
 /// NVIDIA build for the primary NVIDIA card, or `None` when no NVIDIA card was detected.
 pub fn nvidia_variant_for(adapters: &[GpuAdapter]) -> Option<NvidiaVariant> {
     primary_adapter(adapters, GpuVendor::Nvidia)
@@ -320,6 +334,28 @@ mod tests {
             unsupported_reason: None,
             error: None,
         }
+    }
+
+    #[test]
+    fn int8_weights_run_on_rtx_20_series_and_newer_only() {
+        let rtx = |cap: &str| info_with(vec![nvidia("RTX", Some("8192 MiB"), cap, "13.0")]);
+        assert!(runs_int8_weights(&rtx("7.5")), "RTX 20-series");
+        assert!(runs_int8_weights(&rtx("8.9")));
+        assert!(!runs_int8_weights(&rtx("6.1")), "GTX 10-series");
+        // A card whose compute capability is unknown gets the plain default.
+        let mut unknown = nvidia("RTX", None, "8.9", "13.0");
+        unknown.compute_cap = None;
+        assert!(!runs_int8_weights(&info_with(vec![unknown])));
+        assert!(!runs_int8_weights(&info_with(Vec::new())), "CPU");
+
+        // Setup runs on AMD here: SeedVR2 would not use the NVIDIA card.
+        let mut amd = nvidia("Radeon RX 7900 XTX", Some("24560 MiB"), "", "");
+        amd.vendor = GpuVendor::Amd;
+        amd.compute_cap = None;
+        let mut mixed = info_with(vec![amd, nvidia("RTX 3060", None, "8.6", "13.0")]);
+        assert!(!runs_int8_weights(&mixed));
+        mixed.vendor = Some(GpuVendor::Nvidia);
+        assert!(runs_int8_weights(&mixed));
     }
 
     #[test]

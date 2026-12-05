@@ -229,7 +229,9 @@ describe("ModelsLibraryDialog", () => {
       screen.queryByRole("button", { name: "Uninstall 4x UltraSharp" })
     ).toBeNull()
     const dialog = await screen.findByRole("alertdialog")
-    expect(dialog).toHaveTextContent(/SUPIR node goes with the last SUPIR/)
+    expect(dialog).toHaveTextContent(
+      /SDXL checkpoint it shares stays while something else needs it/
+    )
     expect(onUninstallUpscaler).not.toHaveBeenCalled()
     await user.click(within(dialog).getByRole("button", { name: "Uninstall" }))
     expect(onUninstallUpscaler).toHaveBeenCalledWith("supir-v0q")

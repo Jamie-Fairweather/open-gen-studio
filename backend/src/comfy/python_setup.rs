@@ -15,7 +15,7 @@ const LEGACY_MANAGER_MARKER: &str = ".oga_comfy_manager";
 /// Get the portable's own Python ready for later pip installs, once per install.
 ///
 /// Installs no packages: the portable already ships ComfyUI's pinned requirements, and each
-/// optional pack (SUPIR, Prompt Tools, Blueprint nodes) installs its own when it is first
+/// optional pack (the ControlNet preprocessors, Blueprint nodes) installs its own when it is first
 /// needed. This only makes sure Python can start (VC++ DLLs, unblocked files), bootstraps
 /// pip when the portable lacks it, and records the portable's torch versions as pip
 /// constraints before any pip run can touch them.

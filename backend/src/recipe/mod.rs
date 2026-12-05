@@ -200,7 +200,7 @@ pub fn style_reference_request(
 ///
 /// Ultimate SD Upscale refines each tile with the Blueprint's models, prompt and seed, so it
 /// compiles the Blueprint's recipe (`manifest`, the one that made the image) and keeps only
-/// the nodes the refine reads. A plain upscale model or SUPIR needs no Blueprint. The image
+/// the nodes the refine reads. A plain upscale model, SeedVR2 or SUPIR needs no Blueprint. The image
 /// is refined as it is: an img2img start image, a ControlNet control image or a style
 /// reference in the values (the image was made with one) is not loaded, and an img2img-only Blueprint refines like
 /// any other.

@@ -230,7 +230,7 @@ If the arch needs a **new dialect**, add a `PromptTarget` variant + `#[derive(Ty
 
 **`backend/src/recipe/tests.rs`** - add `compiles_<arch>_graph` (and USDU/guider cases if applicable).
 
-**`backend/src/recipe/shipped_tests.rs`** compiles every `content/blueprints/*/manifest.json` as the Studio opens it, with a two-LoRA stack, and with each upscaler (SR, Ultimate SD Upscale, SUPIR), and checks each graph with `graph_check.rs`: every link must point at an existing node and output of the right type, and every node must feed the `SaveImage`. It also fails when an arch has no shipped Blueprint. So once your arch has an official Blueprint it is covered. If the compiler emits a node class the check doesn't know, add its outputs and link inputs to `node_spec` in `graph_check.rs`.
+**`backend/src/recipe/shipped_tests.rs`** compiles every `content/blueprints/*/manifest.json` as the Studio opens it, with a two-LoRA stack, and with each upscaler (SR, Ultimate SD Upscale, SUPIR, SeedVR2), and checks each graph with `graph_check.rs`: every link must point at an existing node and output of the right type, and every node must feed the `SaveImage`. It also fails when an arch has no shipped Blueprint. So once your arch has an official Blueprint it is covered. If the compiler emits a node class the check doesn't know, add its outputs and link inputs to `node_spec` in `graph_check.rs`.
 
 Keep README / PLAN tables in sync. No database migration - recipes and LoRA packs are files.
 

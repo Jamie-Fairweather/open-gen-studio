@@ -18,8 +18,8 @@ pub use install::{
 };
 pub use launch::{ComfyLaunchState, LaunchOptions};
 pub use paths::{
-    installed_portable_kind, live_portable_root_for_app, models_dir, stage_requirements_for_pip,
-    ProcessState, RuntimeProgress, RuntimeStage, ENGINE,
+    installed_portable_kind, live_portable_root_for_app, models_dir, ProcessState, RuntimeProgress,
+    RuntimeStage, ENGINE,
 };
 pub use pip_guard::{ensure_pip_constraints, pip_deps_current, run_pip_install, verify_torch_gpu};
 pub use python_setup::prepare_portable_python;

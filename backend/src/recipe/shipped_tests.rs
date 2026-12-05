@@ -801,7 +801,7 @@ fn every_shipped_blueprint_applies_a_lora_stack() {
     }
 }
 
-fn upscale_options() -> [(&'static str, Value); 3] {
+fn upscale_options() -> [(&'static str, Value); 4] {
     [
         (
             "sr",
@@ -818,10 +818,78 @@ fn upscale_options() -> [(&'static str, Value); 3] {
                 "filename": "SUPIR-v0Q_fp16.safetensors",
                 "scale": 2,
                 "kind": "supir",
-                "sdxlFilename": "sd_xl_base_1.0.safetensors"
+                "companionFilename": crate::upscale::SUPIR_SDXL_FILENAME
+            }),
+        ),
+        (
+            "seedvr2",
+            json!({
+                "modelId": "seedvr2-3b",
+                "filename": "seedvr2_3b_int8_convrot.safetensors",
+                "scale": 2,
+                "kind": "seedvr2",
+                "companionFilename": crate::upscale::SEEDVR2_VAE_FILENAME
             }),
         ),
     ]
+}
+
+/// `node` and every node it reads from, directly or not.
+fn upstream<'a>(graph: &'a Value, node: &'a str) -> std::collections::HashSet<&'a str> {
+    let mut seen = std::collections::HashSet::new();
+    let mut todo = vec![node];
+    while let Some(id) = todo.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let inputs = graph[id]["inputs"].as_object().into_iter().flatten();
+        for (_, value) in inputs {
+            if let Some([from, _]) = value.as_array().map(Vec::as_slice) {
+                if let Some(from) = from.as_str() {
+                    todo.push(from);
+                }
+            }
+        }
+    }
+    seen
+}
+
+/// `graph` without its SUPIR or SeedVR2 tail, with the save reading the image the tail
+/// read. Those restore with models of their own (loaders, sampler and decode that are not
+/// the Blueprint's), so the checks on the Blueprint's own wiring (LoRAs, img2img, inpaint,
+/// ControlNet) look at the graph the tail starts from; the tail itself is checked by the
+/// upscale tests. Any other graph comes back as it is.
+fn without_restore_tail(graph: &Value) -> Value {
+    let Some(resize) = nodes_of_class(graph, "ImageScaleBy").first().copied() else {
+        return graph.clone();
+    };
+    let (input, slot) = link_of(graph, resize, "image").expect("the tail reads an image");
+    let save = nodes_of_class(graph, "SaveImage")[0];
+    let (output, _) = link_of(graph, save, "images").expect("the save reads an image");
+    let base = upstream(graph, input);
+    let tail: Vec<String> = upstream(graph, output)
+        .into_iter()
+        .filter(|id| !base.contains(id))
+        .map(str::to_string)
+        .collect();
+    let mut out = graph.clone();
+    let nodes = out.as_object_mut().unwrap();
+    for id in &tail {
+        nodes.remove(id);
+    }
+    nodes[save]["inputs"]["images"] = json!([input, slot]);
+    out
+}
+
+/// How many of the nodes that make a new image ([`SAMPLING_CLASSES`]) the upscale tail
+/// `name` adds itself: SUPIR draws the restored image from an empty latent, SeedVR2
+/// restores it in one sampler step; a plain upscale and Ultimate SD Upscale add none.
+fn tail_sampling_nodes(name: &str, class: &str) -> usize {
+    match (name, class) {
+        ("supir", "EmptyLatentImage" | "KSampler" | "VAEDecode") => 1,
+        ("seedvr2", "KSampler" | "VAEDecode") => 1,
+        _ => 0,
+    }
 }
 
 #[test]
@@ -839,7 +907,7 @@ fn every_shipped_blueprint_compiles_with_each_upscaler_and_loras() {
                     values = with_loras(values);
                 }
                 values.insert("upscale".into(), upscale.clone());
-                let graph = compile_ok(&label, &manifest, &values);
+                let graph = without_restore_tail(&compile_ok(&label, &manifest, &values));
                 if loras {
                     assert_lora_chain(&label, &graph);
                 }
@@ -888,12 +956,12 @@ const SAMPLING_CLASSES: &[&str] = &[
     "VAEDecode",
 ];
 
-/// Nodes that start the upscale tail (one per graph).
+/// Nodes that start the upscale tail (one per graph): SUPIR and SeedVR2 start by resizing.
 const TAIL_CLASSES: &[&str] = &[
     "ImageUpscaleWithModel",
     "UltimateSDUpscale",
     "UltimateSDUpscaleGuider",
-    "SUPIR_Upscale",
+    "ImageScaleBy",
 ];
 
 #[test]
@@ -929,9 +997,10 @@ fn every_shipped_blueprint_compiles_an_upscale_only_graph() {
                 assert_valid_graph(&label, &graph);
 
                 for class in SAMPLING_CLASSES {
-                    assert!(
-                        nodes_of_class(&graph, class).is_empty(),
-                        "{label}: an upscale-only graph has a {class}"
+                    assert_eq!(
+                        nodes_of_class(&graph, class).len(),
+                        tail_sampling_nodes(name, class),
+                        "{label}: an upscale-only graph samples only in its tail ({class})"
                     );
                 }
                 let loaded = nodes_of_class(&graph, "LoadImage");
@@ -954,9 +1023,20 @@ fn every_shipped_blueprint_compiles_an_upscale_only_graph() {
                         assert_lora_chain(&label, &graph);
                     }
                 } else {
-                    // A plain upscale or SUPIR loads none of the Blueprint's models.
+                    // A plain upscale, SUPIR or SeedVR2 loads none of the Blueprint's
+                    // models: any loader is the tail's own (SUPIR's SDXL checkpoint,
+                    // SeedVR2's model).
+                    let sent = &values["upscale"];
+                    let tail_files = [&sent["filename"], &sent["companionFilename"]];
                     for class in LORA_LOADER_INPUTS {
-                        assert!(nodes_of_class(&graph, class).is_empty(), "{label}: {class}");
+                        for loader in nodes_of_class(&graph, class) {
+                            let inputs = &graph[loader]["inputs"];
+                            let file = [&inputs["ckpt_name"], &inputs["unet_name"]]
+                                .into_iter()
+                                .find(|f| f.is_string())
+                                .unwrap_or(&Value::Null);
+                            assert!(tail_files.contains(&file), "{label}: {class} {file}");
+                        }
                     }
                     assert!(nodes_of_class(&graph, "LoraLoader").is_empty(), "{label}");
                 }
@@ -1119,7 +1199,7 @@ fn every_shipped_blueprint_compiles_an_img2img_graph() {
         for denoise in [IMG2IMG_DENOISE_MIN, 0.35, IMG2IMG_DENOISE_DEFAULT, 1.0] {
             let label = format!("{id} img2img {denoise}");
             let values = with_img2img(ui_values(&manifest), denoise);
-            let graph = compile_ok(&label, &manifest, &values);
+            let graph = without_restore_tail(&compile_ok(&label, &manifest, &values));
             assert_img2img(&label, &graph, &txt2img, denoise);
         }
     }
@@ -1137,7 +1217,7 @@ fn every_shipped_blueprint_varies_with_loras_and_each_upscaler() {
                 values = with_loras(values);
             }
             values.insert("upscale".into(), upscale);
-            let graph = compile_ok(&label, &manifest, &values);
+            let graph = without_restore_tail(&compile_ok(&label, &manifest, &values));
             assert_img2img(&label, &graph, &txt2img, 0.5);
             if manifest.capabilities.loras {
                 assert_lora_chain(&label, &graph);
@@ -1701,7 +1781,7 @@ fn every_shipped_blueprint_crops_a_mask_at_the_edges_and_corners() {
         for (name, painted) in masks {
             let label = format!("{id} inpaint {name}");
             let values = with_painted_inpaint(ui_values(&manifest), 1.0, Some(painted), None);
-            let graph = compile_ok(&label, &manifest, &values);
+            let graph = without_restore_tail(&compile_ok(&label, &manifest, &values));
             assert_painted_inpaint(&label, &graph, &txt2img, &txt2img, 1.0, Some(painted), None);
             let plan = expected_plan(Some(painted), None, false);
             let region = plan.region;
@@ -1743,7 +1823,7 @@ fn every_shipped_blueprint_samples_the_whole_picture_when_asked_or_when_the_mask
             if let Some(area) = area {
                 values.get_mut("img2img").unwrap()["inpaintArea"] = json!(area);
             }
-            let graph = compile_ok(&label, &manifest, &values);
+            let graph = without_restore_tail(&compile_ok(&label, &manifest, &values));
             assert_eq!(
                 nodes_of_class(&graph, "ImageCrop").len(),
                 usize::from(crops),
@@ -1797,7 +1877,7 @@ fn an_inpaint_with_a_control_image_samples_the_whole_picture_at_its_working_size
             true,
             None,
         );
-        let graph = compile_ok(&label, &manifest, &values);
+        let graph = without_restore_tail(&compile_ok(&label, &manifest, &values));
         for class in ["ImageCrop", "CropMask"] {
             assert!(nodes_of_class(&graph, class).is_empty(), "{label}: {class}");
         }
@@ -1876,7 +1956,7 @@ fn every_shipped_blueprint_compiles_an_inpaint_graph() {
             for denoise in [0.5, 1.0] {
                 let label = format!("{id} inpaint {name} {denoise}");
                 let values = with_inpaint(ui_values(&manifest), denoise, mask, outpaint.clone());
-                let graph = compile_ok(&label, &manifest, &values);
+                let graph = without_restore_tail(&compile_ok(&label, &manifest, &values));
                 assert_inpaint(
                     &label,
                     &graph,
@@ -1908,7 +1988,7 @@ fn every_shipped_blueprint_inpaints_with_loras_and_each_upscaler() {
                 values = with_loras(values);
             }
             values.insert("upscale".into(), upscale);
-            let graph = compile_ok(&label, &manifest, &values);
+            let graph = without_restore_tail(&compile_ok(&label, &manifest, &values));
             assert_inpaint(
                 &label,
                 &graph,
@@ -1954,7 +2034,7 @@ fn an_inpaint_needs_its_mask_staged_and_an_inpaint_blueprint_needs_one() {
     for (name, mask, outpaint) in inpaint_cases() {
         let label = format!("inpaint Blueprint {name}");
         let values = with_inpaint(ui_values(&manifest), 1.0, mask, outpaint.clone());
-        let graph = compile_ok(&label, &manifest, &values);
+        let graph = without_restore_tail(&compile_ok(&label, &manifest, &values));
         assert_inpaint(
             &label,
             &graph,
@@ -2140,7 +2220,7 @@ fn every_shipped_blueprint_that_takes_a_controlnet_compiles_one() {
             for strength in [None, Some(0.35), Some(1.5)] {
                 let label = format!("{id} controlnet {control_type:?} {strength:?}");
                 let values = with_controlnet(ui_values(&manifest), *control_type, strength);
-                let graph = compile_ok(&label, &manifest, &values);
+                let graph = without_restore_tail(&compile_ok(&label, &manifest, &values));
                 assert_controlnet(
                     &label,
                     &graph,
@@ -2175,7 +2255,7 @@ fn a_controlnet_works_with_a_vary_loras_and_each_upscaler() {
                 values = with_loras(values);
             }
             values.insert("upscale".into(), upscale);
-            let graph = compile_ok(&label, &manifest, &values);
+            let graph = without_restore_tail(&compile_ok(&label, &manifest, &values));
             assert_controlnet(&label, &graph, &plain, ControlType::Depth, 0.9);
             // The start image is encoded at the size the control image was scaled to.
             assert_img2img(&label, &graph, &plain, 0.5);
@@ -2210,7 +2290,7 @@ fn an_inpaint_takes_the_controlnet_conditioning() {
         for (name, mask, outpaint) in inpaint_cases() {
             let label = format!("{id} controlnet + inpaint {name}");
             let values = with_inpaint(steered.clone(), 1.0, mask, outpaint.clone());
-            let graph = compile_ok(&label, &manifest, &values);
+            let graph = without_restore_tail(&compile_ok(&label, &manifest, &values));
             // The ControlNet steers the conditioning the inpaint then masks.
             assert_inpaint(
                 &label,
@@ -2259,7 +2339,7 @@ fn a_photo_is_preprocessed_into_the_map_its_type_reads() {
             let label = format!("{id} preprocess {control_type:?}");
             let mut values = with_controlnet(ui_values(&manifest), *control_type, Some(0.9));
             values.get_mut("controlnet").unwrap()["preprocess"] = json!(true);
-            let graph = compile_ok(&label, &manifest, &values);
+            let graph = without_restore_tail(&compile_ok(&label, &manifest, &values));
             let apply = nodes_of_class(&graph, "ControlNetApplyAdvanced")[0];
             let scale = nodes_of_class(&graph, "ImageScale")
                 .into_iter()
@@ -2314,7 +2394,7 @@ fn a_catalog_union_controlnet_is_told_what_it_reads() {
             let mut values = with_controlnet(ui_values(&manifest), control_type, None);
             values.get_mut("controlnet").unwrap()["model"] = json!(union_model);
             values.get_mut("controlnet").unwrap()["preprocess"] = json!(true);
-            let graph = compile_ok(&label, &manifest, &values);
+            let graph = without_restore_tail(&compile_ok(&label, &manifest, &values));
             let loader = nodes_of_class(&graph, "ControlNetLoader")[0];
             let set = nodes_of_class(&graph, "SetUnionControlNetType");
             assert_eq!(set.len(), 1, "{label}");
@@ -2384,7 +2464,7 @@ fn assert_style(label: &str, graph: &Value, plain: &Value, style: StyleReference
     // The nodes the style needs (the upscale tail's are its own).
     let pins: Vec<&str> = crate::pins::managed_pin_ids_for_workflow(graph)
         .into_iter()
-        .filter(|id| !matches!(*id, "usdu" | "supir"))
+        .filter(|id| *id != "usdu")
         .collect();
     match style {
         StyleReference::IpAdapterSd15 | StyleReference::IpAdapterSdxl => {
@@ -2530,12 +2610,13 @@ fn a_style_reference_works_with_a_controlnet_loras_a_vary_and_each_upscaler() {
         };
         for (name, upscale) in upscale_options() {
             let label = format!("{id} style + controlnet + img2img + {name}");
-            let plain = compile_ok(&label, &manifest, &base(Some(upscale.clone())));
-            let graph = compile_ok(
+            let plain =
+                without_restore_tail(&compile_ok(&label, &manifest, &base(Some(upscale.clone()))));
+            let graph = without_restore_tail(&compile_ok(
                 &label,
                 &manifest,
                 &with_style(base(Some(upscale)), Some(0.8)),
-            );
+            ));
             assert_style(&label, &graph, &plain, style, 0.8);
             if manifest.capabilities.loras {
                 assert_lora_chain(&label, &graph);
@@ -2569,7 +2650,7 @@ fn a_style_reference_works_with_a_controlnet_loras_a_vary_and_each_upscaler() {
                 with_inpaint(ui_values(&manifest), 1.0, mask, outpaint),
                 None,
             );
-            let graph = compile_ok(&label, &manifest, &values);
+            let graph = without_restore_tail(&compile_ok(&label, &manifest, &values));
             assert_style(
                 &label,
                 &graph,
@@ -2808,7 +2889,7 @@ fn a_flux2_edit_works_with_loras_and_each_upscaler() {
         let label = format!("flux2-dev edit + {name}");
         let mut values = with_loras(with_edit(ui_values(&manifest)));
         values.insert("upscale".into(), upscale);
-        let graph = compile_ok(&label, &manifest, &values);
+        let graph = without_restore_tail(&compile_ok(&label, &manifest, &values));
         let tip = assert_lora_chain(&label, &graph);
 
         // The sampler's guider reads the picture, with the LoRA'd model.

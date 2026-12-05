@@ -29,7 +29,8 @@ export type RefineModelSelectProps = {
   height?: number
   outW: number | null
   outH: number | null
-  isSupir: boolean
+  /** Name of the selected restore model, or null for a plain upscale model. */
+  restorer: "SUPIR" | "SeedVR2" | null
   usduEnabled: boolean
   effectiveScale: number
 }
@@ -51,7 +52,7 @@ export function RefineModelSelect({
   height,
   outW,
   outH,
-  isSupir,
+  restorer,
   usduEnabled,
   effectiveScale,
 }: RefineModelSelectProps) {
@@ -135,8 +136,8 @@ export function RefineModelSelect({
       {outW && outH && width && height ? (
         <p className="font-mono text-3xs text-muted-foreground tabular-nums">
           {width}×{height} → {outW}×{outH}
-          {isSupir
-            ? ` · SUPIR ${effectiveScale}×`
+          {restorer
+            ? ` · ${restorer} ${effectiveScale}×`
             : usduEnabled
               ? ` · Ultimate SD Upscale ${effectiveScale}×`
               : ` · ${effectiveScale}× upscale`}

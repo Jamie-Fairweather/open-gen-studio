@@ -19,7 +19,7 @@ use crate::pins::{self, CONTROLNET_AUX_NODE_ID};
 use crate::upscale;
 
 /// Marker for the preprocessors' pip step (in the portable root); holds the constraints
-/// hash it ran under, like SUPIR's.
+/// hash it ran under.
 const DEPS_MARKER: &str = ".oga_controlnet_aux_deps";
 
 /// Python packages the depth, pose and line-art preprocessors import that ComfyUI's

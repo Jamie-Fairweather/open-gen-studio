@@ -1,4 +1,8 @@
-import { isInstalled, resolveUpscaleModelId } from "@/lib/blueprint-helpers"
+import {
+  isInstalled,
+  resolveUpscaleModelId,
+  restorerName,
+} from "@/lib/blueprint-helpers"
 import {
   defaultUsduDenoise,
   defaultUsduSteps,
@@ -70,15 +74,16 @@ export function initialUpscalePicks(
 
 /**
  * The request queued for `picks`. The model resolves like Refine's, and the refine
- * knobs go only when the refine runs (SUPIR refines by itself and ignores it).
+ * knobs go only when the refine runs (SUPIR and SeedVR2 refine by themselves and
+ * ignore it).
  */
 export function buildUpscaleRequest(
   picks: UpscalePicks,
   models: readonly UpscaleModelInfo[]
 ): UpscaleRequest {
   const modelId = resolveUpscaleModelId(models, picks.modelId)
-  const supir = models.find((m) => m.id === modelId)?.kind === "supir"
-  if (!picks.usduEnabled || supir) return { modelId, usdu: false }
+  const restores = restorerName(models.find((m) => m.id === modelId)) !== null
+  if (!picks.usduEnabled || restores) return { modelId, usdu: false }
   return {
     modelId,
     usdu: true,

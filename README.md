@@ -54,7 +54,7 @@ Most local AI tools make you become the engineer: install Python, hunt weights, 
 | 👤 **User Mode**           | Blueprint forms (prompt, size, seed, LoRAs, refine). No node graph.        |
 | 📦 **Official Blueprints** | Official Catalog rows; the host compiles a Comfy API graph at generate.    |
 | 🛠 **Creator Mode**         | New/Edit blueprint (arch + slots + defaults). No Comfy UI in-app.          |
-| 📚 **LoRAs & upscalers**   | Shared across Blueprints (SR / USDU / SUPIR).                              |
+| 📚 **LoRAs & upscalers**   | Shared across Blueprints (SR / USDU / SeedVR2 / SUPIR).                    |
 | 🤖 **Tools**               | Image to Prompt and Prompt Enhance (Qwen3.5 via ComfyUI's TextGenerateV2). |
 | ⚙️ **Host**                | Tauri + Rust for SQLite, downloads, GPU detect, Comfy supervision.         |
 

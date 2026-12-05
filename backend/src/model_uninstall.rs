@@ -6,7 +6,7 @@
 //!   ([`safe_path`]);
 //! - the install ledger recorded it as a download and it is still that file (same size), so
 //!   a file the user placed or replaced is never touched;
-//! - no other pack of any kind (Blueprint, LoRA, upscaler, SUPIR, Prompt Tools) that is
+//! - no other pack of any kind (Blueprint, LoRA, upscaler, Prompt Tools) that is
 //!   installed, or still has a download queued, running or paused, lists it.
 //!
 //! First, removal is refused while a GPU job in the queue still uses the pack, and the
@@ -56,7 +56,7 @@ pub(crate) enum PackRef {
         /// Variant arch (`flux`, `sdxl`, …).
         arch: String,
     },
-    /// An upscaler catalog entry (a SUPIR entry includes its SDXL checkpoint).
+    /// An upscaler catalog entry (a SUPIR or SeedVR2 entry includes its companion file).
     Upscale(&'static str),
     /// A ControlNet or style reference catalog entry.
     ControlModel(&'static str),
@@ -235,10 +235,10 @@ pub(crate) fn job_upscale_model(job: &Job) -> Option<String> {
 }
 
 /// The managed custom nodes (pin ids) the GPU job `job` will run: Ultimate SD Upscale when
-/// it refines with it, SUPIR when its upscale model is a SUPIR one, the ControlNet
-/// preprocessors when a generate makes its control image from a photo, and IP-Adapter when
-/// it sends a style reference (which node that runs depends on its Blueprint's arch, so it
-/// counts either way).
+/// it refines with it (never after SUPIR or SeedVR2, which refine by themselves on ComfyUI's
+/// own nodes), the ControlNet preprocessors when a generate makes its control image from a
+/// photo, and IP-Adapter when it sends a style reference (which node that runs depends on
+/// its Blueprint's arch, so it counts either way).
 pub(crate) fn job_custom_nodes(job: &Job) -> Vec<&'static str> {
     let Ok(params) = serde_json::from_str::<Value>(&job.params_json) else {
         return Vec::new();
@@ -252,11 +252,9 @@ pub(crate) fn job_custom_nodes(job: &Job) -> Vec<&'static str> {
         | gpu_jobs::JobKind::RemoveBackground => return Vec::new(),
     };
     let mut nodes = Vec::new();
-    if upscale.and_then(|u| u.get("usdu")).and_then(Value::as_bool) == Some(true) {
+    let usdu = upscale.and_then(|u| u.get("usdu")).and_then(Value::as_bool) == Some(true);
+    if usdu && !job_upscale_model(job).is_some_and(|id| upscale::model_refines_itself(&id)) {
         nodes.push(upscale::USDU_NODE_ID);
-    }
-    if job_upscale_model(job).is_some_and(|id| upscale::model_needs_supir(&id)) {
-        nodes.push(upscale::SUPIR_NODE_ID);
     }
     if job.kind == gpu_jobs::JobKind::Generate {
         let preprocess = values
@@ -784,22 +782,22 @@ mod tests {
 
     #[test]
     fn supir_keeps_the_sdxl_checkpoint_an_sdxl_blueprint_also_lists() {
-        // RECIPE-12: uninstalling an SDXL Blueprint (here one made in the Creator from SDXL
-        // 1.0 Base) must not delete the checkpoint SUPIR needs.
+        // RECIPE-12: uninstalling the SDXL Blueprint (RealVisXL V5.0, the checkpoint SUPIR
+        // shares) must not delete the checkpoint SUPIR needs.
         let root = temp_root("uninstall-supir");
-        let sdxl = "checkpoints/sd_xl_base_1.0.safetensors";
-        let supir = "checkpoints/SUPIR-v0Q_fp16.safetensors";
+        let sdxl = "checkpoints/RealVisXL_V5.0_fp16.safetensors";
+        let supir = "model_patches/SUPIR-v0Q_fp16.safetensors";
         put(&root, sdxl, b"sdxl");
         put(&root, supir, b"supir");
         let installed = ledger(&root, &[sdxl, supir]);
         let packs = vec![
-            blueprint("my-sdxl", &[sdxl]),
+            blueprint("sdxl-base", &[sdxl]),
             PackFiles {
                 pack: PackRef::Upscale("supir-v0q"),
                 files: vec![file(supir), file(sdxl)],
             },
         ];
-        let target = Target::Blueprint("my-sdxl");
+        let target = Target::Blueprint("sdxl-base");
         let protected = protected_files(&packs, target, &installed, &[]);
         let plan = plan_removal(&root, &[rel(sdxl)], &protected, &installed);
         let (summary, forget) = remove_planned(plan, |p| fs::remove_file(p));
@@ -1133,10 +1131,17 @@ mod tests {
             ),
             none
         );
-        assert_eq!(
-            nodes(Upscale, r#"{"upscale":{"modelId":"supir-v0q"}}"#),
-            ["supir"]
-        );
+        // SUPIR and SeedVR2 run on ComfyUI's own nodes and refine by themselves.
+        for model in ["supir-v0q", "seedvr2-3b"] {
+            assert_eq!(
+                nodes(
+                    Upscale,
+                    &format!(r#"{{"upscale":{{"modelId":"{model}","usdu":true}}}}"#)
+                ),
+                none,
+                "{model}"
+            );
+        }
         // A control image made from a photo runs the preprocessors; a ready-made map doesn't.
         let control = |preprocess: bool| {
             format!(
@@ -1285,9 +1290,9 @@ mod tests {
     fn uninstalling_an_upscaler_keeps_files_other_installed_packs_need() {
         // SUPIR v0Q and v0F share the SDXL checkpoint: removing one keeps it for the other.
         let root = temp_root("uninstall-upscale");
-        let sdxl = "checkpoints/sd_xl_base_1.0.safetensors";
-        let v0q = "checkpoints/SUPIR-v0Q_fp16.safetensors";
-        let v0f = "checkpoints/SUPIR-v0F_fp16.safetensors";
+        let sdxl = "checkpoints/RealVisXL_V5.0_fp16.safetensors";
+        let v0q = "model_patches/SUPIR-v0Q_fp16.safetensors";
+        let v0f = "model_patches/SUPIR-v0F_fp16.safetensors";
         for f in [sdxl, v0q, v0f] {
             put(&root, f, b"weights");
         }

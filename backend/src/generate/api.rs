@@ -398,24 +398,26 @@ mod tests {
     fn node_types_comfyui_lacks_are_found_before_submit() {
         let workflow = json!({
             "1": { "class_type": "KSampler", "inputs": {} },
-            "2": { "class_type": "SUPIR_Upscale", "inputs": {} },
+            "2": { "class_type": "UltimateSDUpscale", "inputs": {} },
             "3": { "class_type": "Image Blend", "inputs": {} },
         });
         let port = fake_object_info(&["KSampler", "Image Blend"], 3);
         assert_eq!(
             missing_node_types(port, &workflow).unwrap(),
-            vec!["SUPIR_Upscale".to_string()]
+            vec!["UltimateSDUpscale".to_string()]
         );
 
-        let port = fake_object_info(&["KSampler", "SUPIR_Upscale", "Image Blend"], 3);
+        let port = fake_object_info(&["KSampler", "UltimateSDUpscale", "Image Blend"], 3);
         assert_eq!(check_nodes_loaded(port, &workflow), Ok(()));
     }
 
     #[test]
     fn the_missing_nodes_error_names_the_pack_they_come_from() {
-        let err = missing_nodes_error(&["SUPIR_Upscale".into(), "Foo".into()]);
+        let err = missing_nodes_error(&["UltimateSDUpscale".into(), "Foo".into()]);
         assert!(
-            err.starts_with("ComfyUI has not loaded these nodes: SUPIR_Upscale (SUPIR), Foo."),
+            err.starts_with(
+                "ComfyUI has not loaded these nodes: UltimateSDUpscale (Ultimate SD Upscale), Foo."
+            ),
             "{err}"
         );
         assert!(err.contains("ComfyUI log"));

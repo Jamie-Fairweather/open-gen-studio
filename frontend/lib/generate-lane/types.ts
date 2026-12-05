@@ -140,7 +140,7 @@ export type ViewGenerateLaneInput = {
  */
 export type GenerateLaneView = {
   state: GenerateLaneState
-  /** Status line, e.g. "Ensuring SUPIR…" or "Paused"; null when idle. */
+  /** Status line, e.g. "Installing Ultimate SD Upscale…" or "Paused"; null when idle. */
   message: string | null
   /** Current sampler step while running; null before the first step. */
   step: number | null

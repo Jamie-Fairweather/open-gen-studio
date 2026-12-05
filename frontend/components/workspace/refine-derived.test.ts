@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest"
 import type { UpscaleModelInfo } from "@/lib/host"
-import { resolveUpscaleModelId } from "@/lib/blueprint-helpers"
-import { deriveRefineState } from "./refine-derived"
+import {
+  defaultUpscaleModelId,
+  resolveUpscaleModelId,
+  restorerName,
+} from "@/lib/blueprint-helpers"
+import { deriveRefineState, restoreNote } from "./refine-derived"
 
 const models: UpscaleModelInfo[] = [
   {
@@ -13,6 +17,7 @@ const models: UpscaleModelInfo[] = [
     scale: 4,
     kind: "sr",
     ready: true,
+    isDefault: false,
   },
   {
     id: "supir1",
@@ -23,6 +28,7 @@ const models: UpscaleModelInfo[] = [
     scale: 4,
     kind: "supir",
     ready: true,
+    isDefault: false,
   },
 ]
 
@@ -59,7 +65,7 @@ describe("deriveRefineState", () => {
       queuedIds: [],
       pendingIds: [],
     })
-    expect(supir.isSupir).toBe(true)
+    expect(supir.restorer).toBe("SUPIR")
     expect(supir.effectiveScale).toBe(2)
     expect(supir.modelInstalling).toBe(true)
 
@@ -142,5 +148,60 @@ describe("deriveRefineState", () => {
     // No list yet: keep the stored id.
     expect(resolveUpscaleModelId([], "kept")).toBe("kept")
     expect(resolveUpscaleModelId([], "")).toBe("4x-nomos2-hq-dat2")
+  })
+
+  it("falls back to the model the host marks as this machine's default", () => {
+    const seedvr2: UpscaleModelInfo = {
+      ...models[0],
+      id: "seedvr2-3b",
+      name: "SeedVR2 3B",
+      kind: "seedvr2",
+      scale: 2,
+      isDefault: true,
+    }
+    const nomos: UpscaleModelInfo = { ...models[0], id: "4x-nomos2-hq-dat2" }
+    // NVIDIA RTX 20+: SeedVR2 3B is the default, ahead of the plain upscaler.
+    expect(defaultUpscaleModelId([nomos, seedvr2])).toBe("seedvr2-3b")
+    expect(resolveUpscaleModelId([nomos, seedvr2], "")).toBe("seedvr2-3b")
+    expect(resolveUpscaleModelId([nomos, seedvr2], "removed")).toBe(
+      "seedvr2-3b"
+    )
+    // A stored pick still wins.
+    expect(resolveUpscaleModelId([nomos, seedvr2], nomos.id)).toBe(nomos.id)
+    // AMD, Intel, CPU: the host marks the plain upscaler instead.
+    const plain = [
+      { ...nomos, isDefault: true },
+      { ...seedvr2, isDefault: false },
+    ]
+    expect(defaultUpscaleModelId(plain)).toBe("4x-nomos2-hq-dat2")
+    expect(resolveUpscaleModelId(plain, "")).toBe("4x-nomos2-hq-dat2")
+    expect(defaultUpscaleModelId([])).toBe("4x-nomos2-hq-dat2")
+  })
+
+  it("treats SeedVR2 as a 2× restore model with no Ultimate SD Upscale", () => {
+    const seedvr2: UpscaleModelInfo = {
+      ...models[0],
+      id: "seedvr2-7b",
+      name: "SeedVR2 7B",
+      kind: "seedvr2",
+      scale: 2,
+    }
+    const derived = deriveRefineState({
+      models: [...models, seedvr2],
+      modelId: "seedvr2-7b",
+      usduEnabled: true,
+      usduScale: 4,
+      width: 1024,
+      height: 1024,
+      installingId: null,
+      queuedIds: [],
+      pendingIds: [],
+    })
+    expect(derived.restorer).toBe("SeedVR2")
+    expect(derived.effectiveScale).toBe(2)
+    expect(derived.outW).toBe(2048)
+    expect(restorerName(models[0])).toBeNull()
+    expect(restoreNote("SeedVR2")).toMatch(/NVIDIA RTX 20-series or newer/)
+    expect(restoreNote("SUPIR")).toMatch(/doesn't allow commercial use/)
   })
 })

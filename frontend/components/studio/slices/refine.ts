@@ -62,8 +62,8 @@ export type RefineSlice = {
   beginLoraUninstall: (id: string, arch: RecipeArch) => Promise<void>
   beginUpscaleInstall: (id: string) => Promise<void>
   /**
-   * Uninstall upscale model `id` (a SUPIR model takes the SUPIR node with it when it is the
-   * last one) and say what happened. The lists reload on `upscale://updated`.
+   * Uninstall upscale model `id` (with the file a SUPIR or SeedVR2 model shares, once nothing
+   * else needs it) and say what happened. The lists reload on `upscale://updated`.
    */
   beginUpscaleUninstall: (id: string) => Promise<void>
   /**

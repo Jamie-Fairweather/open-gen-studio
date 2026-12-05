@@ -267,6 +267,9 @@ fn try_backfill(app: &AppHandle) -> Result<(), String> {
     // and Prompt Tools counted any complete file. Keep each catalog's old rule.
     let mut others = loras::download_files(app);
     others.extend(upscale::download_files());
+    // SUPIR weights where older versions put them: recorded there, then moved by
+    // `upscale::move_old_supir_weights` right after.
+    others.extend(upscale::old_supir_files());
     others.extend(prompt_tools::download_files());
     // Reads file headers: done before taking the library lock.
     let mut assets = backfill_assets(

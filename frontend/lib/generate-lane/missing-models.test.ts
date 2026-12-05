@@ -53,6 +53,7 @@ function upscaler(id: string, ready: boolean): UpscaleModelInfo {
     scale: 4,
     kind: "sr",
     ready,
+    isDefault: false,
   }
 }
 

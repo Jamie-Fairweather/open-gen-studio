@@ -148,7 +148,7 @@ fn restore_custom_nodes(root: &Path, backup: &Path) -> Result<(), String> {
         }
     }
     // Never carry over managed packs - they are re-pinned fresh (avoids restoring a
-    // broken QwenVL/SUPIR tree that already matched HEAD and skipped re-clone).
+    // broken custom node tree that already matched HEAD and skipped re-clone).
     purge_managed_custom_nodes(root);
     Ok(())
 }

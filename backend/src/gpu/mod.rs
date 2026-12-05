@@ -10,7 +10,7 @@ mod types;
 pub use detect::cuda_cards;
 pub use detect::{cuda_user_mode_driver_present, detect_gpus, detected_cuda_cards};
 pub use memory::vram_bytes;
-pub use portable::{choose_gpu, DetectedBuild};
+pub use portable::{choose_gpu, runs_int8_weights, DetectedBuild};
 #[cfg(test)]
 pub use types::GpuAdapter;
 pub use types::{

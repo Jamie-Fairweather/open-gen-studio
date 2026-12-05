@@ -224,7 +224,7 @@ function missingNodeName(text: string): string | null {
     /Node '(.+?)' not found/,
     /node (\S+) does not exist/,
     /\((\w+)\) \(missing_node_type\)/,
-    // The host's own check before it submits: "…has not loaded these nodes: SUPIR_Upscale (SUPIR), …"
+    // The host's own check before it submits: "…has not loaded these nodes: UltimateSDUpscale (Ultimate SD Upscale), …"
     /has not loaded these nodes: (.+?)(?: \(|,|\. )/,
   ]
   for (const p of patterns) {

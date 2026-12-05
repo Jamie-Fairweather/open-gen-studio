@@ -159,7 +159,6 @@ const eslintConfig = defineConfig([
     // Specta / tauri-specta generated bindings
     "frontend/lib/generated/**",
     "graphify-out/**",
-    ".cursor/**",
     ".github/**",
     ".vscode/**",
     ".husky/**",

@@ -35,18 +35,54 @@ export const STYLE_REFERENCE_LABEL: Record<StyleReference, string> = {
   ipAdapterSd15: "IP-Adapter",
   ipAdapterSdxl: "IP-Adapter",
   fluxRedux: "Flux Redux",
+  fluxUso: "USO",
+  krea2StyleLora: "Krea 2 Style Reference",
+}
+
+/** A line on what each kind of style reference is like, for picking one. */
+export const STYLE_REFERENCE_HINT: Record<StyleReference, string> = {
+  ipAdapterSd15: "Takes the whole picture's look.",
+  ipAdapterSdxl: "Takes the picture's look, not what it shows.",
+  fluxRedux: "Mixes the picture into your prompt. Strong at high strength.",
+  fluxUso:
+    "ByteDance's style model: copies brushwork and colours while your prompt sets the scene.",
+  krea2StyleLora: "Krea 2's own style LoRA.",
+}
+
+/** The style references that run on the IP-Adapter custom node. */
+const IP_ADAPTER_STYLES: readonly StyleReference[] = [
+  "ipAdapterSd15",
+  "ipAdapterSdxl",
+]
+
+/** Whether `style` runs on the IP-Adapter custom node (not on core nodes). */
+export function runsIpAdapter(style: StyleReference): boolean {
+  return IP_ADAPTER_STYLES.includes(style)
 }
 
 /**
- * How an `arch` Blueprint takes a style reference, or null when it takes none
- * (or the arch is unknown). From the Rust profile table, the fact the compiler
- * checks.
+ * The ways an `arch` Blueprint takes a style reference, the one a request that
+ * picks none gets first; empty when it takes none (or the arch is unknown).
+ * From the Rust profile table, the fact the compiler checks.
+ */
+export function styleReferencesOf(
+  arch: string | null | undefined
+): readonly StyleReference[] {
+  if (!arch || !isRecipeArch(arch)) return []
+  return RECIPE_ARCH_PROFILES[arch].styleReferences
+}
+
+/**
+ * How an `arch` Blueprint takes a style reference: `picked` when the arch runs
+ * it, else the arch's first; null when it takes none (or the arch is unknown).
  */
 export function styleReferenceOf(
-  arch: string | null | undefined
+  arch: string | null | undefined,
+  picked: StyleReference | null = null
 ): StyleReference | null {
-  if (!arch || !isRecipeArch(arch)) return null
-  return RECIPE_ARCH_PROFILES[arch].styleReference
+  const styles = styleReferencesOf(arch)
+  if (picked && styles.includes(picked)) return picked
+  return styles[0] ?? null
 }
 
 /**
@@ -56,7 +92,7 @@ export function styleReferenceOf(
 export function styleReferenceArchList(): string {
   const labels = RECIPE_ARCHES.filter((arch) => {
     const profile = RECIPE_ARCH_PROFILES[arch]
-    return profile.styleReference !== null && profile.loraFamily === arch
+    return profile.styleReferences.length > 0 && profile.loraFamily === arch
   }).map((arch) => RECIPE_ARCH_PROFILES[arch].label)
   if (labels.length <= 1) return labels.join("")
   return `${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}`
@@ -99,22 +135,32 @@ export function formatStyleStrength(value: number): string {
 export type StyleReferenceInput = {
   styleImage?: StyleImage | null
   styleStrength?: number
+  /**
+   * The way picked to run it (Flux.1: Flux Redux or USO); omitted, null or one
+   * the arch doesn't run means the arch's first.
+   */
+  styleMethod?: StyleReference | null
   studioTab: StudioTab
   activeArch: string | null
 }
 
 /**
  * The `values.styleReference` a Generate sends, or null when it has none: no
- * picture, a tab other than Image, or a Blueprint whose arch takes none.
+ * picture, a tab other than Image, or a Blueprint whose arch takes none. Where
+ * the arch offers more than one way, it names the one that runs.
  */
 export function styleReferenceRequest(
   input: StyleReferenceInput
 ): StyleReferenceRequest | null {
   if (!input.styleImage || input.studioTab !== "image") return null
-  if (styleReferenceOf(input.activeArch) === null) return null
+  const style = styleReferenceOf(input.activeArch, input.styleMethod ?? null)
+  if (style === null) return null
   return {
     path: input.styleImage.path,
     strength: clampStyleStrength(input.styleStrength ?? STYLE_STRENGTH_DEFAULT),
+    ...(styleReferencesOf(input.activeArch).length > 1
+      ? { method: style }
+      : {}),
   }
 }
 
@@ -128,7 +174,10 @@ export function missingStyleModels(
   models: readonly ControlModelInfo[] | null
 ): ControlModelInfo | null {
   if (!styleReferenceRequest(input)) return null
-  const row = styleModelsFor(models, styleReferenceOf(input.activeArch))
+  const row = styleModelsFor(
+    models,
+    styleReferenceOf(input.activeArch, input.styleMethod ?? null)
+  )
   return row && !row.ready ? row : null
 }
 

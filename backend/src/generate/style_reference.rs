@@ -1,7 +1,7 @@
 //! The picture and models a style reference generate uses. The Studio sends the picture in
 //! `values.styleReference` ([`crate::recipe::StyleReferenceRequest`]); only a gallery image
 //! or an image the user dropped or picked (an upload) is read. The models are the catalog's
-//! files for the Blueprint's arch (`control_models::style_files`).
+//! files for the way the Blueprint's arch runs it (`control_models::style_files`).
 
 use super::img2img::input_image_file;
 use crate::blueprints::ManifestFile;
@@ -30,8 +30,7 @@ fn style_image_file(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
 /// # Errors
 /// When one is missing, naming the catalog row that installs them.
 fn check_models_in(models: &Path, style: StyleReference) -> Result<(), String> {
-    let (adapter, encoder) = crate::control_models::style_files(style);
-    if [adapter, encoder]
+    if crate::control_models::style_files(style)
         .iter()
         .all(|f| models.join(f.rel_path()).is_file())
     {
@@ -96,21 +95,28 @@ mod tests {
             StyleReference::IpAdapterSd15,
             StyleReference::IpAdapterSdxl,
             StyleReference::FluxRedux,
+            StyleReference::FluxUso,
+            StyleReference::Krea2StyleLora,
         ] {
-            // Both IP-Adapters share their encoder: a folder each.
+            // Both IP-Adapters share their encoder, as Redux and USO do: a folder each.
             let models = temp_root("style-models");
             let err = check_models_in(&models, style).unwrap_err();
             assert!(
                 err.contains("Download it in the Style reference panel"),
                 "{err}"
             );
-            let (adapter, encoder) = crate::control_models::style_files(style);
-            // The adapter alone is not enough: it reads the picture through the encoder.
-            for (i, file) in [adapter, encoder].iter().enumerate() {
+            let files = crate::control_models::style_files(style);
+            // Each file alone is not enough: an adapter reads the picture through its
+            // encoder, and USO's projector needs its LoRA.
+            for (i, file) in files.iter().enumerate() {
                 let path = models.join(file.rel_path());
                 fs::create_dir_all(path.parent().unwrap()).unwrap();
                 fs::write(&path, b"w").unwrap();
-                assert_eq!(check_models_in(&models, style).is_ok(), i == 1, "{style:?}");
+                assert_eq!(
+                    check_models_in(&models, style).is_ok(),
+                    i == files.len() - 1,
+                    "{style:?}"
+                );
             }
             let _ = fs::remove_dir_all(&models);
         }

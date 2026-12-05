@@ -30,9 +30,11 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 pub use arch_id::RecipeArch;
+#[cfg(test)]
+pub(crate) use controlnet::CONTROLNET_MODELS_DIR;
 pub use controlnet::{
-    read_controlnet, set_controlnet_image, typescript_controlnet_consts, ControlNetRequest,
-    ControlType, CONTROLNET_KEY, CONTROLNET_MODELS_DIR,
+    read_controlnet, set_controlnet_image, typescript_controlnet_consts, ArchControlNet,
+    ControlNetMethod, ControlNetRequest, ControlType, CONTROLNET_KEY, MODEL_PATCHES_DIR,
 };
 pub(crate) use controls::{check_values, SEED_MAX};
 pub use controls::{synthetic_controls, typescript_saved_default_ranges_const, SavedDefaultRange};
@@ -159,7 +161,7 @@ fn compile_recipe(
     }
 }
 
-/// Read a generate's ControlNet request (`values.controlnet`) and check `manifest`'s arch
+/// Read a generate's ControlNet request (`values.controlnet`) and the way `manifest`'s arch
 /// takes one, so a queued job fails at once rather than when its turn comes. `None` when the
 /// job has no control image.
 ///
@@ -168,7 +170,7 @@ fn compile_recipe(
 pub fn controlnet_request(
     manifest: &ManifestFile,
     values: &HashMap<String, Value>,
-) -> Result<Option<ControlNetRequest>, String> {
+) -> Result<Option<(ControlNetRequest, ArchControlNet)>, String> {
     if read_controlnet(values)?.is_none() {
         return Ok(None);
     }

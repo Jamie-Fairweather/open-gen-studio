@@ -435,6 +435,43 @@ describe("ControlNetControls", () => {
     expect(other).not.toHaveBeenCalled()
   })
 
+  it("lists again for an arch whose ControlNets are in another folder", () => {
+    const onRefreshModels = vi.fn()
+    // SDXL's list, from `controlnet`, is not Z-Image's.
+    const { rerender } = render(
+      <ControlNetControls
+        {...props({
+          arch: "z-image",
+          imageSrc: "asset://a.png",
+          models: ["union.safetensors"],
+          modelsDir: "controlnet",
+          onRefreshModels,
+        })}
+      />
+    )
+    expect(onRefreshModels).toHaveBeenCalledTimes(1)
+    expect(
+      screen.getByText("Looking for ControlNet models…")
+    ).toBeInTheDocument()
+    rerender(
+      <ControlNetControls
+        {...props({
+          arch: "z-image",
+          imageSrc: "asset://a.png",
+          models: [],
+          modelsDir: "model_patches",
+          onRefreshModels,
+        })}
+      />
+    )
+    expect(onRefreshModels).toHaveBeenCalledTimes(1)
+    expect(
+      screen.getByText(
+        /put a ControlNet made for Z-Image in the model_patches folder/
+      )
+    ).toBeInTheDocument()
+  })
+
   it("says when the Blueprint's arch takes no ControlNet, and still lets the image go", async () => {
     const p = props({ arch: "flux2", imageSrc: "asset://a.png" })
     const { container } = render(<ControlNetControls {...p} />)

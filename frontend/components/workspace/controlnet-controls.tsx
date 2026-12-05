@@ -39,6 +39,7 @@ import {
 } from "@/components/workspace/installed-node"
 import { archLabel } from "@/lib/arch"
 import {
+  CONTROLNET_MODELS_DIR,
   CONTROLNET_STRENGTH_MAX,
   CONTROLNET_STRENGTH_MIN,
   CONTROLNET_STRENGTH_STEP,
@@ -48,6 +49,7 @@ import {
   controlNetArchList,
   controlNetCatalogFor,
   controlNetFamily,
+  controlNetModelsDir,
   formatControlStrength,
   suggestedControlNet,
   type ControlType,
@@ -84,6 +86,12 @@ export type ControlNetControlsProps = {
   model: string
   /** Installed ControlNet model files; null until they are listed. */
   models: string[] | null
+  /**
+   * The models folder `models` was listed from; a list from another folder than
+   * the arch's (`controlNetModelsDir`) is listed again. The shared `controlnet`
+   * folder when not given.
+   */
+  modelsDir?: string | null
   onModelChange: (model: string) => void
   strength: number
   onStrengthChange: (strength: number) => void
@@ -111,7 +119,7 @@ export type ControlNetControlsProps = {
  * Advanced rail frame for ControlNet: a control image (edges, a depth map, a
  * pose, line art or the picture itself, or a photo to make one of those from)
  * that steers the layout of the next Generate, read by a ControlNet model from
- * the shared `controlnet` models folder, with the catalog's models for the
+ * the arch's ControlNet models folder, with the catalog's models for the
  * Blueprint's family one click away. A Blueprint whose arch takes no
  * ControlNet says so instead.
  */
@@ -128,6 +136,7 @@ export function ControlNetControls({
   onLoadCatalog,
   model,
   models,
+  modelsDir = CONTROLNET_MODELS_DIR,
   onModelChange,
   strength,
   onStrengthChange,
@@ -142,11 +151,14 @@ export function ControlNetControls({
   const fileRef = useRef<HTMLInputElement>(null)
   const preprocessLabelId = useId()
   const family = controlNetFamily(arch)
+  const dir = controlNetModelsDir(arch) ?? CONTROLNET_MODELS_DIR
   const pick = () => fileRef.current?.click()
 
   // The model list and the catalog load the first time a Blueprint that takes a
-  // ControlNet shows.
-  const listed = models !== null
+  // ControlNet shows, and the list again for one whose ControlNets are in
+  // another folder (Z-Image's in `model_patches`).
+  const listed = models !== null && modelsDir === dir
+  const listedModels = listed ? models : null
   useEffect(() => {
     if (family && !listed) onRefreshModels()
   }, [family, listed, onRefreshModels])
@@ -218,7 +230,7 @@ export function ControlNetControls({
   }
 
   const typeItem = TYPE_ITEMS.find((item) => item.value === controlType) ?? null
-  const modelItems = (models ?? []).map((name) => ({
+  const modelItems = (listedModels ?? []).map((name) => ({
     value: name,
     label: name,
   }))
@@ -399,10 +411,10 @@ export function ControlNetControls({
                 </Select>
               ) : null}
               <p className="text-3xs text-muted-foreground">
-                {models === null
+                {listedModels === null
                   ? "Looking for ControlNet models…"
                   : modelItems.length === 0
-                    ? `No ControlNet models yet. Download one below, or put a ControlNet made for ${archLabel(family)} in the controlnet folder of the models folder, then look again.`
+                    ? `No ControlNet models yet. Download one below, or put a ControlNet made for ${archLabel(family)} in the ${dir} folder of the models folder, then look again.`
                     : suggestion && !suggestion.ready
                       ? `Use one made for ${archLabel(family)}. ${suggestion.name} reads this kind of image: download it below.`
                       : `Use one made for ${archLabel(family)}.`}

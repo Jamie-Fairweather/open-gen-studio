@@ -5,6 +5,7 @@ import {
   type RecipeArch,
 } from "@/lib/arch"
 import {
+  CONTROLNET_METHOD_MODELS_DIRS,
   CONTROLNET_MODELS_DIR,
   CONTROLNET_STRENGTH_DEFAULT,
   CONTROLNET_STRENGTH_MAX,
@@ -18,6 +19,7 @@ import {
 import type { ModelFileEntry, StudioTab } from "@/lib/host"
 
 export {
+  CONTROLNET_MODELS_DIR,
   CONTROLNET_STRENGTH_DEFAULT,
   CONTROLNET_STRENGTH_MAX,
   CONTROLNET_STRENGTH_MIN,
@@ -128,7 +130,21 @@ export function controlNetFamily(
   arch: string | null | undefined
 ): RecipeArch | null {
   if (!arch || !isRecipeArch(arch)) return null
-  return RECIPE_ARCH_PROFILES[arch].controlnet
+  return RECIPE_ARCH_PROFILES[arch].controlnet?.family ?? null
+}
+
+/**
+ * The models folder an `arch` Blueprint's ControlNet models come from: the
+ * shared `controlnet` folder, or `model_patches` for Z-Image's Fun ControlNets.
+ * Null when it takes no ControlNet (or the arch is unknown). From the Rust
+ * profile table, the folder the host checks the model is in.
+ */
+export function controlNetModelsDir(
+  arch: string | null | undefined
+): string | null {
+  if (!arch || !isRecipeArch(arch)) return null
+  const method = RECIPE_ARCH_PROFILES[arch].controlnet?.method
+  return method ? CONTROLNET_METHOD_MODELS_DIRS[method] : null
 }
 
 /**
@@ -138,21 +154,23 @@ export function controlNetFamily(
  */
 export function controlNetArchList(): string {
   const labels = RECIPE_ARCHES.filter(
-    (arch) => RECIPE_ARCH_PROFILES[arch].controlnet === arch
+    (arch) => RECIPE_ARCH_PROFILES[arch].controlnet?.family === arch
   ).map((arch) => RECIPE_ARCH_PROFILES[arch].label)
   if (labels.length <= 1) return labels.join("")
   return `${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}`
 }
 
 /**
- * The ControlNet models a generate can pick: files straight inside the shared
- * `controlnet` models folder (ComfyUI names a file in a subfolder with the
- * system's own separator, so only top-level files are offered), sorted by name.
+ * The ControlNet models a generate can pick: files straight inside the models
+ * folder `dir` (the shared `controlnet` one unless said; ComfyUI names a file
+ * in a subfolder with the system's own separator, so only top-level files are
+ * offered), sorted by name.
  */
 export function controlNetModelNames(
-  files: readonly ModelFileEntry[]
+  files: readonly ModelFileEntry[],
+  dir: string = CONTROLNET_MODELS_DIR
 ): string[] {
-  const prefix = `${CONTROLNET_MODELS_DIR}/`
+  const prefix = `${dir}/`
   return files
     .map((f) => f.relativePath)
     .filter((rel) => rel.startsWith(prefix))
@@ -191,7 +209,10 @@ export function formatControlStrength(value: number): string {
 export type ControlNetInput = {
   controlImage?: ControlImage | null
   controlType?: ControlType
-  /** File name in the `controlnet` models folder; empty when none is picked. */
+  /**
+   * File name in the arch's ControlNet models folder (`controlNetModelsDir`);
+   * empty when none is picked.
+   */
   controlModel?: string
   controlStrength?: number
   /**

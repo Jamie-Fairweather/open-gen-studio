@@ -99,10 +99,48 @@ describe("style reference in the studio store", () => {
     store.getState().setStyleStrength(0.93)
     expect(store.getState().styleStrength).toBe(0.95)
     await store.getState().handleGenerate()
+    // Flux.1 runs Redux or USO: the request names which.
     expect(host.generateImages).toHaveBeenLastCalledWith(
       "bp1",
       expect.objectContaining({
-        styleReference: { path: "C:/gallery/look.png", strength: 0.95 },
+        styleReference: {
+          path: "C:/gallery/look.png",
+          strength: 0.95,
+          method: "fluxRedux",
+        },
+      }),
+      1
+    )
+  })
+
+  it("runs the way picked, and asks for that way's models", async () => {
+    const store = readyStore()
+    const uso = makeControlModel({
+      ...redux,
+      id: "style-flux-uso",
+      name: "USO",
+      styleReference: "fluxUso",
+      ready: false,
+    })
+    store.setState({ controlModelsCatalog: [redux, uso] })
+    expect(store.getState().styleMethod).toBeNull()
+    store
+      .getState()
+      .setStyleImage({ path: "C:/gallery/look.png", sourceId: "g1" })
+    store.getState().setStyleMethod("fluxUso")
+    await store.getState().handleGenerate()
+    // Redux is installed, but USO is what runs.
+    expect(host.generateImages).not.toHaveBeenCalled()
+    expect(vi.mocked(notify).mock.lastCall?.[0]).toMatchObject({
+      title: "Download the style models first",
+      description: "The style reference needs USO.",
+    })
+    store.setState({ controlModelsCatalog: [redux, { ...uso, ready: true }] })
+    await store.getState().handleGenerate()
+    expect(host.generateImages).toHaveBeenLastCalledWith(
+      "bp1",
+      expect.objectContaining({
+        styleReference: expect.objectContaining({ method: "fluxUso" }),
       }),
       1
     )

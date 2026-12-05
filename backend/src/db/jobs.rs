@@ -515,6 +515,7 @@ pub(crate) mod tests {
             serde_json::to_value(crate::recipe::StyleReferenceRequest {
                 path: "C:/e.png".into(),
                 strength: None,
+                method: None,
             })
             .unwrap(),
         );

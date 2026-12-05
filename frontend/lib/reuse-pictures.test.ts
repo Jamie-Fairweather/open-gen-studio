@@ -226,5 +226,12 @@ describe("planReusePictures", () => {
       style: { method: null },
       notes: [CONTROL_IMAGE_GONE, STYLE_IMAGE_GONE],
     })
+    // A stored method that is only an object key, not a way to run it.
+    const inherited = plan(
+      { styleReference: { path: "s.png", method: "constructor" } },
+      sdxl,
+      NO_REUSE_IMAGES
+    )
+    expect(inherited.style).toMatchObject({ method: null })
   })
 })

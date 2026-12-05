@@ -224,7 +224,8 @@ export function planReusePictures(input: {
     style = {
       strength: styleStrength,
       method:
-        typeof method === "string" && method in STYLE_REFERENCE_LABEL
+        typeof method === "string" &&
+        Object.hasOwn(STYLE_REFERENCE_LABEL, method)
           ? (method as StyleReference)
           : null,
     }

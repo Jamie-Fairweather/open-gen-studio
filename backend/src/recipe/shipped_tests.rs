@@ -3781,6 +3781,220 @@ fn a_flux3_edit_works_with_loras_and_each_upscaler() {
     }
 }
 
+/// `values` with two layout boxes: a car low on the left, then a dog on the right.
+fn with_layout(mut values: HashMap<String, Value>) -> HashMap<String, Value> {
+    values.insert(
+        "layout".into(),
+        json!({ "boxes": [
+            { "x": 0.0, "y": 0.5, "width": 0.5, "height": 0.25, "label": "a red car" },
+            { "x": 0.75, "y": 0.25, "width": 0.25, "height": 0.5, "label": " a dog " }
+        ] }),
+    );
+    values
+}
+
+/// The `CreateBoundingBoxes` node [`with_layout`]'s boxes make on a `width` x `height`
+/// canvas: pixel boxes, each label its description, as the template's canvas stores them.
+fn layout_boxes_node(width: i64, height: i64) -> Value {
+    json!({
+        "class_type": "CreateBoundingBoxes",
+        "inputs": {
+            "width": width,
+            "height": height,
+            "editor_state": { "__value__": [
+                {
+                    "x": 0, "y": height / 2, "width": width / 2, "height": height / 4,
+                    "metadata": { "type": "obj", "text": "", "desc": "a red car", "palette": [] }
+                },
+                {
+                    "x": width * 3 / 4, "y": height / 4, "width": width / 4, "height": height / 2,
+                    "metadata": { "type": "obj", "text": "", "desc": "a dog", "palette": [] }
+                }
+            ] },
+            "last_incoming": { "__value__": [] }
+        }
+    })
+}
+
+#[test]
+fn a_flux3_layout_compiles_to_the_official_template_wiring() {
+    // `templates/image_flux3_klein_distilled_t2i.json` (and `_image_edit.json`):
+    // CreateBoundingBoxes (the canvas at the image's size, its boxes in `editor_state`) ->
+    // `elements` (output 2) -> Flux3LayoutPrompt `element`, the prompt in its `prompt`, and
+    // its STRING into the prompt's CLIPTextEncode `text`; the zeroed negative zeroes that
+    // encode.
+    let manifest = load("flux3-image-klein");
+    let txt2img = compile_ok("flux3-image-klein", &manifest, &ui_values(&manifest));
+    let graph = compile_ok(
+        "flux3-image-klein layout",
+        &manifest,
+        &with_layout(ui_values(&manifest)),
+    );
+
+    let mut want = txt2img.clone();
+    let obj = want.as_object_mut().unwrap();
+    obj.remove("4");
+    obj.remove("5");
+    want["700"] = layout_boxes_node(1024, 1024);
+    want["701"] = json!({
+        "class_type": "Flux3LayoutPrompt",
+        "inputs": { "prompt": PROMPT, "element": ["700", 2] }
+    });
+    want["702"] = json!({
+        "class_type": "CLIPTextEncode",
+        "inputs": { "text": ["701", 0], "clip": ["2", 0] }
+    });
+    want["703"] = json!({
+        "class_type": "ConditioningZeroOut",
+        "inputs": { "conditioning": ["702", 0] }
+    });
+    want["7"]["inputs"]["positive"] = json!(["702", 0]);
+    want["7"]["inputs"]["negative"] = json!(["703", 0]);
+    assert_eq!(graph, want);
+
+    // The canvas is the image's size: a 1344 x 768 job draws its boxes on 1344 x 768.
+    let mut values = with_layout(ui_values(&manifest));
+    values.insert("width".into(), json!(1344));
+    values.insert("height".into(), json!(768));
+    let graph = compile_ok("flux3 layout 1344x768", &manifest, &values);
+    assert_eq!(graph["700"], layout_boxes_node(1344, 768));
+
+    // No boxes, or a cleared layout, is the plain graph.
+    for cleared in [json!(null), json!({ "boxes": [] })] {
+        let mut values = ui_values(&manifest);
+        values.insert("layout".into(), cleared);
+        assert_eq!(compile_ok("flux3 no layout", &manifest, &values), txt2img);
+    }
+
+    // A Base-style Blueprint (CFG 3.5) keeps its encoded negative.
+    let mut base = load("flux3-image-klein");
+    base.capabilities.negative = true;
+    base.defaults.insert("cfg".into(), json!(3.5));
+    let mut values = with_layout(ui_values(&base));
+    values.insert("negative".into(), json!(NEGATIVE));
+    let graph = compile_ok("flux3 base layout", &base, &values);
+    assert_eq!(link_of(&graph, "7", "positive"), Some(("702", 0)));
+    assert_eq!(link_of(&graph, "7", "negative"), Some(("5", 0)));
+    assert_eq!(graph["5"]["inputs"]["text"], NEGATIVE);
+    assert!(nodes_of_class(&graph, "ConditioningZeroOut").is_empty());
+}
+
+#[test]
+fn a_flux3_layout_edit_places_boxes_on_the_picture() {
+    // The edit template draws its boxes over the picture (`background`, which only shows in
+    // ComfyUI's canvas) at its size, and ReferenceMultiLatent reads the layout's encode.
+    let manifest = load("flux3-image-klein");
+    let values = with_layout(with_edit(ui_values(&manifest)));
+    let graph = compile_ok("flux3 layout edit", &manifest, &values);
+    // The finished image's size: the 800 x 600 picture at a megapixel.
+    assert_eq!(graph["700"], layout_boxes_node(1168, 880));
+    let (reference, _) = link_of(&graph, "7", "positive").expect("positive");
+    assert_eq!(class_of(&graph, reference), "ReferenceMultiLatent");
+    assert_eq!(link_of(&graph, reference, "positive"), Some(("702", 0)));
+    assert_eq!(link_of(&graph, reference, "negative"), Some(("703", 0)));
+    assert_eq!(link_of(&graph, "703", "conditioning"), Some(("702", 0)));
+    assert_eq!(link_of(&graph, "702", "text"), Some(("701", 0)));
+}
+
+#[test]
+fn a_flux3_layout_inpaint_samples_the_whole_picture() {
+    // The boxes are drawn on the whole picture, so an inpaint never samples just the part
+    // around its mask: FLUX 3 would place them in that crop instead.
+    let dot = PixelBox {
+        x: 400,
+        y: 300,
+        width: 10,
+        height: 10,
+    };
+    assert!(expected_plan(Some(dot), None, false).crops());
+    let manifest = load("flux3-image-klein");
+    let values = with_painted_inpaint(ui_values(&manifest), 1.0, Some(dot), None);
+    let plain = compile_ok("flux3 inpaint", &manifest, &values);
+    assert_eq!(nodes_of_class(&plain, "ImageCrop").len(), 1);
+
+    let graph = compile_ok("flux3 layout inpaint", &manifest, &with_layout(values));
+    for class in ["ImageCrop", "CropMask"] {
+        assert!(nodes_of_class(&graph, class).is_empty(), "{class}");
+    }
+    // The layout's encode still reaches the sampler, through the inpaint's conditioning.
+    let (inpaint, _) = link_of(&graph, "7", "positive").expect("positive");
+    assert_eq!(class_of(&graph, inpaint), "InpaintModelConditioning");
+    let (encode, _) = link_of(&graph, inpaint, "positive").expect("positive");
+    let (layout, _) = link_of(&graph, encode, "text").expect("text");
+    assert_eq!(class_of(&graph, layout), "Flux3LayoutPrompt");
+}
+
+#[test]
+fn a_flux3_layout_works_with_loras_and_each_upscaler() {
+    let manifest = load("flux3-image-klein");
+    for (name, upscale) in upscale_options() {
+        let label = format!("flux3-image-klein layout + {name}");
+        let mut values = with_loras(with_layout(ui_values(&manifest)));
+        values.insert("upscale".into(), upscale);
+        let graph = without_restore_tail(&compile_ok(&label, &manifest, &values));
+        let tip = assert_lora_chain(&label, &graph);
+
+        // The layout's encode reads the LoRA'd CLIP.
+        let (encode, _) = link_of(&graph, "7", "positive").expect("positive");
+        assert_eq!(class_of(&graph, encode), "CLIPTextEncode", "{label}");
+        assert_eq!(link_of(&graph, encode, "clip"), Some((tip.as_str(), 1)));
+        let (layout, _) = link_of(&graph, encode, "text").expect("text");
+        assert_eq!(class_of(&graph, layout), "Flux3LayoutPrompt", "{label}");
+        assert_eq!(graph[layout]["inputs"]["prompt"], PROMPT);
+
+        // Ultimate SD Upscale refines each tile with the plain prompt: the boxes place
+        // things in the whole picture, not in a tile.
+        for usdu in nodes_of_class(&graph, "UltimateSDUpscale") {
+            assert_eq!(link_of(&graph, usdu, "positive"), Some(("4", 0)), "{label}");
+            assert_eq!(link_of(&graph, usdu, "negative"), Some(("5", 0)), "{label}");
+            assert_eq!(link_of(&graph, "5", "conditioning"), Some(("4", 0)));
+            assert_eq!(link_of(&graph, "4", "clip"), Some((tip.as_str(), 1)));
+        }
+    }
+}
+
+#[test]
+fn a_layout_needs_an_arch_that_reads_one_and_an_upscale_drops_it() {
+    // Only FLUX 3 reads a layout: anywhere else the job is refused when it is queued.
+    for id in corpus_ids() {
+        let manifest = load(&id);
+        let values = with_layout(ui_values(&manifest));
+        let arch = RecipeArch::parse(&manifest.arch).expect("arch");
+        if arch_profile(arch).layout.is_some() {
+            compile_ok(&id, &manifest, &values);
+            continue;
+        }
+        let err = super::check_flow(&manifest, &values).unwrap_err();
+        assert!(err.contains("Layout boxes don't work"), "{id}: {err}");
+        assert_eq!(compile(&manifest, &values).unwrap_err(), err, "{id}");
+    }
+
+    // A broken layout is refused too.
+    let manifest = load("flux3-image-klein");
+    let mut values = ui_values(&manifest);
+    values.insert(
+        "layout".into(),
+        json!({ "boxes": [{ "x": 0.9, "y": 0.0, "width": 0.5, "height": 0.5, "label": "car" }] }),
+    );
+    let err = compile(&manifest, &values).unwrap_err();
+    assert!(err.contains("past the edge"), "{err}");
+
+    // A refine of an image made with a layout refines it as it is.
+    let mut values = with_layout(ui_values(&manifest));
+    values.insert(
+        "upscale".into(),
+        json!({
+            "modelId": "realesrgan-x2plus", "filename": "RealESRGAN_x2plus.pth", "scale": 2,
+            "usdu": true, "sourceImage": "oga_upscale_in.png"
+        }),
+    );
+    let graph = compile_upscale(Some(&manifest), &values).unwrap();
+    assert_valid_graph("upscale with layout", &graph);
+    for class in ["CreateBoundingBoxes", "Flux3LayoutPrompt"] {
+        assert!(nodes_of_class(&graph, class).is_empty(), "{class}");
+    }
+}
+
 #[test]
 fn qwen_image_edit_2511_is_comfy_orgs_fp8mixed_with_qwen_images_encoder_and_vae() {
     // T17: the one new file is Comfy-Org's fp8mixed model (20.53 GB), the one the official

@@ -33,6 +33,7 @@ const info: ImageInfo = {
   varyMode: null,
   controlNet: null,
   styleStrength: null,
+  layout: [],
   source: null,
 }
 

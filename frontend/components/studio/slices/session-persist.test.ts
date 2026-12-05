@@ -54,6 +54,7 @@ function source(
     startImage: null,
     varyStrength: 0.6,
     editMode: false,
+    layoutBoxes: [],
     imageToPrompt: {
       imagePaths: [],
       imageMode: "common",

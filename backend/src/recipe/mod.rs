@@ -10,6 +10,7 @@ mod edit;
 mod graph;
 mod img2img;
 mod inpaint;
+mod layout;
 mod lora;
 mod profile;
 pub mod segment;
@@ -45,6 +46,9 @@ pub use img2img::{
     typescript_img2img_consts, Img2ImgRequest, RecipeFlow, IMG2IMG_DENOISE_DEFAULT, IMG2IMG_KEY,
 };
 pub use inpaint::{painted_box, typescript_inpaint_consts, PixelBox};
+pub use layout::{
+    layout_labels, typescript_layout_consts, LayoutMethod, LayoutRequest, LAYOUT_KEY,
+};
 pub use profile::{arch_profile, loras_compatible, typescript_profiles_const, ArchProfile};
 pub use style_reference::{
     read_style_reference, set_style_reference_image, typescript_style_reference_consts,
@@ -69,6 +73,8 @@ use arch::{
 /// image's own shape ([`edit_output_size`]). A `values.controlnet` control image
 /// (staged the same way, [`set_controlnet_image`]) steers the sampler on archs that take one,
 /// and a `values.styleReference` picture ([`set_style_reference_image`]) lends it its look.
+/// `values.layout` boxes ([`LayoutRequest`]) place labelled things where the user drew them,
+/// on archs that read a layout.
 /// Number settings are checked against the Blueprint's control ranges first
 /// ([`check_values`]), so a negative seed or 0 steps fails here, not in ComfyUI.
 pub fn compile(manifest: &ManifestFile, values: &HashMap<String, Value>) -> Result<Value, String> {
@@ -81,12 +87,12 @@ pub fn compile(manifest: &ManifestFile, values: &HashMap<String, Value>) -> Resu
 
 /// The flow a generate of `manifest` compiles as ([`RecipeFlow::of_job`]), checked against
 /// its arch: an inpaint (a Vary with a mask or an outpaint) needs an arch whose profile
-/// takes one ([`ArchProfile::inpaint`]), and an edit one whose profile edits
-/// ([`ArchProfile::edit`]).
+/// takes one ([`ArchProfile::inpaint`]), an edit one whose profile edits
+/// ([`ArchProfile::edit`]), and layout boxes one that reads them ([`ArchProfile::layout`]).
 ///
 /// # Errors
-/// When the flow is not supported, gets less than it needs, or its arch can't inpaint or
-/// edit.
+/// When the flow is not supported, gets less than it needs, its arch can't inpaint or
+/// edit, or its layout boxes are not valid or not read by its arch.
 pub fn check_flow(
     manifest: &ManifestFile,
     values: &HashMap<String, Value>,
@@ -97,6 +103,7 @@ pub fn check_flow(
         let profile = arch_profile(arch);
         inpaint::check_inpaint(&profile, values)?;
         edit::check_edit(&profile, &manifest.flow_type, values)?;
+        layout::check_layout(&profile, values)?;
     }
     Ok(flow)
 }
@@ -208,9 +215,9 @@ pub fn style_reference_request(
 /// Ultimate SD Upscale refines each tile with the Blueprint's models, prompt and seed, so it
 /// compiles the Blueprint's recipe (`manifest`, the one that made the image) and keeps only
 /// the nodes the refine reads. A plain upscale model, SeedVR2 or SUPIR needs no Blueprint. The image
-/// is refined as it is: an img2img start image, a ControlNet control image or a style
-/// reference in the values (the image was made with one) is not loaded, and an img2img-only Blueprint refines like
-/// any other.
+/// is refined as it is: an img2img start image, a ControlNet control image, a style
+/// reference or layout boxes in the values (the image was made with one) are not used, and an
+/// img2img-only Blueprint refines like any other.
 ///
 /// # Errors
 /// When `values.upscale` names no model or no image, when Ultimate SD Upscale is asked for
@@ -230,6 +237,7 @@ pub fn compile_upscale(
             values.remove(IMG2IMG_KEY);
             values.remove(CONTROLNET_KEY);
             values.remove(STYLE_REFERENCE_KEY);
+            values.remove(LAYOUT_KEY);
             compile_recipe(manifest, &values)
         }
         _ => upscale_tail::compile_image_upscale(values, &opts),

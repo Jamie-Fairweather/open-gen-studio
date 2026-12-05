@@ -177,6 +177,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<crate::recipe::ControlNetRequest>()
         .typ::<crate::recipe::ControlType>()
         .typ::<crate::recipe::StyleReferenceRequest>()
+        .typ::<crate::recipe::LayoutRequest>()
 }
 
 #[cfg(test)]

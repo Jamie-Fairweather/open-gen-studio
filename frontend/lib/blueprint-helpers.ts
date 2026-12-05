@@ -57,13 +57,15 @@ export function applyReuseAllSettings(
 ): Record<string, unknown> {
   const next = { ...base }
   for (const [key, value] of Object.entries(recipe.values)) {
-    // LoRAs, Refine, the Vary start image and the ControlNet have their own controls.
+    // LoRAs, Refine, the Vary start image, the ControlNet and the layout boxes
+    // have their own controls.
     if (
       key === "prompt" ||
       key === "loras" ||
       key === "upscale" ||
       key === "img2img" ||
-      key === "controlnet"
+      key === "controlnet" ||
+      key === "layout"
     ) {
       continue
     }

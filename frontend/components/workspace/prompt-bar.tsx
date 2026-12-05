@@ -5,6 +5,7 @@ import {
   CopyIcon,
   ImageIcon,
   LayersIcon,
+  LayoutTemplateIcon,
   LibraryIcon,
   PaletteIcon,
   RatioIcon,
@@ -23,6 +24,7 @@ import {
   selectActiveArch,
   selectActiveDetail,
   selectCanEdit,
+  selectCanLayout,
   selectCanGenerate,
   selectEditing,
   selectGenerateLane,
@@ -58,6 +60,7 @@ import {
 } from "@/lib/vary"
 import { inpaintSupported } from "@/lib/inpaint"
 import { archLabel as archDisplayName } from "@/lib/arch"
+import { formatLayoutCount, labelledLayoutBoxes } from "@/lib/layout"
 import { PromptLibrary } from "./prompt-library"
 import { StartImageControl } from "./start-image-control"
 
@@ -143,6 +146,10 @@ type PromptBarProps = {
   editing?: boolean
   /** Switch between Vary and Edit. Omitted: the Blueprint can't edit. */
   onEditingChange?: (editing: boolean) => void
+  /** Labelled layout boxes the next Generate places things in. */
+  layoutBoxCount?: number
+  /** Open the layout editor. Omitted: the Blueprint reads no layout, so no Layout button. */
+  onOpenLayout?: () => void
 }
 
 /** True when a drag carries files (not text or a link). */
@@ -200,6 +207,8 @@ export function PromptBar({
   archLabel = null,
   editing = false,
   onEditingChange,
+  layoutBoxCount = 0,
+  onOpenLayout,
 }: PromptBarProps) {
   const promptEmpty = !prompt.trim()
   // Any generate on the lane (running, paused or waiting): a new one queues behind it.
@@ -643,6 +652,37 @@ export function PromptBar({
             />
           ) : null}
 
+          {onOpenLayout ? (
+            <WithTooltip label="Place things where you draw boxes">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                className="rounded-full"
+                disabled={!canGenerate}
+                onClick={onOpenLayout}
+                aria-label={
+                  layoutBoxCount > 0
+                    ? `Layout: ${formatLayoutCount(layoutBoxCount)}`
+                    : "Layout"
+                }
+              >
+                <LayoutTemplateIcon
+                  className={cn(
+                    "size-3.5",
+                    layoutBoxCount > 0 && "text-primary"
+                  )}
+                />
+                <span>Layout</span>
+                {layoutBoxCount > 0 ? (
+                  <span className="text-muted-foreground tabular-nums">
+                    · {layoutBoxCount}
+                  </span>
+                ) : null}
+              </Button>
+            </WithTooltip>
+          ) : null}
+
           <div className="ms-auto flex items-center gap-2">
             {onUsePrompt ? (
               <Popover open={libraryOpen} onOpenChange={setLibraryOpen}>
@@ -849,8 +889,11 @@ export function StudioPromptBar() {
       handleStartImagePaste: s.handleStartImagePaste,
       setInpaintEditorOpen: s.setInpaintEditorOpen,
       setEditMode: s.setEditMode,
+      layoutBoxes: s.layoutBoxes,
+      setLayoutEditorOpen: s.setLayoutEditorOpen,
     }))
   )
+  const canLayout = useStudioSelector(selectCanLayout)
   const startImage = prompt.canVary ? prompt.startImage : null
   const activeArch = useStudioSelector(selectActiveArch)
   const canEdit = useStudioSelector(selectCanEdit)
@@ -938,6 +981,10 @@ export function StudioPromptBar() {
       archLabel={activeArch ? archDisplayName(activeArch) : null}
       editing={editing}
       onEditingChange={canEdit && !editOnly ? prompt.setEditMode : undefined}
+      layoutBoxCount={labelledLayoutBoxes(prompt.layoutBoxes).length}
+      onOpenLayout={
+        canLayout ? () => prompt.setLayoutEditorOpen(true) : undefined
+      }
     />
   )
 }

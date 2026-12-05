@@ -18,6 +18,7 @@ use super::graph::{link_from_input, next_node_id};
 use super::inpaint::{
     finish_with_repaint, insert_node, InpaintArea, InpaintPlan, OutpaintRequest, PixelBox,
 };
+use super::layout::read_layout;
 use super::upscale_tail::{denoise_schedule_steps, RecipeWiring};
 use super::values::value_i64;
 
@@ -379,8 +380,9 @@ fn staged_img2img(values: &HashMap<String, Value>) -> Result<Option<StagedImg2Im
 
 /// What an inpaint job the run has staged samples and where it goes ([`InpaintPlan`]);
 /// `None` for a job that doesn't repaint part of its image. A job that asks for the whole
-/// picture ([`InpaintArea::Whole`]), or is steered by a ControlNet image (which shows the
-/// whole picture), samples the whole canvas.
+/// picture ([`InpaintArea::Whole`]), is steered by a ControlNet image (which shows the
+/// whole picture), or places layout boxes (drawn on the whole picture), samples the whole
+/// canvas.
 ///
 /// # Errors
 /// When the request is not valid, the start image's size was not staged, or nothing is
@@ -401,8 +403,9 @@ pub(crate) fn inpaint_plan(values: &HashMap<String, Value>) -> Result<Option<Inp
             .map_err(|e| format!("The inpaint mask's painted area is not valid: {e}"))?,
         None => None,
     };
-    let whole =
-        request.inpaint_area == Some(InpaintArea::Whole) || read_controlnet(values)?.is_some();
+    let whole = request.inpaint_area == Some(InpaintArea::Whole)
+        || read_controlnet(values)?.is_some()
+        || read_layout(values)?.is_some();
     InpaintPlan::new(size, request.growth(), painted, whole).map(Some)
 }
 

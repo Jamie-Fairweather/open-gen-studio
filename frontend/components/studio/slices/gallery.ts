@@ -48,6 +48,7 @@ import {
 } from "@/lib/blueprint-helpers"
 import { normalizeControlValues } from "@/lib/control-values"
 import { aspectIdFromSize, syncSizeControls } from "@/lib/image-size"
+import { layoutBoxesOf } from "@/lib/layout"
 import { defaultsFromBlueprintDetail } from "@/lib/blueprint-session/defaults"
 import { blueprintSession } from "@/lib/blueprint-session/state"
 import { notify, notifyDismiss, notifyInfo, notifySuccess } from "@/lib/notify"
@@ -765,6 +766,9 @@ export const createGallerySlice: StateCreator<
     if (recipe.prompt) {
       state.setPrompt(recipe.prompt)
     }
+    // The layout boxes it was made with, or none: they are the Studio's, not
+    // one Blueprint's, so they land now.
+    state.setLayoutBoxes(layoutBoxesOf(recipe.values))
 
     const width = Number(recipe.values.width)
     const height = Number(recipe.values.height)

@@ -278,6 +278,7 @@ export const createGenerationSlice: StateCreator<
         styleImage: state.styleImage,
         styleStrength: state.styleStrength,
         styleMethod: state.styleMethod,
+        layoutBoxes: state.layoutBoxes,
       }
       const vary = varyRequest(payloadInput)
       const needs = flowNeeds(activeDetail?.flowType, vary)

@@ -11,6 +11,7 @@ import type {
 } from "@/lib/host"
 import type { ControlImage, ControlType } from "@/lib/controlnet"
 import type { ControlModelInfo } from "@/lib/generated/bindings"
+import type { LayoutBox } from "@/lib/layout"
 import type { StyleImage, StyleReference } from "@/lib/style-reference"
 import type { StartImage } from "@/lib/vary"
 
@@ -235,6 +236,8 @@ export type BuildGenerateValuesInput = {
   styleStrength?: number
   /** The way picked to run the style reference; omitted or null is the arch's first. */
   styleMethod?: StyleReference | null
+  /** Boxes that place labelled things in the image; omitted or empty places none. */
+  layoutBoxes?: readonly LayoutBox[]
 }
 
 /** Install state the missing-models check reads, on top of the payload input. */

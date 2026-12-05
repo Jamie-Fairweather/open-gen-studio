@@ -16,7 +16,7 @@ use serde_json::{json, Map, Value};
 use specta::Type;
 use std::collections::HashMap;
 
-use super::graph::{is_linked, link_from_input, next_node_id};
+use super::graph::{link_from_input, next_node_id, replace_prompt_encode, set_link};
 use super::upscale_tail::RecipeWiring;
 use super::{ArchProfile, MODEL_PATCHES_DIR};
 use crate::control_models::{
@@ -43,10 +43,6 @@ const STYLE_FIRST_NODE: u64 = 500;
 /// `FluxKontextMultiReferenceLatentMethod`'s method for Krea 2's reference picture (the
 /// official `image_krea2_turbo_int8_image_style_reference` template's).
 const KREA2_REFERENCE_METHOD: &str = "index_timestep_zero";
-
-/// How many nodes [`upstream_of_class`] walks back through at most: a sampler input passes
-/// through an inpaint or a ControlNet at most, never anything like this many.
-const UPSTREAM_WALK_MAX: usize = 16;
 
 /// How an arch takes a style reference, and so which nodes and files the graph uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
@@ -398,127 +394,39 @@ fn model_lora(
 
 /// Krea 2: re-encode the sampler's prompt with the picture at `image` as a reference
 /// (`TextEncodeQwenImageEditPlus`, with the graph's VAE, -> `FluxKontextMultiReferenceLatentMethod`)
-/// and read it in the place of the plain `CLIPTextEncode` on the sampler's positive path.
-/// A `ConditioningZeroOut` of that encode on the negative path zeroes the new conditioning
-/// instead, as the template's does, so CFG above 1 doesn't steer away from the picture.
-/// Whatever reads the plain encode elsewhere (Ultimate SD Upscale) keeps it; nodes nothing
-/// reads any more are dropped.
+/// and read it in the place of the plain `CLIPTextEncode` on the sampler's positive path
+/// ([`replace_prompt_encode`], which zeroes the new conditioning on the negative path as the
+/// template does, so CFG above 1 doesn't steer away from the picture).
 fn encode_prompt_with_reference(
     obj: &mut Map<String, Value>,
     wiring: &RecipeWiring,
     image: &str,
 ) -> Result<(), String> {
-    let sampler_id = wiring.sampler_id;
-    let (consumer, input, encode) =
-        upstream_of_class(obj, sampler_id, "positive", "CLIPTextEncode")?
-            .ok_or_else(|| "the sampler's positive comes from no CLIPTextEncode".to_string())?;
-    let encode_inputs = obj
-        .get(&encode)
-        .and_then(|n| n.get("inputs"))
-        .ok_or_else(|| format!("text encode {encode} has no inputs"))?;
-    let prompt = encode_inputs.get("text").cloned().unwrap_or(json!(""));
-    let clip = encode_inputs
-        .get("clip")
-        .cloned()
-        .ok_or_else(|| format!("text encode {encode} has no clip"))?;
-    let reference_key = insert_node(
-        obj,
-        json!({
-            "class_type": "TextEncodeQwenImageEditPlus",
-            "inputs": {
-                "clip": clip,
-                "prompt": prompt,
-                "vae": [wiring.vae.0, wiring.vae.1],
-                "image1": [image, 0]
-            }
-        }),
-    );
-    let method_key = insert_node(
-        obj,
-        json!({
-            "class_type": "FluxKontextMultiReferenceLatentMethod",
-            "inputs": {
-                "conditioning": [reference_key, 0],
-                "reference_latents_method": KREA2_REFERENCE_METHOD
-            }
-        }),
-    );
-    set_link(obj, &consumer, &input, &method_key)?;
-
-    let mut dropped = vec![encode.clone()];
-    if let Some((consumer, input, zero)) =
-        upstream_of_class(obj, sampler_id, "negative", "ConditioningZeroOut")?
-    {
-        if link_from_input(obj, &zero, "conditioning").ok() == Some((encode.clone(), 0)) {
-            let zero_key = insert_node(
-                obj,
-                json!({
-                    "class_type": "ConditioningZeroOut",
-                    "inputs": { "conditioning": [method_key, 0] }
-                }),
-            );
-            set_link(obj, &consumer, &input, &zero_key)?;
-            dropped.insert(0, zero);
-        }
-    }
-    // The old zero-out first: it reads the old encode.
-    for id in dropped {
-        if !is_linked(obj, &id) {
-            obj.remove(&id);
-        }
-    }
-    Ok(())
-}
-
-/// Walk back from `node`'s link input `input` to the first node of `class`: through nodes
-/// that hand a conditioning on (an inpaint's `InpaintModelConditioning`, a ControlNet's
-/// apply), by their input of the same name, else their `conditioning`. Returns the node that
-/// reads it and through which input, and its id; `None` when the walk ends elsewhere.
-fn upstream_of_class(
-    obj: &Map<String, Value>,
-    node: &str,
-    input: &str,
-    class: &str,
-) -> Result<Option<(String, String, String)>, String> {
-    let (mut node, mut input) = (node.to_string(), input.to_string());
-    for _ in 0..UPSTREAM_WALK_MAX {
-        let (from, _) = link_from_input(obj, &node, &input)?;
-        let Some(source) = obj.get(&from) else {
-            return Ok(None);
-        };
-        if source.get("class_type").and_then(Value::as_str) == Some(class) {
-            return Ok(Some((node, input, from)));
-        }
-        let is_link = |name: &str| {
-            source
-                .get("inputs")
-                .and_then(|i| i.get(name))
-                .is_some_and(Value::is_array)
-        };
-        let Some(next) = [input.as_str(), "conditioning"]
-            .into_iter()
-            .find(|name| is_link(name))
-            .map(str::to_string)
-        else {
-            return Ok(None);
-        };
-        (node, input) = (from, next);
-    }
-    Ok(None)
-}
-
-/// Point `node`'s link input `input` at output 0 of `from`.
-fn set_link(
-    obj: &mut Map<String, Value>,
-    node: &str,
-    input: &str,
-    from: &str,
-) -> Result<(), String> {
-    obj.get_mut(node)
-        .and_then(|n| n.get_mut("inputs"))
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| format!("node {node} has no inputs"))?
-        .insert(input.into(), json!([from, 0]));
+    let vae = wiring.vae;
+    replace_prompt_encode(obj, wiring.sampler_id, STYLE_FIRST_NODE, |obj, encode| {
+        let reference_key = insert_node(
+            obj,
+            json!({
+                "class_type": "TextEncodeQwenImageEditPlus",
+                "inputs": {
+                    "clip": encode.clip,
+                    "prompt": encode.text,
+                    "vae": [vae.0, vae.1],
+                    "image1": [image, 0]
+                }
+            }),
+        );
+        Ok(insert_node(
+            obj,
+            json!({
+                "class_type": "FluxKontextMultiReferenceLatentMethod",
+                "inputs": {
+                    "conditioning": [reference_key, 0],
+                    "reference_latents_method": KREA2_REFERENCE_METHOD
+                }
+            }),
+        ))
+    })?;
     Ok(())
 }
 
@@ -672,38 +580,6 @@ mod tests {
         ] {
             assert_eq!(serde_json::to_value(style).unwrap(), json!(id));
         }
-    }
-
-    #[test]
-    fn the_upstream_walk_passes_through_conditioning_nodes() {
-        let graph = json!({
-            "4": { "class_type": "CLIPTextEncode", "inputs": { "text": "a", "clip": ["2", 0] } },
-            "5": { "class_type": "ConditioningZeroOut", "inputs": { "conditioning": ["4", 0] } },
-            "6": { "class_type": "InpaintModelConditioning", "inputs": {
-                "positive": ["4", 0], "negative": ["5", 0]
-            } },
-            "7": { "class_type": "KSampler", "inputs": {
-                "positive": ["6", 0], "negative": ["6", 1], "model": ["1", 0]
-            } }
-        });
-        let obj = graph.as_object().unwrap();
-        let found = |input: &str, class: &str| upstream_of_class(obj, "7", input, class).unwrap();
-        assert_eq!(
-            found("positive", "CLIPTextEncode"),
-            Some(("6".into(), "positive".into(), "4".into()))
-        );
-        assert_eq!(
-            found("negative", "ConditioningZeroOut"),
-            Some(("6".into(), "negative".into(), "5".into()))
-        );
-        // Through the zero-out's `conditioning` to the encode.
-        assert_eq!(
-            found("negative", "CLIPTextEncode"),
-            Some(("5".into(), "conditioning".into(), "4".into()))
-        );
-        assert_eq!(found("positive", "StyleModelApply"), None);
-        // A link to a node that isn't there ends the walk.
-        assert_eq!(found("model", "UNETLoader"), None);
     }
 
     #[test]

@@ -10,6 +10,7 @@ const selectorMocks = vi.hoisted(() => ({
   detail: null as { flowType?: string } | null,
   canEdit: false,
   editing: false,
+  canLayout: false,
 }))
 
 vi.mock("@/components/studio/store", async () => {
@@ -63,6 +64,7 @@ vi.mock("@/components/studio/selectors", () => ({
   selectActiveArch: () => selectorMocks.activeArch,
   selectActiveDetail: () => selectorMocks.detail,
   selectCanEdit: () => selectorMocks.canEdit,
+  selectCanLayout: () => selectorMocks.canLayout,
   selectEditing: () => selectorMocks.editing,
   selectCanGenerate: () => true,
   selectGenerateLane: () => ({
@@ -142,6 +144,7 @@ describe("PromptBar", () => {
     selectorMocks.detail = null
     selectorMocks.canEdit = false
     selectorMocks.editing = false
+    selectorMocks.canLayout = false
     vi.useFakeTimers({ shouldAdvanceTime: true })
   })
 
@@ -631,9 +634,76 @@ describe("PromptBar", () => {
   })
 })
 
+describe("PromptBar layout", () => {
+  beforeEach(() => {
+    selectorMocks.canLayout = false
+  })
+
+  it("offers Layout only when it can open it, with how many boxes it has", async () => {
+    const r1 = render(<PromptBar {...barProps()} />)
+    expect(
+      screen.queryByRole("button", { name: /^Layout/ })
+    ).not.toBeInTheDocument()
+    r1.unmount()
+
+    const onOpenLayout = vi.fn()
+    const r2 = render(<PromptBar {...barProps()} onOpenLayout={onOpenLayout} />)
+    await userEvent.click(screen.getByRole("button", { name: "Layout" }))
+    expect(onOpenLayout).toHaveBeenCalledOnce()
+    r2.unmount()
+
+    render(
+      <PromptBar
+        {...barProps()}
+        onOpenLayout={onOpenLayout}
+        layoutBoxCount={2}
+      />
+    )
+    expect(
+      screen.getByRole("button", { name: "Layout: 2 boxes" })
+    ).toBeInTheDocument()
+  })
+
+  it("StudioPromptBar offers Layout on a Blueprint that reads one, counting labelled boxes", async () => {
+    const { useStudioStore } = await import("@/components/studio/store")
+    const setLayoutEditorOpen = vi.fn()
+    useStudioStore.setState({
+      setLayoutEditorOpen,
+      layoutBoxes: [
+        { x: 0, y: 0, width: 0.5, height: 0.5, label: "a red car" },
+        { x: 0.5, y: 0.5, width: 0.5, height: 0.5, label: " " },
+      ],
+    })
+    try {
+      const r1 = render(<StudioPromptBar />)
+      expect(
+        screen.queryByRole("button", { name: /^Layout/ })
+      ).not.toBeInTheDocument()
+      r1.unmount()
+
+      selectorMocks.canLayout = true
+      render(<StudioPromptBar />)
+      await userEvent.click(
+        screen.getByRole("button", { name: "Layout: 1 box" })
+      )
+      expect(setLayoutEditorOpen).toHaveBeenCalledWith(true)
+    } finally {
+      useStudioStore.setState({ layoutBoxes: [] })
+    }
+  })
+})
+
 describe("PromptBar accessibility", () => {
   it("has no axe violations", async () => {
-    render(<PromptBar {...barProps()} hasSizeControls showNegative />)
+    render(
+      <PromptBar
+        {...barProps()}
+        hasSizeControls
+        showNegative
+        onOpenLayout={vi.fn()}
+        layoutBoxCount={3}
+      />
+    )
     await expectNoAxeViolations()
   })
 })

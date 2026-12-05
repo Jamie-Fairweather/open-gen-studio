@@ -154,7 +154,8 @@ afterAll(() => {
 })
 
 import { notifyError } from "@/lib/notify"
-import { MaskEditorDialog } from "./mask-editor-dialog"
+import type { ControlModelInfo } from "@/lib/host"
+import { MaskEditorDialog, type SelectByNameProps } from "./mask-editor-dialog"
 
 function open(extra: Partial<Parameters<typeof MaskEditorDialog>[0]> = {}) {
   const onApply = vi.fn<(edit: InpaintEdit) => void>()
@@ -400,6 +401,185 @@ describe("MaskEditorDialog", () => {
 
   it("has no axe violations", async () => {
     open({ outpaint: { left: 64 } })
+    await loadPicture()
+    await expectNoAxeViolations()
+  })
+})
+
+const MODEL: ControlModelInfo = {
+  id: "wevisone-vl-4b",
+  name: "WeVisOne-VL 4B",
+  description: "Finds what you name",
+  kind: "segmentation",
+  family: null,
+  controlTypes: [],
+  styleReference: null,
+  filename: null,
+  gatedUrls: [],
+  ready: true,
+}
+
+function selectProps(
+  extra: Partial<SelectByNameProps> = {}
+): SelectByNameProps {
+  return {
+    model: MODEL,
+    modelBusy: false,
+    onInstallModel: vi.fn(),
+    running: null,
+    note: null,
+    mask: null,
+    onSelect: vi.fn(),
+    onCancel: vi.fn(),
+    onMaskTaken: vi.fn(),
+    ...extra,
+  }
+}
+
+/** The editor with Select by name, re-renderable with new Select by name props. */
+function openWithSelect(extra: Partial<SelectByNameProps> = {}) {
+  const onApply = vi.fn<(edit: InpaintEdit) => void>()
+  const base = {
+    open: true,
+    onOpenChange: vi.fn(),
+    src: "asset://C:/gallery/fox.png",
+    maskSrc: null,
+    outpaint: null,
+    onApply,
+  }
+  const select = selectProps(extra)
+  const { rerender } = render(
+    <MaskEditorDialog {...base} selectByName={select} />
+  )
+  return {
+    onApply,
+    select,
+    update: (next: Partial<SelectByNameProps>) =>
+      rerender(
+        <MaskEditorDialog {...base} selectByName={{ ...select, ...next }} />
+      ),
+  }
+}
+
+/** The mask Select by name made, as the editor asked the webview for it. */
+function selectionImage(): HTMLImageElement {
+  const img = images.find((i) => i.src.endsWith("/upload_sel.png"))
+  if (!img) throw new Error("the editor never loaded the selection")
+  return img
+}
+
+describe("MaskEditorDialog: Select by name", () => {
+  it("sends the phrase, and adds the mask it finds to the strokes, to keep editing", async () => {
+    const { onApply, select, update } = openWithSelect()
+    await loadPicture()
+    const select_ = screen.getByRole("button", { name: /^Select$/ })
+    // Nothing typed yet.
+    expect(select_).toBeDisabled()
+
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Select by name" }),
+      "  the dog "
+    )
+    await userEvent.click(select_)
+    expect(select.onSelect).toHaveBeenCalledWith("the dog")
+    expect(screen.getByRole("button", { name: /Clear/ })).toBeDisabled()
+
+    // The mask comes back: it is added to the strokes and handed back.
+    update({ mask: "asset://C:/up/upload_sel.png" })
+    expect(selectionImage().crossOrigin).toBe("anonymous")
+    fireEvent.load(selectionImage())
+    expect(select.onMaskTaken).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole("button", { name: /Clear/ })).toBeEnabled()
+
+    // Still a mask like any other: the eraser works on it, and Apply encodes it.
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }))
+    expect(onApply.mock.calls[0][0].mask).toBeInstanceOf(Uint8Array)
+    expect(Array.from(encoded.mock.calls[0][0].slice(0, 4))).toEqual([
+      255, 255, 255, 255,
+    ])
+  })
+
+  it("never wipes what is already painted", async () => {
+    const { update } = openWithSelect()
+    const canvas = await loadPicture()
+    paint(canvas)
+    update({ mask: "asset://C:/up/upload_sel.png" })
+    fireEvent.load(selectionImage())
+    expect(screen.getByRole("button", { name: /Clear/ })).toBeEnabled()
+  })
+
+  it("shows the status and Cancel while it runs", async () => {
+    const { select } = openWithSelect({ running: "Selecting…" })
+    await loadPicture()
+    expect(screen.getByText("Selecting…")).toBeInTheDocument()
+    expect(
+      screen.getByRole("textbox", { name: "Select by name" })
+    ).toBeDisabled()
+    await userEvent.click(
+      screen.getByRole("button", { name: "Cancel Select by name" })
+    )
+    expect(select.onCancel).toHaveBeenCalled()
+    expect(screen.queryByRole("button", { name: /^Select$/ })).toBeNull()
+  })
+
+  it("offers the model's download while it isn't installed", async () => {
+    const { select, update } = openWithSelect({
+      model: { ...MODEL, ready: false },
+    })
+    await loadPicture()
+    expect(
+      screen.getByRole("textbox", { name: "Select by name" })
+    ).toBeDisabled()
+    expect(screen.getByRole("button", { name: /^Select$/ })).toBeDisabled()
+    await userEvent.click(
+      screen.getByRole("button", { name: "Download WeVisOne-VL 4B" })
+    )
+    expect(select.onInstallModel).toHaveBeenCalled()
+
+    update({ model: { ...MODEL, ready: false }, modelBusy: true })
+    expect(
+      screen.getByRole("button", { name: "Downloading WeVisOne-VL 4B" })
+    ).toBeDisabled()
+  })
+
+  it("says what it couldn't find", async () => {
+    openWithSelect({
+      note: {
+        kind: "not-found",
+        message:
+          'Couldn\'t find "the dog". Try other words, or paint it with the brush.',
+      },
+    })
+    await loadPicture()
+    expect(screen.getByRole("status")).toHaveTextContent(
+      'Couldn\'t find "the dog"'
+    )
+  })
+
+  it("shows a failure with what to try next", async () => {
+    openWithSelect({
+      note: { kind: "error", message: "ComfyUI exited unexpectedly" },
+    })
+    await loadPicture()
+    expect(
+      screen.getByRole("button", { name: /Copy diagnostics/ })
+    ).toBeInTheDocument()
+  })
+
+  it("says when the mask it made can't be loaded, and lets it go", async () => {
+    const { select, update } = openWithSelect()
+    await loadPicture()
+    update({ mask: "asset://C:/up/upload_sel.png" })
+    fireEvent.error(selectionImage())
+    expect(select.onMaskTaken).toHaveBeenCalledTimes(1)
+    expect(
+      screen.getByText(/The selection couldn't be loaded/)
+    ).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /Clear/ })).toBeDisabled()
+  })
+
+  it("has no axe violations", async () => {
+    openWithSelect({ model: { ...MODEL, ready: false } })
     await loadPicture()
     await expectNoAxeViolations()
   })

@@ -176,6 +176,7 @@ describe("applyLoadedBlueprintDetail", () => {
     blueprintSession.pendingRecipe = {
       batch: null,
       sourceId: null,
+      backgroundRemoved: false,
       blueprintId: "bp1",
       blueprintName: "BP",
       category: "image",
@@ -237,6 +238,7 @@ describe("applyLoadedBlueprintDetail", () => {
     blueprintSession.pendingRecipe = {
       batch: null,
       sourceId: null,
+      backgroundRemoved: false,
       blueprintId: "bp1",
       blueprintName: "BP",
       category: "image",
@@ -600,6 +602,7 @@ describe("applyLoadedBlueprintDetail", () => {
     blueprintSession.pendingRecipe = {
       batch: null,
       sourceId: null,
+      backgroundRemoved: false,
       blueprintId: "bp2",
       blueprintName: "BP2",
       category: "image",
@@ -642,6 +645,7 @@ describe("failBlueprintDetailLoad", () => {
     blueprintSession.pendingRecipe = {
       batch: null,
       sourceId: null,
+      backgroundRemoved: false,
       blueprintId: "broken",
       blueprintName: "Broken",
       category: "image",

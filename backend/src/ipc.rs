@@ -71,7 +71,8 @@ pub enum JobStage {
     Error,
 }
 
-/// `jobs://progress` payload (generate, upscale and Prompt Tools).
+/// `jobs://progress` payload (generate, upscale, Prompt Tools, Select by name and Remove
+/// background).
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 #[tauri_specta(event_name = "jobs://progress")]
 #[serde(rename_all = "camelCase")]
@@ -102,6 +103,12 @@ pub struct JobProgress {
     /// Structured prompt-tools result (enhance / image-to-prompt).
     #[serde(default)]
     pub result: Option<PromptToolsResult>,
+    /// The mask a Select by name job made, when `stage` is `done`: a grey PNG upload (white
+    /// is selected) for the mask editor to load. The editor deletes it once loaded
+    /// (`discard_temp_tool_image`), and a leftover one is swept at the next launch. `None`
+    /// on a `done` that found nothing; `message` then says "Couldn't find …".
+    #[serde(default)]
+    pub mask_path: Option<String>,
     /// The model's reasoning, when a Prompt Tools job with Think first on finished (`stage`
     /// is `done`) and the model wrote some. Sent only on this event: never saved with the
     /// job, so History and a restart don't have it.
@@ -127,6 +134,7 @@ impl JobProgress {
             preview_path: None,
             text: None,
             result: None,
+            mask_path: None,
             reasoning: None,
         }
     }
@@ -288,6 +296,63 @@ impl UpscaleImageParams {
     }
 }
 
+/// What a Select by name job stores in `jobs.params_json`: the picture the mask editor is
+/// open over, and the phrase naming what to select.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectMaskParams {
+    /// The picture: a gallery image or an upload (the Vary start image). The queue keeps an
+    /// upload while the job reads it.
+    pub image_path: String,
+    /// What to select, trimmed (`recipe::segment::select_query`).
+    pub query: String,
+}
+
+impl SelectMaskParams {
+    /// Read a Select by name job's stored params.
+    ///
+    /// # Errors
+    /// When the text is not a Select by name job's params.
+    pub fn parse(params_json: &str) -> Result<Self, String> {
+        serde_json::from_str(params_json)
+            .map_err(|e| format!("invalid select-by-name job params: {e}"))
+    }
+
+    /// The params as stored in `jobs.params_json`.
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_else(|_| "{}".into())
+    }
+}
+
+/// What a Remove background job stores in `jobs.params_json`: the gallery image to cut out.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoveBackgroundParams {
+    /// Gallery row of the image. The run reads it again, so a deleted image fails the job.
+    pub source_id: String,
+    /// The image's file when the job was queued, for the queue and History.
+    pub source_path: String,
+    /// The image's prompt when the job was queued, for the queue and History.
+    #[serde(default)]
+    pub prompt: String,
+}
+
+impl RemoveBackgroundParams {
+    /// Read a Remove background job's stored params.
+    ///
+    /// # Errors
+    /// When the text is not a Remove background job's params.
+    pub fn parse(params_json: &str) -> Result<Self, String> {
+        serde_json::from_str(params_json)
+            .map_err(|e| format!("invalid remove-background job params: {e}"))
+    }
+
+    /// The params as stored in `jobs.params_json`.
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_else(|_| "{}".into())
+    }
+}
+
 /// What a saved generate image stores in `gallery_items.metadata_json`. Rows saved by older
 /// builds may miss fields, so the screens read it as a partial.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -322,9 +387,14 @@ pub struct GalleryMetadata {
     /// The gallery image this one came from. An Upscale job's image copies the other fields
     /// from it, with `upscale_model`, `usdu_enabled` and `values.upscale` set to what this run
     /// used. A Vary started from it (`values.img2img`, when the start image was a gallery
-    /// image).
+    /// image). A Remove background job's image copies its fields as they are, with
+    /// `background_removed` set.
     #[serde(default)]
     pub source_id: Option<String>,
+    /// Made by Remove background: `source_id`'s picture with only its subject kept (a PNG
+    /// with alpha).
+    #[serde(default)]
+    pub background_removed: bool,
     /// SHA-256 of the Blueprint's main model file (its checkpoint, else its diffusion model)
     /// as the manifest pins it, when it pins one. Exports write it as A1111's `Model hash`,
     /// which Civitai links to the model. Each LoRA's hash is in its `values.loras` entry.
@@ -576,6 +646,7 @@ pub fn append_generated_consts(ts_path: &std::path::Path) -> Result<(), String> 
          {inpaint}\n\n\
          {controlnet}\n\n\
          {style_reference}\n\n\
+         {segment}\n\n\
          {sections}",
         defaults = crate::recipe::typescript_defaults_consts().trim_end(),
         profiles = crate::recipe::typescript_profiles_const().trim_end(),
@@ -585,6 +656,7 @@ pub fn append_generated_consts(ts_path: &std::path::Path) -> Result<(), String> 
         inpaint = crate::recipe::typescript_inpaint_consts().trim_end(),
         controlnet = crate::recipe::typescript_controlnet_consts().trim_end(),
         style_reference = crate::recipe::typescript_style_reference_consts().trim_end(),
+        segment = crate::recipe::segment::typescript_segment_consts().trim_end(),
         sections = crate::prompt_tools::typescript_sections_const().trim_end()
     )
     .map_err(|e| e.to_string())?;

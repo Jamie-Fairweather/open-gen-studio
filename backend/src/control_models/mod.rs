@@ -1,7 +1,9 @@
 //! What ControlNet and style reference need besides the graph (`recipe::controlnet`,
 //! `recipe::style_reference`): a pinned catalog of models to install with one click, and the
 //! preprocessors that turn a photo into a depth map, a pose or line art, installed on first
-//! use, like the IP-Adapter node ([`nodes`]).
+//! use, like the IP-Adapter node ([`nodes`]). The same catalog holds the model Select by name
+//! and Remove background run (`crate::recipe::segment`), so it installs, shows in Storage and
+//! uninstalls the same way.
 
 mod catalog;
 mod nodes;
@@ -16,9 +18,11 @@ use crate::model_uninstall::{self, Target};
 
 pub(crate) use catalog::{
     catalog_entry, entry_ready, ids_used, installed_entries, is_union_controlnet, pack_files,
-    style_files,
+    segmentation_entry, segmentation_file, style_files,
 };
-pub use catalog::{http_files, list_control_models, style_entry_id, ControlModelInfo};
+pub use catalog::{
+    http_files, list_control_models, style_entry_id, ControlModelInfo, SEGMENTATION_ENTRY_ID,
+};
 #[cfg(test)]
 pub(crate) use catalog::{CLIP_VISION_MODELS_DIR, IPADAPTER_MODELS_DIR, STYLE_MODELS_DIR};
 pub(crate) use nodes::{custom_node, custom_nodes, node_ready};

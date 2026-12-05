@@ -30,6 +30,7 @@ export function useGalleryRailProps() {
       onImageToPrompt: s.handleGalleryImageToPrompt,
       openImageToPrompt: s.openImageToPrompt,
       onUpscale: s.openUpscaleDialog,
+      onRemoveBackground: s.handleRemoveBackground,
       onVary: s.handleVaryGalleryImage,
       onUseAsControl: s.handleUseAsControlImage,
       onInpaint: s.handleInpaintGalleryImage,

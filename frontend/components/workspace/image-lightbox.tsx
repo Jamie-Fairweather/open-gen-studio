@@ -11,6 +11,7 @@ import {
   PlusIcon,
   RotateCcwIcon,
   ScalingIcon,
+  ScissorsIcon,
   ScanIcon,
   ShuffleIcon,
   SlidersHorizontalIcon,
@@ -63,6 +64,11 @@ type ImageLightboxProps = {
   onReuseSettings?: () => void
   /** Close the viewer and offer to upscale or refine the image shown. */
   onUpscale?: () => void
+  /**
+   * Save a copy of the image shown with only its subject kept (a see-through
+   * background), then close the viewer.
+   */
+  onRemoveBackground?: () => void
   /** Start the next Generate from the image shown (Vary), then close the viewer. */
   onVary?: () => void
   /** Steer the next Generate with the image shown (ControlNet), then close the viewer. */
@@ -115,6 +121,7 @@ export function ImageLightbox({
   onReusePrompt,
   onReuseSettings,
   onUpscale,
+  onRemoveBackground,
   onVary,
   onUseAsControl,
   onInpaint,
@@ -361,6 +368,7 @@ export function ImageLightbox({
     onReusePrompt ||
     onReuseSettings ||
     onUpscale ||
+    onRemoveBackground ||
     onVary ||
     onUseAsControl ||
     onInpaint
@@ -515,6 +523,20 @@ export function ImageLightbox({
                       onClick={() => handOff(onUpscale)}
                     >
                       <ScalingIcon className="size-4" />
+                    </Button>
+                  </WithTooltip>
+                ) : null}
+                {onRemoveBackground ? (
+                  <WithTooltip label="Remove background">
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="ghost"
+                      className="size-9 rounded-full"
+                      aria-label="Remove background"
+                      onClick={() => handOff(onRemoveBackground)}
+                    >
+                      <ScissorsIcon className="size-4" />
                     </Button>
                   </WithTooltip>
                 ) : null}

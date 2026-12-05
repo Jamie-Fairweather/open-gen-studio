@@ -119,6 +119,7 @@ import {
 import { createTestStudioStore } from "@/test/create-test-store"
 import { makeLoraPack } from "@/test/fixtures"
 import { cleanupHostListeners, registerHostListeners } from "./host-listeners"
+import { laneCancelledMessage, laneFailureTitle } from "./host-listeners-jobs"
 import { blueprintSession } from "@/lib/blueprint-session/state"
 import { useStudioStore } from "@/components/studio/store"
 import { selectGenerateLane } from "@/components/studio/selectors/select-lane"
@@ -618,6 +619,56 @@ describe("registerHostListeners", () => {
       "ComfyUI v1 installed"
     )
     cleanupHostListeners(handles)
+  })
+
+  it("sends Select by name to the mask editor, never to the stage", async () => {
+    const store = createTestStudioStore()
+    const handles = registerHostListeners(() => store.getState())
+    await vi.waitFor(() => expect(cbs.jobProgress.get()).toBeTruthy())
+    cbs.jobQueue.emit({
+      seq: 1,
+      items: [{ kind: "generate", status: "running", jobId: "gen" }],
+    })
+    store.setState({
+      selectMask: {
+        jobId: "sel",
+        imagePath: "C:/gallery/fox.png",
+        query: "the dog",
+        status: "Waiting in queue…",
+      },
+    })
+
+    cbs.jobProgress.emit({
+      jobId: "sel",
+      kind: "select-mask",
+      stage: "error",
+      message: "boom",
+    })
+    expect(store.getState().selectMaskNote).toEqual({
+      kind: "error",
+      message: "boom",
+    })
+    // The image generating is untouched, and no "Generation failed" toast.
+    expect(selectGenerateLane(store.getState()).state).toBe("running")
+    expect(notifyHostError).not.toHaveBeenCalledWith(
+      expect.anything(),
+      "Generation failed",
+      expect.anything()
+    )
+    cleanupHostListeners(handles)
+  })
+
+  it("names a failed or cancelled Remove background as such", () => {
+    expect(laneFailureTitle("remove-background")).toBe(
+      "Couldn't remove the background"
+    )
+    expect(laneFailureTitle("upscale")).toBe("Upscale failed")
+    expect(laneFailureTitle("generate")).toBe("Generation failed")
+    expect(laneCancelledMessage("remove-background")).toBe(
+      "Remove background was cancelled"
+    )
+    expect(laneCancelledMessage("upscale")).toBe("Upscale was cancelled")
+    expect(laneCancelledMessage("generate")).toBe("Generation was cancelled")
   })
 
   it("keeps image and Prompt Tools jobs apart while both run", async () => {

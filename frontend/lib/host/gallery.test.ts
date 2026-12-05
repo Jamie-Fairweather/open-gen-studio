@@ -84,6 +84,7 @@ describe("parseGalleryRecipe", () => {
       values: { seed: 1, prompt: "from-values" },
       batch: null,
       sourceId: null,
+      backgroundRemoved: false,
     })
     expect(
       parseGalleryRecipe(
@@ -154,6 +155,25 @@ describe("parseGalleryRecipe", () => {
     expect(sourceOf(undefined)).toBeNull()
     expect(sourceOf("  ")).toBeNull()
     expect(sourceOf(7)).toBeNull()
+  })
+
+  it("reads whether Remove background made the image", () => {
+    const removed = (backgroundRemoved: unknown) =>
+      parseGalleryRecipe(
+        item({
+          path: "a.png",
+          metadataJson: JSON.stringify({
+            prompt: "cat",
+            sourceId: "g1",
+            backgroundRemoved,
+          }),
+        })
+      )?.backgroundRemoved
+    expect(removed(true)).toBe(true)
+    // Any other image, an older build's, or junk: not a cut-out.
+    expect(removed(false)).toBe(false)
+    expect(removed(undefined)).toBe(false)
+    expect(removed("yes")).toBe(false)
   })
 
   it("parses each row's metadata once, however often it is read", () => {

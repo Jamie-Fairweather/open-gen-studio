@@ -20,10 +20,13 @@ export type ImageInfoLora = { name: string; strength: number }
 
 /**
  * The gallery image an image was made from: an Upscale of it, a Vary that started
- * from it, or an Edit of it. `id` is its gallery row, which may since have been
- * deleted.
+ * from it, an Edit of it, or a Remove background of it. `id` is its gallery row,
+ * which may since have been deleted.
  */
-export type ImageSource = { id: string; madeBy: "upscale" | "vary" | "edit" }
+export type ImageSource = {
+  id: string
+  madeBy: "upscale" | "vary" | "edit" | "remove-background"
+}
 
 /**
  * What made a gallery image, read from the recipe stored with it. A field is null when
@@ -117,13 +120,15 @@ function lorasOf(raw: unknown, packs: readonly LoraPack[]): ImageInfoLora[] {
 }
 
 /**
- * Where the image came from. A Vary (or an Edit) names its start image in
- * `values.img2img`; an Upscale copies its source's values (a Vary's `img2img`
- * included), so a source the `img2img` does not name was upscaled.
+ * Where the image came from. A Remove background says so in its record. A Vary
+ * (or an Edit) names its start image in `values.img2img`; an Upscale copies its
+ * source's values (a Vary's `img2img` included), so a source the `img2img` does
+ * not name was upscaled.
  */
 function sourceOf(recipe: GalleryRecipe): ImageSource | null {
   const id = recipe.sourceId
   if (!id) return null
+  if (recipe.backgroundRemoved) return { id, madeBy: "remove-background" }
   const img2img = recipe.values.img2img
   const start =
     !!img2img && typeof img2img === "object"

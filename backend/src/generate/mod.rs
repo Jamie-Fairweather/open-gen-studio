@@ -5,6 +5,7 @@ mod controlnet;
 mod gallery;
 mod img2img;
 mod run;
+mod segment;
 mod style_reference;
 mod types;
 mod upscale;
@@ -20,6 +21,10 @@ pub use gallery::{
     ensure_gallery_thumbnails, gallery_dir, thumbnails_dir, write_gallery_thumbnail,
 };
 pub use run::{check_before_queue, resolve_random_seeds, run_generate, GenerateOutput};
+pub use segment::{
+    queue_remove_background, queue_select_mask, run_remove_background, run_select_mask,
+    SelectMaskOutcome, REMOVE_BACKGROUND_LABEL, SELECT_MASK_LABEL,
+};
 pub use upscale::{queue_upscale, run_upscale};
 pub use wait::{cleanup_job_previews, clear_live_previews, wait_for_text, TextOutputs};
 pub(crate) use wait::{connect_comfy_ws, ComfySocket};

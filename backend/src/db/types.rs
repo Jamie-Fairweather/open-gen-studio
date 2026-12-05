@@ -118,6 +118,10 @@ pub enum JobKind {
     PromptTools,
     /// Upscale (and optionally refine) an image already in the gallery.
     Upscale,
+    /// Select by name: mask what a phrase names in the mask editor's picture.
+    SelectMask,
+    /// Remove background: save a copy of a gallery image with only its subject kept.
+    RemoveBackground,
 }
 
 impl JobKind {
@@ -127,6 +131,8 @@ impl JobKind {
             Self::Generate => "generate",
             Self::PromptTools => "prompt-tools",
             Self::Upscale => "upscale",
+            Self::SelectMask => "select-mask",
+            Self::RemoveBackground => "remove-background",
         }
     }
 
@@ -136,6 +142,8 @@ impl JobKind {
             "generate" => Some(Self::Generate),
             "prompt-tools" => Some(Self::PromptTools),
             "upscale" => Some(Self::Upscale),
+            "select-mask" => Some(Self::SelectMask),
+            "remove-background" => Some(Self::RemoveBackground),
             _ => None,
         }
     }

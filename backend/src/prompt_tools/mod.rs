@@ -19,7 +19,8 @@ pub use ensure::{http_files, list_models, model_for_run, model_ready, set_active
 pub use io::{discard_upload, paste_clipboard_image, save_temp_image, sweep as sweep_uploads};
 pub(crate) use io::{
     displayed_size, is_saved_upload, leftover_files as leftover_uploads, stage_controlnet_input,
-    stage_img2img_input, stage_mask_input, stage_style_input, stage_upscale_input, StagedInput,
+    stage_img2img_input, stage_mask_input, stage_segment_input, stage_style_input,
+    stage_upscale_input, StagedInput,
 };
 pub(crate) use legacy::{legacy_files, legacy_node_dir, legacy_pack_files};
 pub use legacy::{uninstall_legacy, LEGACY_NAME, LEGACY_PROVIDER_ID};

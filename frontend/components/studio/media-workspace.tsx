@@ -338,6 +338,9 @@ export function MediaWorkspace() {
             onReuseSettings={gallery.onReuseSettings}
             onImageToPrompt={gallery.onImageToPrompt}
             onUpscale={studioTab === "image" ? gallery.onUpscale : undefined}
+            onRemoveBackground={
+              studioTab === "image" ? gallery.onRemoveBackground : undefined
+            }
             onVary={studioTab === "image" ? gallery.onVary : undefined}
             onUseAsControl={
               studioTab === "image" ? gallery.onUseAsControl : undefined
@@ -391,6 +394,14 @@ export function MediaWorkspace() {
           onUpscale={
             stageItem && studioTab === "image"
               ? () => gallery.onUpscale(stageItem)
+              : undefined
+          }
+          onRemoveBackground={
+            stageItem && studioTab === "image"
+              ? () => {
+                  // The store shows its own failure.
+                  gallery.onRemoveBackground(stageItem).catch(() => {})
+                }
               : undefined
           }
           onVary={

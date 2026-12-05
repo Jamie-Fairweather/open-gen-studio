@@ -466,6 +466,25 @@ describe("ImageLightbox info panel and actions", () => {
     expect(onOpenChange).toHaveBeenLastCalledWith(false)
   })
 
+  it("hands the image to Remove background and closes", async () => {
+    const onOpenChange = vi.fn()
+    const onRemoveBackground = vi.fn()
+    render(
+      <ImageLightbox
+        open
+        onOpenChange={onOpenChange}
+        src="/a.png"
+        info={info}
+        onRemoveBackground={onRemoveBackground}
+      />
+    )
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Remove background" })
+    )
+    expect(onRemoveBackground).toHaveBeenCalledTimes(1)
+    expect(onOpenChange).toHaveBeenLastCalledWith(false)
+  })
+
   it("hands the image to Vary and closes", async () => {
     const onOpenChange = vi.fn()
     const onVary = vi.fn()
@@ -528,6 +547,7 @@ describe("ImageLightbox info panel and actions", () => {
       "Reuse prompt",
       "Reuse all settings",
       "Upscale or refine",
+      "Remove background",
       "Vary",
       "Use as control image",
       "Inpaint or outpaint",

@@ -174,6 +174,58 @@ describe("StyleReferenceControls", () => {
     ).toBeNull()
   })
 
+  it("offers Flux.1's two ways to run it, with the picked one's models", async () => {
+    const reduxRow = makeControlModel({
+      ...sdxlRow,
+      id: "style-flux-redux",
+      name: "Flux Redux",
+      styleReference: "fluxRedux",
+      ready: true,
+    })
+    const usoRow = makeControlModel({
+      ...sdxlRow,
+      id: "style-flux-uso",
+      name: "USO",
+      styleReference: "fluxUso",
+    })
+    const onMethodChange = vi.fn()
+    const flux = props({
+      arch: "flux",
+      imageSrc: "asset://a.png",
+      catalog: [reduxRow, usoRow],
+      onMethodChange,
+    })
+    const { container, rerender } = render(<StyleReferenceControls {...flux} />)
+    // Nothing picked: Redux, which is installed.
+    expect(screen.getByText("Runs Flux Redux.")).toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole("combobox", { name: "Style reference model" })
+    )
+    await userEvent.click(await screen.findByRole("option", { name: "USO" }))
+    expect(onMethodChange).toHaveBeenCalledWith("fluxUso")
+    rerender(<StyleReferenceControls {...flux} method="fluxUso" />)
+    expect(
+      screen.getByText("USO needs its models before you Generate.")
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: /Download USO/ })
+    ).toBeInTheDocument()
+    await expectNoAxeViolations(container)
+
+    // One way only: no picker; a pick from Flux.1 doesn't carry over.
+    rerender(
+      <StyleReferenceControls
+        {...props({ imageSrc: "asset://a.png", method: "fluxUso" })}
+      />
+    )
+    expect(
+      screen.queryByRole("combobox", { name: "Style reference model" })
+    ).toBeNull()
+    expect(
+      screen.getByText("IP-Adapter needs its models before you Generate.")
+    ).toBeInTheDocument()
+  })
+
   it("pastes a picture with Paste, or Ctrl+V while the frame has focus", async () => {
     const p = props()
     const { rerender } = render(<StyleReferenceControls {...p} />)

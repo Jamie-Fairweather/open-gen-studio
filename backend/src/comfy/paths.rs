@@ -694,6 +694,9 @@ mod tests {
             crate::control_models::IPADAPTER_MODELS_DIR,
             crate::control_models::STYLE_MODELS_DIR,
             crate::control_models::CLIP_VISION_MODELS_DIR,
+            // USO's and Krea 2's style LoRAs; Z-Image's Fun ControlNets and USO's projector.
+            crate::control_models::LORAS_DIR,
+            crate::recipe::MODEL_PATCHES_DIR,
             // Every folder an upscaler's files go in (`model_patches`: SUPIR, read by
             // core's ModelPatchLoader; `diffusion_models` and `vae`: SeedVR2).
             "upscale_models",

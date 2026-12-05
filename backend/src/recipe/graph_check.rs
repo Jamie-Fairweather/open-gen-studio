@@ -90,12 +90,42 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
                 ("clip_vision", CLIP_VISION),
             ],
         ),
+        // Z-Image's Fun ControlNet (core, experimental). `image` is optional in ComfyUI (an
+        // inpaint can go without); a ControlNet always wires it. `inpaint_image` and `mask`
+        // are its inpaint mode, which nothing wires.
+        "ZImageFunControlnet" => Some(NodeSpec {
+            outputs: &[MODEL],
+            links: &[
+                ("model", MODEL),
+                ("model_patch", MODEL_PATCH),
+                ("vae", VAE),
+                ("image", IMAGE),
+            ],
+            optional_links: &[("inpaint_image", IMAGE), ("mask", MASK)],
+        }),
+        // USO's style reference (core, experimental): the picture through its projector.
+        "USOStyleReference" => spec(
+            &[MODEL],
+            &[
+                ("model", MODEL),
+                ("model_patch", MODEL_PATCH),
+                ("clip_vision_output", CLIP_VISION_OUTPUT),
+            ],
+        ),
         "CLIPSetLastLayer" | "T5TokenizerOptions" => spec(&[CLIP], &[("clip", CLIP)]),
         // Conditioning.
         "CLIPTextEncode" => spec(&[CONDITIONING], &[("clip", CLIP)]),
-        "ConditioningZeroOut" | "FluxGuidance" => {
+        "ConditioningZeroOut" | "FluxGuidance" | "FluxKontextMultiReferenceLatentMethod" => {
             spec(&[CONDITIONING], &[("conditioning", CONDITIONING)])
         }
+        // The prompt read with up to three pictures (Krea 2's style reference wires one).
+        // `vae` is optional in ComfyUI (without it the pictures add no reference latent); a
+        // style reference always wires it.
+        "TextEncodeQwenImageEditPlus" => Some(NodeSpec {
+            outputs: &[CONDITIONING],
+            links: &[("clip", CLIP), ("vae", VAE), ("image1", IMAGE)],
+            optional_links: &[("image2", IMAGE), ("image3", IMAGE)],
+        }),
         // `latent` is optional in ComfyUI (without it the node passes the conditioning
         // through); an edit always wires it.
         "ReferenceLatent" => spec(

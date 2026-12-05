@@ -1,12 +1,15 @@
 import type { StateCreator } from "zustand"
 import {
+  CONTROLNET_MODELS_DIR,
   CONTROLNET_STRENGTH_DEFAULT,
   CONTROL_TYPE_DEFAULT,
   clampControlStrength,
   controlNetModelNames,
+  controlNetModelsDir,
   type ControlImage,
   type ControlType,
 } from "@/lib/controlnet"
+import { selectActiveArch } from "../selectors/select-catalog"
 import {
   addPendingUpscaleId as addPendingId,
   dropPendingUpscaleId as dropPendingId,
@@ -61,15 +64,24 @@ export type ControlNetSlice = {
    * (the preprocessors install on first use). Only depth, pose and line art.
    */
   controlPreprocess: boolean
-  /** File name in the shared `controlnet` models folder; empty when none is picked. */
+  /**
+   * File name in the active arch's ControlNet models folder (`controlnet`, or
+   * `model_patches` for Z-Image); empty when none is picked.
+   */
   controlModel: string
   /** How strongly the control image steers (`CONTROLNET_STRENGTH_MIN` to `_MAX`). */
   controlStrength: number
   /**
-   * The ControlNet model files installed, from the last listing; null until the
-   * first one lands.
+   * The ControlNet model files installed in `controlNetModelsDir`, from the last
+   * listing; null until the first one lands.
    */
   controlNetModels: string[] | null
+  /**
+   * The models folder `controlNetModels` was listed from (the active arch's,
+   * `controlNetModelsDir`); null until the first listing lands. A Blueprint
+   * whose arch reads another folder lists again.
+   */
+  controlNetModelsDir: string | null
   /**
    * The ControlNet and style reference models the app installs with one click,
    * from the last listing; null until the first one lands.
@@ -108,16 +120,17 @@ export type ControlNetSlice = {
    */
   handleUseAsControlImage: (item: GalleryItem) => void
   /**
-   * List the ControlNet models installed. With none picked (or the picked one
-   * gone), the first one is picked.
+   * List the ControlNet models installed in the active arch's ControlNet
+   * folder (the shared `controlnet` one when no Blueprint takes one). With none
+   * picked (or the picked one gone), the first one is picked.
    */
   loadControlNetModels: () => Promise<void>
   /** List the catalog's ControlNet and style reference models again. */
   loadControlModels: () => Promise<void>
   /**
    * Install catalog row `id`: the Hugging Face token and gated-terms dialogs
-   * come first when its files need them (SD 3.5 ControlNets, Flux Redux), and
-   * a confirm there resumes it. The lists reload when its job ends; a failure
+   * come first when its files need them (a row with `gatedUrls`), and a
+   * confirm there resumes it. The lists reload when its job ends; a failure
    * shows a toast.
    */
   beginControlModelInstall: (id: string) => Promise<void>
@@ -159,6 +172,7 @@ export const createControlNetSlice: StateCreator<
   controlModel: "",
   controlStrength: CONTROLNET_STRENGTH_DEFAULT,
   controlNetModels: null,
+  controlNetModelsDir: null,
   controlModelsCatalog: null,
   pendingControlModelIds: [],
   customNodes: null,
@@ -236,20 +250,30 @@ export const createControlNetSlice: StateCreator<
   },
 
   loadControlNetModels: async () => {
+    const dir =
+      controlNetModelsDir(selectActiveArch(get())) ?? CONTROLNET_MODELS_DIR
     if (!isTauri()) {
-      set({ controlNetModels: [] })
+      set({ controlNetModels: [], controlNetModelsDir: dir })
       return
     }
     try {
-      const models = controlNetModelNames(await listModelFiles())
+      const models = controlNetModelNames(await listModelFiles(), dir)
       const picked = get().controlModel
       set({
         controlNetModels: models,
+        controlNetModelsDir: dir,
         controlModel: models.includes(picked) ? picked : (models[0] ?? ""),
       })
     } catch (e) {
-      // Keep the last list; with none yet, stop "looking" (the toast says why).
-      set({ controlNetModels: get().controlNetModels ?? [] })
+      // Keep the last list of this folder; with none yet (or only another
+      // folder's), stop "looking" (the toast says why). The Advanced rail
+      // looks again only when the folder differs, so name it.
+      const was = get()
+      set({
+        controlNetModels:
+          was.controlNetModelsDir === dir ? (was.controlNetModels ?? []) : [],
+        controlNetModelsDir: dir,
+      })
       notifyHostError(e, "Couldn't list the ControlNet models", {
         id: CONTROL_IMAGE_TOAST_ID,
       })

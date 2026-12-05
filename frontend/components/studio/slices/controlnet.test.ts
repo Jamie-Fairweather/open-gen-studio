@@ -132,11 +132,45 @@ describe("ControlNet in the studio store", () => {
     host.listModelFiles.mockRejectedValueOnce(new Error("disk"))
     await fresh.getState().loadControlNetModels()
     expect(fresh.getState().controlNetModels).toEqual([])
+    // Named as this folder's list, so the rail stops looking rather than
+    // waiting on a list that never lands.
+    expect(fresh.getState().controlNetModelsDir).toBe("controlnet")
 
     // The browser preview has no models folder.
     host.isTauri.mockReturnValue(false)
     await store.getState().loadControlNetModels()
     expect(store.getState().controlNetModels).toEqual([])
+  })
+
+  it("lists a Z-Image Blueprint's Fun ControlNets from model_patches", async () => {
+    const files = [
+      { relativePath: "controlnet/union.safetensors", bytes: 1 },
+      { relativePath: "model_patches/fun-union.safetensors", bytes: 1 },
+    ]
+    host.listModelFiles
+      .mockResolvedValueOnce(files)
+      .mockResolvedValueOnce(files)
+    const store = readyStore("z-image")
+    store.getState().setControlModel("union.safetensors")
+    await store.getState().loadControlNetModels()
+    expect(store.getState().controlNetModelsDir).toBe("model_patches")
+    expect(store.getState().controlNetModels).toEqual(["fun-union.safetensors"])
+    // The SDXL pick is not a Z-Image ControlNet.
+    expect(store.getState().controlModel).toBe("fun-union.safetensors")
+    // Any other arch reads the shared `controlnet` folder.
+    const sdxl = readyStore()
+    await sdxl.getState().loadControlNetModels()
+    expect(sdxl.getState().controlNetModelsDir).toBe("controlnet")
+    expect(sdxl.getState().controlNetModels).toEqual(["union.safetensors"])
+    // A Z-Image Blueprint picked next whose listing fails: none of the
+    // `controlnet` folder's files are offered as its ControlNets.
+    sdxl.setState({
+      detail: { id: "bp1", arch: "z-image", controls: [] } as never,
+    })
+    host.listModelFiles.mockRejectedValueOnce(new Error("disk"))
+    await sdxl.getState().loadControlNetModels()
+    expect(sdxl.getState().controlNetModelsDir).toBe("model_patches")
+    expect(sdxl.getState().controlNetModels).toEqual([])
   })
 
   it("sends the control image with a Generate, and nothing without one", async () => {

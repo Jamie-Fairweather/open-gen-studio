@@ -47,7 +47,7 @@ export async function planCatalogInstall(
   }
 
   if (row.kind === "control-model") {
-    // Same token and terms gates as a gated Blueprint (SD 3.5 ControlNets, Flux Redux).
+    // Same token and terms gates as a gated Blueprint (a row with `gatedUrls`).
     if (!input.controlModel?.gatedUrls.length) return { action: "proceed" }
     if (!tokens.huggingface) {
       return { action: "gate", need: { type: "hf-token" } }

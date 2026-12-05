@@ -3,6 +3,7 @@ import {
   STYLE_STRENGTH_DEFAULT,
   clampStyleStrength,
   type StyleImage,
+  type StyleReference,
 } from "@/lib/style-reference"
 import { discardTempToolImage, isTauri, saveTempToolImage } from "@/lib/host"
 import { imageFileProblem } from "@/lib/host/raw-image"
@@ -28,12 +29,20 @@ export type StyleReferenceSlice = {
   /** How strongly its look is followed (`STYLE_STRENGTH_MIN` to `_MAX`). */
   styleStrength: number
   /**
+   * The way picked to run it, where the arch offers more than one (Flux.1:
+   * Flux Redux or USO); null, or one the active arch doesn't run, means the
+   * arch's first (`styleReferenceOf`).
+   */
+  styleMethod: StyleReference | null
+  /**
    * Take the look of `image`, or of nothing (null). An upload it replaces is
    * deleted, unless a queued job still reads it; a gallery image never is.
    */
   setStyleImage: (image: StyleImage | null) => void
   /** Set the strength; out-of-range values are clamped. */
   setStyleStrength: (strength: number) => void
+  /** Pick the way it runs (null: the arch's first). */
+  setStyleMethod: (method: StyleReference | null) => void
   /**
    * Save a dropped or picked image file and take its look. Refuses (with a
    * toast) anything but a PNG, JPEG or WebP image of a sane size.
@@ -46,7 +55,7 @@ export type StyleReferenceSlice = {
   handleStyleImagePaste: () => Promise<void>
 }
 
-/** Zustand slice: the style reference picture and its strength. */
+/** Zustand slice: the style reference picture, its strength and the way it runs. */
 export const createStyleReferenceSlice: StateCreator<
   StudioStore,
   [],
@@ -55,6 +64,7 @@ export const createStyleReferenceSlice: StateCreator<
 > = (set, get) => ({
   styleImage: null,
   styleStrength: STYLE_STRENGTH_DEFAULT,
+  styleMethod: null,
 
   setStyleImage: (image) => {
     const was = get().styleImage
@@ -67,6 +77,8 @@ export const createStyleReferenceSlice: StateCreator<
 
   setStyleStrength: (strength) =>
     set({ styleStrength: clampStyleStrength(strength) }),
+
+  setStyleMethod: (styleMethod) => set({ styleMethod }),
 
   handleStyleImageFile: async (file) => {
     if (!isTauri()) {

@@ -1345,8 +1345,11 @@ fn assert_painted_inpaint(
     );
     let load = loads[0];
 
-    // The canvas: the start image, padded for the outpaint.
+    // The canvas: the start image, padded for the outpaint. `ImagePadForOutpaint` gives the
+    // border's mask (with the feathering) and, for a plain edge fill, its pixels;
+    // `PadImageNode` mirrors the picture's edge into the border otherwise.
     let pads = nodes_of_class(graph, "ImagePadForOutpaint");
+    let mirrors = nodes_of_class(graph, "PadImageNode");
     let (canvas, border) = match outpaint {
         Some(o) => {
             assert_eq!(pads.len(), 1, "{label}: want the start image padded once");
@@ -1360,10 +1363,43 @@ fn assert_painted_inpaint(
                 graph[pad]["inputs"]["feathering"], o["feathering"],
                 "{label}: feathering"
             );
-            (pad, Some((pad, 1)))
+            let canvas = if o["edgeFill"] == "plain" {
+                assert!(mirrors.is_empty(), "{label}: a plain edge isn't mirrored");
+                pad
+            } else {
+                assert_eq!(mirrors.len(), 1, "{label}: want the edge mirrored once");
+                let mirror = mirrors[0];
+                assert_eq!(link_of(graph, mirror, "image"), Some((load, 0)), "{label}");
+                let inputs = &graph[mirror]["inputs"];
+                assert_eq!(inputs["padding_type"], "pad dimensions", "{label}");
+                for side in ["left", "top", "right", "bottom"] {
+                    let want = o.get(side).cloned().unwrap_or(json!(0));
+                    assert_eq!(
+                        inputs[format!("padding_type.{side}")],
+                        want,
+                        "{label}: mirror {side}"
+                    );
+                }
+                assert_eq!(inputs["padding_style"], "mirror image", "{label}");
+                // Mirror has no inputs of its own: no colour, no feathering.
+                assert_eq!(inputs.as_object().unwrap().len(), 7, "{label}: {inputs}");
+                // Its pixels are the canvas; the flat pad is only read for its mask.
+                for (id, node) in graph.as_object().unwrap() {
+                    for (input, value) in node["inputs"].as_object().unwrap() {
+                        assert_ne!(
+                            value,
+                            &json!([pad, 0]),
+                            "{label}: {id}.{input} reads the flat pad's pixels"
+                        );
+                    }
+                }
+                mirror
+            };
+            (canvas, Some((pad, 1)))
         }
         None => {
             assert!(pads.is_empty(), "{label}: nothing to outpaint");
+            assert!(mirrors.is_empty(), "{label}: nothing to outpaint");
             (load, None)
         }
     };
@@ -1813,11 +1849,15 @@ fn an_inpaint_needs_its_start_image_size_and_something_painted() {
     assert_eq!(nodes_of_class(&graph, "ImageCompositeMasked").len(), 1);
 }
 
-/// The inpaint shapes every family must compile: a mask, an outpaint, and both.
-fn inpaint_cases() -> [(&'static str, bool, Option<Value>); 3] {
+/// The inpaint shapes every family must compile: a mask, an outpaint (mirrored, and with a
+/// plain edge fill), and both.
+fn inpaint_cases() -> [(&'static str, bool, Option<Value>); 4] {
+    let mut plain = test_outpaint();
+    plain["edgeFill"] = json!("plain");
     [
         ("mask", true, None),
         ("outpaint", false, Some(test_outpaint())),
+        ("plain outpaint", false, Some(plain)),
         ("mask + outpaint", true, Some(test_outpaint())),
     ]
 }
@@ -1942,6 +1982,7 @@ fn an_inpaint_needs_its_mask_staged_and_an_inpaint_blueprint_needs_one() {
         "InpaintModelConditioning",
         "LoadImageMask",
         "ImagePadForOutpaint",
+        "PadImageNode",
     ] {
         assert!(
             nodes_of_class(&graph, class).is_empty(),

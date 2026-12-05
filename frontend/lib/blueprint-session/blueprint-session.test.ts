@@ -148,7 +148,7 @@ describe("image session parse/serialize", () => {
           sourceId: null,
           fitted: false,
           maskPath: "C:/lib/prompt-tools/upload_m.png",
-          outpaint: { left: 64 },
+          outpaint: { left: 64, edgeFill: "plain" },
           inpaintArea: "whole",
         },
         varyStrength: 0.8,
@@ -158,7 +158,14 @@ describe("image session parse/serialize", () => {
       path: "C:/lib/prompt-tools/upload_a.png",
       sourceId: null,
       maskPath: "C:/lib/prompt-tools/upload_m.png",
-      outpaint: { left: 64, top: 0, right: 0, bottom: 0, feathering: 40 },
+      outpaint: {
+        left: 64,
+        top: 0,
+        right: 0,
+        bottom: 0,
+        feathering: 40,
+        edgeFill: "plain",
+      },
       inpaintArea: "whole",
     })
     expect(ser.varyStrength).toBe(0.8)

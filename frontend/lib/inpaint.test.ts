@@ -7,6 +7,7 @@ import {
   OUTPAINT_FEATHER_MAX,
   OUTPAINT_PAD_MAX,
   addGreyToPaint,
+  asOutpaintEdgeFill,
   clampOutpaint,
   greyToPaint,
   hasPaint,
@@ -38,10 +39,26 @@ describe("outpaint", () => {
       right: OUTPAINT_PAD_MAX,
       bottom: 0,
       feathering: OUTPAINT_FEATHER_MAX,
+      edgeFill: "mirror",
     })
     expect(clampOutpaint({ feathering: null }).feathering).toBe(
       OUTPAINT_FEATHER_DEFAULT
     )
+  })
+
+  it("mirrors the edge unless the outpaint asks for plain", () => {
+    expect(NO_OUTPAINT.edgeFill).toBe("mirror")
+    expect(clampOutpaint({ left: 64 }).edgeFill).toBe("mirror")
+    expect(clampOutpaint({ left: 64, edgeFill: null }).edgeFill).toBe("mirror")
+    expect(clampOutpaint({ left: 64, edgeFill: "plain" }).edgeFill).toBe(
+      "plain"
+    )
+    // A saved session may hold anything.
+    expect(asOutpaintEdgeFill("smear")).toBe("mirror")
+    expect(asOutpaintEdgeFill(undefined)).toBe("mirror")
+    expect(asOutpaintEdgeFill("plain")).toBe("plain")
+    // The edge fill alone grows nothing.
+    expect(outpaintGrows({ edgeFill: "plain" })).toBe(false)
   })
 
   it("grows only when a side does, by the host's rule", () => {

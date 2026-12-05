@@ -3,6 +3,7 @@ import {
   OUTPAINT_FEATHER_DEFAULT,
   OUTPAINT_FEATHER_MAX,
   OUTPAINT_PAD_MAX,
+  type OutpaintEdgeFill,
   type OutpaintRequest,
 } from "@/lib/generated/bindings"
 
@@ -10,6 +11,7 @@ export {
   OUTPAINT_FEATHER_DEFAULT,
   OUTPAINT_FEATHER_MAX,
   OUTPAINT_PAD_MAX,
+  type OutpaintEdgeFill,
   type OutpaintRequest,
 }
 
@@ -25,6 +27,26 @@ export const OUTPAINT_PAD_STEP = 32
 /** Steps of the outpaint feathering slider. */
 export const OUTPAINT_FEATHER_STEP = 8
 
+/** The edge fills an outpaint offers, in the order the editor lists them. */
+export const OUTPAINT_EDGE_FILLS: readonly OutpaintEdgeFill[] = [
+  "mirror",
+  "plain",
+]
+
+/** How the editor names each edge fill. */
+export const OUTPAINT_EDGE_FILL_LABEL: Record<OutpaintEdgeFill, string> = {
+  mirror: "Mirror",
+  plain: "Plain",
+}
+
+/**
+ * An edge fill the host takes: `plain`, else the default `mirror` (the
+ * picture's edge mirrored into the new border).
+ */
+export function asOutpaintEdgeFill(value: unknown): OutpaintEdgeFill {
+  return value === "plain" ? "plain" : "mirror"
+}
+
 /**
  * Longest side of the canvas the mask is painted on. A bigger start image gets a
  * smaller mask; the host scales it to the image, so only the edge gets softer.
@@ -32,7 +54,9 @@ export const OUTPAINT_FEATHER_STEP = 8
 export const MASK_MAX_EDGE = 2048
 
 /** An outpaint with every field set, in the host's ranges. */
-export type Outpaint = { [K in keyof OutpaintRequest]-?: number }
+export type Outpaint = {
+  [K in keyof OutpaintRequest]-?: NonNullable<OutpaintRequest[K]>
+}
 
 /** What the mask editor hands back when the user applies it. */
 export type InpaintEdit = {
@@ -47,13 +71,14 @@ export type InpaintEdit = {
   imageSize: { width: number; height: number } | null
 }
 
-/** An outpaint that grows nothing, with the stock feathering. */
+/** An outpaint that grows nothing, with the stock feathering and edge fill. */
 export const NO_OUTPAINT: Outpaint = {
   left: 0,
   top: 0,
   right: 0,
   bottom: 0,
   feathering: OUTPAINT_FEATHER_DEFAULT,
+  edgeFill: "mirror",
 }
 
 /** A whole number from 0 to `max`; junk is `fallback`. */
@@ -65,7 +90,7 @@ function clampPixels(value: unknown, max: number, fallback: number): number {
 /**
  * Every field of an outpaint, in the host's ranges: sides from 0 to
  * `OUTPAINT_PAD_MAX`, feathering from 0 to `OUTPAINT_FEATHER_MAX`. Missing or
- * junk sides are 0 and missing feathering is the default.
+ * junk sides are 0, and missing feathering and edge fill are the defaults.
  */
 export function clampOutpaint(
   outpaint: Partial<OutpaintRequest> | null | undefined
@@ -81,6 +106,7 @@ export function clampOutpaint(
       OUTPAINT_FEATHER_MAX,
       OUTPAINT_FEATHER_DEFAULT
     ),
+    edgeFill: asOutpaintEdgeFill(o.edgeFill),
   }
 }
 

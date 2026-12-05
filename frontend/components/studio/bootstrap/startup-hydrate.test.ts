@@ -250,7 +250,15 @@ describe("startup-hydrate", () => {
       sourceId: null,
       fitted: true,
       maskPath: "C:/lib/prompt-tools/upload_m.png",
-      outpaint: { left: 0, top: 0, right: 128, bottom: 0, feathering: 40 },
+      // Saved before the edge fill existed: mirrored.
+      outpaint: {
+        left: 0,
+        top: 0,
+        right: 128,
+        bottom: 0,
+        feathering: 40,
+        edgeFill: "mirror",
+      },
       // Saved before the inpaint area existed: around the mask.
       inpaintArea: "mask",
     })

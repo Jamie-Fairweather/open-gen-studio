@@ -57,14 +57,17 @@ export function SideRail({
   )
 }
 
-/** Centered rail title with optional count and trailing action. */
+/** Centered rail title with optional count, leading and trailing actions. */
 export function SideRailHeader({
   title,
   count,
+  leading,
   action,
 }: {
   title: string
   count?: number | string
+  /** Optional control anchored to the header leading edge (e.g. open full screen). */
+  leading?: ReactNode
   /** Optional control anchored to the header trailing edge (e.g. reveal). */
   action?: ReactNode
 }) {
@@ -72,10 +75,15 @@ export function SideRailHeader({
   return (
     <div className="relative shrink-0 px-4 pt-4 pb-3">
       <div className="relative flex min-h-7 items-center justify-center">
+        {leading ? (
+          <div className="absolute start-0 top-1/2 -translate-y-1/2">
+            {leading}
+          </div>
+        ) : null}
         <p
           className={cn(
             "text-center text-sm font-medium tracking-tight text-foreground",
-            action && "px-9"
+            (action || leading) && "px-9"
           )}
         >
           {label}

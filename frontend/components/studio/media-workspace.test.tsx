@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest"
-import { cleanup, render, screen } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { useEffect } from "react"
 
@@ -115,7 +115,7 @@ const gallery = {
   selectedId: "g1",
   selectItem: vi.fn(),
   onDelete: vi.fn(),
-  onCopy: vi.fn(),
+  onCopy: vi.fn(async () => {}),
   onReveal: vi.fn(),
   onReusePrompt: vi.fn(),
   onReuseSettings: vi.fn(),
@@ -130,6 +130,8 @@ const gallery = {
 }
 /** Props of the last GalleryPanel render. */
 let galleryProps: Record<string, unknown> = {}
+/** Props of the last FullscreenGallery render. */
+let fullscreenProps: Record<string, unknown> = {}
 /** How many times an ImageLightbox has mounted (a key change remounts it). */
 let lightboxMounts = 0
 /** Props of the last ImageLightbox render. */
@@ -235,6 +237,23 @@ vi.mock("@/components/workspace", () => ({
   AdvancedPanel: ({ children }: { children: React.ReactNode }) => (
     <div>{children}</div>
   ),
+  FullscreenGallery: (props: Record<string, unknown>) => {
+    fullscreenProps = props
+    return props.open ? (
+      <div
+        role="dialog"
+        aria-label="full-screen gallery"
+        data-slot="fullscreen-gallery"
+      >
+        <button
+          type="button"
+          onClick={() => (props.onOpenChange as (o: boolean) => void)(false)}
+        >
+          close-fullscreen
+        </button>
+      </div>
+    ) : null
+  },
   GalleryPanel: (props: Record<string, unknown>) => (
     <div ref={() => void (galleryProps = props)}>
       <button
@@ -678,6 +697,140 @@ describe("MediaWorkspace", () => {
     expect(galleryProps.onUseAsControl).toBeUndefined()
     expect(lightboxProps.onUseAsControl).toBeUndefined()
     railTab = "image"
+  })
+
+  it("opens the full-screen gallery from the rail's button, and closes it", async () => {
+    render(<MediaWorkspace />)
+    expect(fullscreenProps.open).toBe(false)
+    act(() => (galleryProps.onOpenFullscreen as () => void)())
+    expect(fullscreenProps.open).toBe(true)
+    expect(screen.getByRole("dialog")).toBeInTheDocument()
+    await userEvent.click(screen.getByText("close-fullscreen"))
+    expect(fullscreenProps.open).toBe(false)
+  })
+
+  it("opens and closes the full-screen gallery with Ctrl+Shift+G, not under another dialog", () => {
+    const { rerender } = render(<MediaWorkspace />)
+    fireEvent.keyDown(window, { key: "G", ctrlKey: true, shiftKey: true })
+    expect(fullscreenProps.open).toBe(true)
+    // Held down: one toggle, not a flicker.
+    fireEvent.keyDown(window, {
+      key: "G",
+      ctrlKey: true,
+      shiftKey: true,
+      repeat: true,
+    })
+    expect(fullscreenProps.open).toBe(true)
+    // From inside the full-screen gallery it closes it again.
+    fireEvent.keyDown(screen.getByRole("dialog"), {
+      key: "G",
+      ctrlKey: true,
+      shiftKey: true,
+    })
+    expect(fullscreenProps.open).toBe(false)
+    // Ctrl+G alone (find) and Ctrl+Alt+Shift+G (AltGr) do nothing.
+    fireEvent.keyDown(window, { key: "g", ctrlKey: true })
+    fireEvent.keyDown(window, {
+      key: "G",
+      ctrlKey: true,
+      shiftKey: true,
+      altKey: true,
+    })
+    expect(fullscreenProps.open).toBe(false)
+
+    // The image viewer (or any other dialog) has focus: it stays on top.
+    const other = document.createElement("div")
+    other.setAttribute("role", "dialog")
+    const field = document.createElement("button")
+    other.append(field)
+    document.body.append(other)
+    fireEvent.keyDown(field, { key: "G", ctrlKey: true, shiftKey: true })
+    expect(fullscreenProps.open).toBe(false)
+    other.remove()
+
+    // No gallery on this page: no shortcut, and an open one closes.
+    fireEvent.keyDown(window, { key: "G", ctrlKey: true, shiftKey: true })
+    expect(fullscreenProps.open).toBe(true)
+    stage.showGalleryRail = false
+    rerender(<MediaWorkspace />)
+    fireEvent.keyDown(window, { key: "G", ctrlKey: true, shiftKey: true })
+    stage.showGalleryRail = true
+    rerender(<MediaWorkspace />)
+    expect(fullscreenProps.open).toBe(false)
+  })
+
+  it("gives the full-screen gallery the rail's own bindings, so filters and selection match", () => {
+    render(<MediaWorkspace />)
+    for (const key of [
+      "items",
+      "selectedId",
+      "onSelect",
+      "filter",
+      "onFilterChange",
+      "onLoadMore",
+      "hasMore",
+      "total",
+      "onFavorite",
+      "onDeleteMany",
+      "onDelete",
+      "onVary",
+      "onOpenViewer",
+    ]) {
+      expect(fullscreenProps[key], key).toBe(galleryProps[key])
+    }
+    expect(fullscreenProps.title).toBe("Image Gallery")
+    ;(fullscreenProps.onOpenViewer as () => void)()
+    expect(stage.setLightboxOpen).toHaveBeenCalledWith(true)
+    // The tile size outlives closing.
+    act(() => (fullscreenProps.onTileSizeChange as (n: number) => void)(240))
+    expect(fullscreenProps.tileSize).toBe(240)
+  })
+
+  it("closes the full-screen gallery when the viewer over it hands the image to the studio", () => {
+    const item = {
+      id: "g2",
+      path: "/b.png",
+      metadataJson: JSON.stringify({ blueprintId: "sdxl", prompt: "a fox" }),
+    }
+    stage.previewItem = item
+    stage.lightboxKey = "g2"
+    render(<MediaWorkspace />)
+    const handOffs: [string, () => void, unknown][] = [
+      ["onVary", () => (lightboxProps.onVary as () => void)(), gallery.onVary],
+      [
+        "onInpaint",
+        () => (lightboxProps.onInpaint as () => void)(),
+        gallery.onInpaint,
+      ],
+      [
+        "onReusePrompt",
+        () => (lightboxProps.onReusePrompt as () => void)(),
+        gallery.onReusePrompt,
+      ],
+      [
+        "onReuseSettings",
+        () => (lightboxProps.onReuseSettings as () => void)(),
+        gallery.onReuseSettings,
+      ],
+      [
+        "onUseAsControl",
+        () => (lightboxProps.onUseAsControl as () => void)(),
+        gallery.onUseAsControl,
+      ],
+    ]
+    for (const [name, run, action] of handOffs) {
+      act(() => (galleryProps.onOpenFullscreen as () => void)())
+      expect(fullscreenProps.open, name).toBe(true)
+      act(run)
+      expect(action, name).toHaveBeenCalledWith(item)
+      expect(fullscreenProps.open, name).toBe(false)
+    }
+
+    // Copying leaves the user where they are.
+    act(() => (galleryProps.onOpenFullscreen as () => void)())
+    ;(lightboxProps.onCopy as () => void)()
+    expect(gallery.onCopy).toHaveBeenCalledWith("g2")
+    expect(fullscreenProps.open).toBe(true)
   })
 
   it("counts every image on the tab, older pages still on the host included", () => {

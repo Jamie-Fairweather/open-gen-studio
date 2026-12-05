@@ -21,7 +21,7 @@ Shipped vs candidate arches: [`docs/contributing/architecture-catalog.md`](../..
 | `sdxl-base`          | `sdxl`        | RealVisXL V5.0 (photoreal, VAE built in)     |
 | `sd15`               | `sd15`        | Classic 512²                                 |
 | `pony-v6`            | `pony`        | Clip skip 2                                  |
-| `qwen-image`         | `qwen-image`  | Text-in-image                                |
+| `qwen-image`         | `qwen-image`  | Qwen-Image-2512, text-in-image               |
 | `qwen-image-distill` | `qwen-image`  | Faster distill                               |
 | `noobai-vpred`       | `illustrious` | NoobAI XL V-Pred                             |
 | `sd35-large`         | `sd3.5`       | TripleCLIP                                   |
@@ -190,6 +190,10 @@ Only Official Blueprints may list custom nodes: a custom node is Python that Com
 ### Seed
 
 Default `0` = random each generate.
+
+### Negative prompt
+
+`defaults.negative` (optional) is the text the Negative prompt box starts with when the Blueprint is picked; the user can edit or clear it, and the box's text is what is sent. Qwen Image 2512 uses its model card's. It only matters with `capabilities.negative`, and the graph only encodes it when CFG &gt; 1.
 
 ### Defaults the manifest leaves out
 

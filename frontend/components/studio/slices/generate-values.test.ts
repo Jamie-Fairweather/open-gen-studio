@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import type { BlueprintDetail, LoraPack } from "@/lib/host"
+import { defaultsFromBlueprintDetail } from "@/lib/blueprint-session/defaults"
 import { buildGenerateValues } from "./generate-values"
 
 const packs: LoraPack[] = [
@@ -280,5 +283,61 @@ describe("buildGenerateValues", () => {
     expect(
       buildGenerateValues({ ...styled, studioTab: "video" }).styleReference
     ).toBeUndefined()
+  })
+})
+
+describe("a Blueprint's own negative prompt", () => {
+  // Qwen Image 2512 ships the model card's negative in `defaults.negative`.
+  const manifest = JSON.parse(
+    readFileSync(
+      join(process.cwd(), "content/blueprints/qwen-image/manifest.json"),
+      "utf8"
+    )
+  ) as {
+    capabilities: { negative: boolean; loras: boolean }
+    defaults: Record<string, unknown>
+  }
+  const qwen = detail({
+    id: "qwen-image",
+    arch: "qwen-image",
+    capabilities: manifest.capabilities,
+    defaults: manifest.defaults,
+    controls: [
+      { id: "negative", type: "textarea", nodeId: "", input: "", default: "" },
+      { id: "cfg", type: "number", nodeId: "", input: "", default: 2.5 },
+      { id: "steps", type: "number", nodeId: "", input: "", default: 30 },
+    ],
+  })
+
+  it("starts in the negative box and reaches the generate payload", () => {
+    const negative = manifest.defaults.negative
+    expect(negative).toBe(
+      "低分辨率，低画质，肢体畸形，手指畸形，画面过饱和，蜡像感，人脸无细节，过度光滑，画面具有AI感。构图混乱。文字模糊，扭曲。"
+    )
+    // A fresh pick: the pack's defaults win over the controls' fallbacks.
+    const controlValues = defaultsFromBlueprintDetail(qwen)
+    expect(controlValues).toEqual({ negative, cfg: 4, steps: 50 })
+
+    const v = buildGenerateValues({
+      ...base,
+      controlValues,
+      activeDetail: qwen,
+      activeArch: "qwen-image",
+    })
+    expect(v.negative).toBe(negative)
+    expect(v).toMatchObject({ cfg: 4, steps: 50 })
+  })
+
+  it("sends what the user typed or cleared instead", () => {
+    const controlValues = defaultsFromBlueprintDetail(qwen)
+    for (const typed of ["blurry", ""]) {
+      const v = buildGenerateValues({
+        ...base,
+        controlValues: { ...controlValues, negative: typed },
+        activeDetail: qwen,
+        activeArch: "qwen-image",
+      })
+      expect(v.negative).toBe(typed)
+    }
   })
 })

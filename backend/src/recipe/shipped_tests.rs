@@ -238,6 +238,97 @@ fn sdxl_base_is_realvisxl_with_its_built_in_vae_and_card_settings() {
     assert_eq!(link_of(&graph, decode, "vae"), Some(("1", 2)));
 }
 
+/// The negative prompt on the Qwen/Qwen-Image-2512 model card, copied exactly.
+const QWEN_2512_NEGATIVE: &str = "低分辨率，低画质，肢体畸形，手指畸形，画面过饱和，蜡像感，人脸无细节，过度光滑，画面具有AI感。构图混乱。文字模糊，扭曲。";
+
+#[test]
+fn qwen_image_is_2512_with_the_template_settings_and_card_negative() {
+    // T05: the id stays `qwen-image` so installs, saved settings and images keep working.
+    let manifest = load("qwen-image");
+    assert_eq!(manifest.name, "Qwen Image 2512");
+    assert_eq!(manifest.minimum_vram_gb, Some(16));
+    let unet = manifest
+        .models
+        .iter()
+        .find(|m| m.role == "unet")
+        .expect("unet");
+    assert_eq!(unet.filename, "qwen_image_2512_fp8_e4m3fn.safetensors");
+    assert_eq!(
+        unet.url,
+        "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/diffusion_models/qwen_image_2512_fp8_e4m3fn.safetensors"
+    );
+    assert!(unet
+        .sha256
+        .as_deref()
+        .unwrap_or_default()
+        .starts_with("5dc80554"));
+    // Same encoder and VAE as before (Krea 2 shares the VAE).
+    let files: Vec<&str> = manifest
+        .models
+        .iter()
+        .map(|m| m.filename.as_str())
+        .collect();
+    assert!(
+        files.contains(&"qwen_2.5_vl_7b_fp8_scaled.safetensors"),
+        "{files:?}"
+    );
+    assert!(files.contains(&"qwen_image_vae.safetensors"), "{files:?}");
+
+    // The Studio opens it with the card's negative in the box.
+    let controls = synthetic_controls(&manifest);
+    let negative = controls
+        .iter()
+        .find(|c| c.id == "negative")
+        .expect("negative box");
+    assert_eq!(negative.default, Some(json!(QWEN_2512_NEGATIVE)));
+
+    // What the Studio sends for it untouched (every control's default) is the template
+    // graph: 1328x1328, 50 steps, CFG 4, euler / simple, AuraFlow shift 3.1, and the
+    // negative encoded, since CFG 4 > 1.
+    let mut values: HashMap<String, Value> = controls
+        .into_iter()
+        .filter_map(|c| Some((c.id, c.default?)))
+        .collect();
+    values.insert("prompt".into(), json!(PROMPT));
+    let graph = compile_ok("qwen-image", &manifest, &values);
+    let latent = nodes_of_class(&graph, "EmptySD3LatentImage")[0];
+    assert_eq!(graph[latent]["inputs"]["width"], 1328);
+    assert_eq!(graph[latent]["inputs"]["height"], 1328);
+    let ks = nodes_of_class(&graph, "KSampler")[0];
+    assert_eq!(graph[ks]["inputs"]["steps"], 50);
+    assert_eq!(graph[ks]["inputs"]["cfg"].as_f64(), Some(4.0));
+    assert_eq!(graph[ks]["inputs"]["sampler_name"], "euler");
+    assert_eq!(graph[ks]["inputs"]["scheduler"], "simple");
+    let shift = nodes_of_class(&graph, "ModelSamplingAuraFlow")[0];
+    assert_eq!(graph[shift]["inputs"]["shift"].as_f64(), Some(3.1));
+    let unet_loader = nodes_of_class(&graph, "UNETLoader")[0];
+    assert_eq!(
+        graph[unet_loader]["inputs"]["unet_name"],
+        "qwen_image_2512_fp8_e4m3fn.safetensors"
+    );
+    let (neg, _) = link_of(&graph, ks, "negative").expect("negative link");
+    assert_eq!(class_of(&graph, neg), "CLIPTextEncode");
+    assert_eq!(graph[neg]["inputs"]["text"], QWEN_2512_NEGATIVE);
+
+    // A negative the user typed, or cleared, wins over the Blueprint's.
+    for typed in ["blurry", ""] {
+        values.insert("negative".into(), json!(typed));
+        let graph = compile_ok("qwen-image", &manifest, &values);
+        assert_eq!(graph[neg]["inputs"]["text"], typed);
+    }
+
+    // The distill keeps its own model and settings.
+    let distill = load("qwen-image-distill");
+    let graph = compile_ok("qwen-image-distill", &distill, &ui_values(&distill));
+    let ks = nodes_of_class(&graph, "KSampler")[0];
+    assert_eq!(graph[ks]["inputs"]["steps"], 15);
+    assert_eq!(graph[ks]["inputs"]["cfg"].as_f64(), Some(1.0));
+    let shift = nodes_of_class(&graph, "ModelSamplingAuraFlow")[0];
+    assert_eq!(graph[shift]["inputs"]["shift"].as_f64(), Some(3.1));
+    let latent = nodes_of_class(&graph, "EmptySD3LatentImage")[0];
+    assert_eq!(graph[latent]["inputs"]["width"], 1024);
+}
+
 /// True for one `org/repo` Hugging Face repo id.
 fn is_hf_repo_id(repo: &str) -> bool {
     let parts: Vec<&str> = repo.split('/').collect();
@@ -2747,6 +2838,8 @@ fn shipped_defaults_follow_the_official_templates() {
         ("krea2-turbo", "euler", "simple", 8, ("cfg", 1.0)),
         // image_ideogram4_t2i.json: Ideogram4Scheduler 20 steps, DualModelGuider 7.
         ("ideogram4", "euler", "simple", 20, ("cfg", 7.0)),
+        // image_qwen_Image_2512.json: KSampler 50 steps, CFG 4, euler / simple.
+        ("qwen-image", "euler", "simple", 50, ("cfg", 4.0)),
     ];
     for (id, sampler, scheduler, steps, (strength_key, strength)) in cases {
         let manifest = load(id);

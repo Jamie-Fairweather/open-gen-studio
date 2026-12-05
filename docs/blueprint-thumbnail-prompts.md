@@ -186,7 +186,7 @@ cinematic portrait photograph, extreme close-up of a young woman with medium-len
 
 ---
 
-## `qwen-image` — Qwen Image
+## `qwen-image` — Qwen Image 2512
 
 **Showcase:** person + dense readable multilingual text (Qwen’s party trick).
 

@@ -160,13 +160,15 @@ function gallery() {
   return el
 }
 
-/** Focus is in the gallery (or on its focus guard, which hands it back in). */
-function focusInGallery() {
-  const active = document.activeElement
-  return (
-    gallery().contains(active) ||
-    Boolean(active?.hasAttribute("data-base-ui-focus-guard"))
-  )
+/**
+ * Wait for focus to be in the gallery. A Tab can land on Base UI's focus guard, which
+ * hands focus back in on the next animation frame. Tabbing again before that frame
+ * leaves from the guard and out of the gallery, so each Tab waits here first.
+ */
+async function focusSettlesInGallery() {
+  await waitFor(() => {
+    expect(gallery().contains(document.activeElement)).toBe(true)
+  })
 }
 
 /** The tile buttons of the full-screen grid, in order. */
@@ -236,12 +238,12 @@ describe("FullscreenGallery open and close", () => {
     // Many more Tabs than there are controls: focus never leaves the gallery.
     for (let i = 0; i < 16; i++) {
       await userEvent.tab()
-      expect(focusInGallery()).toBe(true)
+      await focusSettlesInGallery()
       expect(opener).not.toHaveFocus()
     }
     for (let i = 0; i < 16; i++) {
       await userEvent.tab({ shift: true })
-      expect(focusInGallery()).toBe(true)
+      await focusSettlesInGallery()
       expect(opener).not.toHaveFocus()
     }
     // Each Tab re-renders a whole dialog: slow when the suite runs in parallel.

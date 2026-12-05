@@ -8,6 +8,7 @@ import {
   FolderOpenIcon,
   ImageIcon,
   ListChecksIcon,
+  Maximize2Icon,
   StarIcon,
   Trash2Icon,
   XIcon,
@@ -23,14 +24,10 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react"
-import {
-  SideRail,
-  SideRailBody,
-  SideRailHeader,
-  SIDE_RAIL_WIDTH,
-} from "@/components/shell"
+import { SideRail, SideRailHeader, SIDE_RAIL_WIDTH } from "@/components/shell"
 import { Button } from "@/components/ui/button"
 import { MenuCreateHandle, MenuTrigger } from "@/components/ui/menu"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { Toggle } from "@/components/ui/toggle"
 import { WithTooltip } from "@/components/ui/tooltip"
 import {
@@ -57,8 +54,11 @@ import { GalleryToolbar } from "./gallery-toolbar"
 /** How a tile click acts: show it on stage, add or drop it from the picks, or pick a run. */
 type TileClick = "select" | "toggle" | "range"
 
-type GalleryPanelProps = GalleryMenuActions & {
-  open: boolean
+/**
+ * What a gallery view (the side rail or the full-screen gallery) shows and can do.
+ * Both views take the same store bindings, so their filters and selection match.
+ */
+export type GalleryViewProps = GalleryMenuActions & {
   title?: string
   items: GalleryItem[]
   selectedId: string | null
@@ -100,6 +100,30 @@ type GalleryPanelProps = GalleryMenuActions & {
   onDragOut?: (ids: string[]) => void | Promise<void>
 }
 
+type GalleryPanelProps = GalleryViewProps & {
+  open: boolean
+  /** Open the full-screen gallery (the button at the start of the title row). */
+  onOpenFullscreen?: () => void
+}
+
+/**
+ * A gallery view's body, without its title row (which shows the count). The grid has
+ * the rail's two columns, or as many as the width fits.
+ */
+export type GalleryBrowserProps = Omit<GalleryViewProps, "total"> & {
+  /**
+   * Smallest tile edge in px: the grid fits as many columns as its width holds. Omit
+   * for the rail's two columns.
+   */
+  tileSize?: number
+  /** Space between tiles in px. */
+  gap?: number
+  /** The search and filters on two rows (the rail) or one that wraps (full screen). */
+  toolbarLayout?: "stacked" | "inline"
+  /** Padding around the grid inside its scroll area. */
+  contentClassName?: string
+}
+
 type GalleryTileProps = {
   item: GalleryItem
   /** Position in the grid (Live counts), for arrow-key moves. */
@@ -130,8 +154,8 @@ type GalleryTileProps = {
   onDragOut?: (id: string) => void
 }
 
-/** Grid columns; arrow Up and Down move by this many cells. */
-const COLUMNS = 2
+/** The rail's grid columns. */
+const RAIL_COLUMNS = 2
 /** Roving-focus id of the Live tile (gallery ids are UUIDs, never this). */
 const LIVE_CELL = ":live"
 /** Longest prompt read out as a tile's name. */
@@ -368,7 +392,36 @@ const GalleryTile = memo(function GalleryTile({
   )
 })
 
-function RevealInExplorerButton({
+/** Keys that open (and close) the full-screen gallery, as `aria-keyshortcuts` says them. */
+export const FULLSCREEN_GALLERY_KEYS = "Control+Shift+G"
+
+/** The same keys as the tooltip shows them. */
+const FULLSCREEN_GALLERY_KEYS_LABEL = "Ctrl+Shift+G"
+
+/** The title row's Open full-screen gallery button (its start; Reveal sits at the end). */
+function OpenFullscreenButton({ onOpen }: { onOpen: () => void }) {
+  return (
+    <WithTooltip
+      label={`Open full-screen gallery (${FULLSCREEN_GALLERY_KEYS_LABEL})`}
+    >
+      <Button
+        type="button"
+        variant="outline"
+        size="icon-sm"
+        className="bg-popover shadow-md before:hidden dark:bg-popover"
+        onClick={onOpen}
+        aria-label="Open full-screen gallery"
+        aria-keyshortcuts={FULLSCREEN_GALLERY_KEYS}
+        data-slot="open-fullscreen-gallery"
+      >
+        <Maximize2Icon />
+      </Button>
+    </WithTooltip>
+  )
+}
+
+/** Show the gallery folder in the file manager (the title row's end button). */
+export function RevealInExplorerButton({
   onReveal,
   className,
 }: {
@@ -520,25 +573,62 @@ function PickAction({
   )
 }
 
+/** The header count: every image the view can page to, else the loaded ones ("+" while more remain). */
+export function galleryCount(
+  total: number | undefined,
+  hasMore: boolean,
+  loaded: number
+): number | string {
+  return total ?? (hasMore ? `${loaded}+` : loaded)
+}
+
 /**
- * Right-rail gallery: search and filters, select, favourite, delete, and an optional Live
- * follow tile. A tile shows only Favourite, Delete and ⋯ on hover; ⋯ and right-click open
- * one grouped menu with every other action (Vary, Edit, Inpaint, reuse, copy, save as…).
- * A double-click opens the viewer. Tiles drag out to Explorer and other apps as files.
- * Several images can be picked (the Select button, Ctrl/Cmd or Shift click, Ctrl+A) for a
- * bulk favourite, export, drag-out or delete.
- * Only the rows near the viewport mount, and older pages load as the end comes into view.
- * The grid is one Tab stop (roving focus): arrows move through it, Delete deletes.
+ * Right-rail gallery: an Open full-screen button and the title, then the gallery
+ * itself (see `GalleryBrowser`). It stays mounted while closed, and is inert then.
  */
 export function GalleryPanel({
   open,
+  onOpenFullscreen,
+  total,
+  ...props
+}: GalleryPanelProps) {
+  const { title = "Gallery", items, hasMore = false, onReveal } = props
+  return (
+    <SideRail open={open} side="right" width={SIDE_RAIL_WIDTH}>
+      <SideRailHeader
+        title={title}
+        count={galleryCount(total, hasMore, items.length)}
+        leading={
+          onOpenFullscreen ? (
+            <OpenFullscreenButton onOpen={onOpenFullscreen} />
+          ) : undefined
+        }
+        action={<RevealInExplorerButton onReveal={onReveal} />}
+      />
+      <GalleryBrowser {...props} contentClassName="px-3.5 pb-5" />
+    </SideRail>
+  )
+}
+
+/**
+ * A gallery view's body, shared by the rail and the full-screen gallery: search and
+ * filters, select, favourite, delete, and an optional Live follow tile. A tile shows only
+ * Favourite, Delete and ⋯ on hover; ⋯ and right-click open one grouped menu with every
+ * other action (Vary, Edit, Inpaint, reuse, copy, save as…). A double-click opens the
+ * viewer. Tiles drag out to Explorer and other apps as files. Several images can be
+ * picked (the Select button, Ctrl/Cmd or Shift click, Ctrl+A) for a bulk favourite,
+ * export, drag-out or delete.
+ * Only the rows near the viewport mount, and older pages load as the end comes into view.
+ * The grid is one Tab stop (roving focus): arrows move through it, Delete deletes.
+ * Render it inside a flex column with a bounded height: the grid scrolls on its own.
+ */
+export function GalleryBrowser({
   title = "Gallery",
   items,
   selectedId,
   onSelect,
   onOpenViewer,
   hasMore = false,
-  total,
   onLoadMore,
   showLive = false,
   livePreviewSrc = null,
@@ -552,17 +642,30 @@ export function GalleryPanel({
   onDeleteMany,
   onExport,
   onDragOut,
+  tileSize,
+  gap = GRID_GAP_PX,
+  toolbarLayout = "stacked",
+  contentClassName,
   ...menuActions
-}: GalleryPanelProps) {
-  const { onDelete, onReveal } = menuActions
+}: GalleryBrowserProps) {
+  const { onDelete } = menuActions
   const live = showLive && onSelectLive ? 1 : 0
   const cellCount = items.length + live
-  const { attach, start, end, firstVisible, offsetTop, height, nearEnd } =
-    useVirtualGrid({
-      count: cellCount,
-      columns: COLUMNS,
-      gap: GRID_GAP_PX,
-    })
+  const {
+    attach,
+    columns,
+    start,
+    end,
+    firstVisible,
+    offsetTop,
+    height,
+    nearEnd,
+  } = useVirtualGrid({
+    count: cellCount,
+    columns: tileSize === undefined ? RAIL_COLUMNS : undefined,
+    tileSize,
+    gap,
+  })
   useLoadMoreAtEnd(nearEnd, hasMore, cellCount, onLoadMore)
   const gridRef = useRef<HTMLDivElement>(null)
   const hintId = useId()
@@ -723,9 +826,9 @@ export function GalleryPanel({
         : e.key === "ArrowLeft"
           ? -1
           : e.key === "ArrowDown"
-            ? COLUMNS
+            ? columns
             : e.key === "ArrowUp"
-              ? -COLUMNS
+              ? -columns
               : 0
     if (delta !== 0) {
       e.preventDefault()
@@ -794,7 +897,7 @@ export function GalleryPanel({
   }
 
   return (
-    <SideRail open={open} side="right" width={SIDE_RAIL_WIDTH}>
+    <>
       <GalleryItemMenu
         handle={menu}
         items={items}
@@ -802,17 +905,13 @@ export function GalleryPanel({
         onClosed={() => setMenuPoint(null)}
         actions={menuActions}
       />
-      <SideRailHeader
-        title={title}
-        count={total ?? (hasMore ? `${items.length}+` : items.length)}
-        action={<RevealInExplorerButton onReveal={onReveal} />}
-      />
       {onFilterChange ? (
         <GalleryToolbar
           filter={filter}
           onChange={onFilterChange}
           loadBlueprints={loadBlueprints}
           category={category}
+          layout={toolbarLayout}
           trailing={
             canPick ? (
               <WithTooltip label="Select images">
@@ -833,57 +932,65 @@ export function GalleryPanel({
           }
         />
       ) : null}
-      <SideRailBody>
-        {empty && filtered ? (
-          <div className="flex flex-col items-center gap-2 px-1 py-16 text-center text-sm text-muted-foreground">
-            <p>No images match.</p>
-            {onFilterChange ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => onFilterChange(NO_GALLERY_FILTER)}
-              >
-                Clear filters
-              </Button>
-            ) : null}
-          </div>
-        ) : empty ? (
-          <p className="px-1 py-16 text-center text-sm text-muted-foreground">
-            Generate something to fill this shelf.
-          </p>
-        ) : (
-          // Room for the focus ring of the first and last rows.
-          <div className="py-1">
-            <p id={hintId} className="sr-only">
-              Arrow keys move between images. Delete deletes one. Shift+F10 or
-              the Menu key opens its menu.
-              {canPick
-                ? " Ctrl+A selects them all; Escape clears the selection."
-                : ""}
-            </p>
-            <div
-              ref={attach}
-              data-slot="gallery-grid"
-              className="relative"
-              style={{ height }}
-            >
-              {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- catches arrow / Delete keys bubbling up from the focused tile buttons */}
-              <div
-                ref={gridRef}
-                role="group"
-                aria-label={title}
-                aria-describedby={hintId}
-                className="grid grid-cols-2 gap-2"
-                style={{ transform: `translateY(${offsetTop}px)` }}
-                onKeyDown={onGridKeyDown}
-              >
-                {cells}
+      <div className="relative min-h-0 flex-1">
+        <ScrollArea className="h-full">
+          <div className={cn("flex flex-col", contentClassName)}>
+            {empty && filtered ? (
+              <div className="flex flex-col items-center gap-2 px-1 py-16 text-center text-sm text-muted-foreground">
+                <p>No images match.</p>
+                {onFilterChange ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => onFilterChange(NO_GALLERY_FILTER)}
+                  >
+                    Clear filters
+                  </Button>
+                ) : null}
               </div>
-            </div>
+            ) : empty ? (
+              <p className="px-1 py-16 text-center text-sm text-muted-foreground">
+                Generate something to fill this shelf.
+              </p>
+            ) : (
+              // Room for the focus ring of the first and last rows.
+              <div className="py-1">
+                <p id={hintId} className="sr-only">
+                  Arrow keys move between images. Delete deletes one. Shift+F10
+                  or the Menu key opens its menu.
+                  {canPick
+                    ? " Ctrl+A selects them all; Escape clears the selection."
+                    : ""}
+                </p>
+                <div
+                  ref={attach}
+                  data-slot="gallery-grid"
+                  className="relative"
+                  style={{ height }}
+                >
+                  {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- catches arrow / Delete keys bubbling up from the focused tile buttons */}
+                  <div
+                    ref={gridRef}
+                    role="group"
+                    aria-label={title}
+                    aria-describedby={hintId}
+                    className="grid"
+                    style={{
+                      gap,
+                      gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+                      transform: `translateY(${offsetTop}px)`,
+                    }}
+                    onKeyDown={onGridKeyDown}
+                  >
+                    {cells}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
-        )}
-      </SideRailBody>
+        </ScrollArea>
+      </div>
       {picking ? (
         <div
           role="toolbar"
@@ -939,6 +1046,6 @@ export function GalleryPanel({
           </PickAction>
         </div>
       ) : null}
-    </SideRail>
+    </>
   )
 }

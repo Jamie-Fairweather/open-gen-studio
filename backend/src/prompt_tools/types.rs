@@ -1,6 +1,7 @@
 //! Shared types for Prompt Tools: formats, targets, the run requests and the model list.
 
 use super::models::PromptToolsModelId;
+use crate::blueprints::ModelLicense;
 use crate::recipe::RecipeArch;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -109,6 +110,8 @@ pub struct PromptToolsModelInfo {
     pub ready: bool,
     /// It is the model that suits this PC's GPU.
     pub recommended: bool,
+    /// Its license, as the install screen shows it.
+    pub license: ModelLicense,
 }
 
 /// The Prompt Tools models, which one suits this PC, and which one runs use.

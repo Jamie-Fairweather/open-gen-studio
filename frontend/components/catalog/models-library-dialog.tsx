@@ -40,6 +40,7 @@ import { createListenerScope } from "@/lib/host/listener-scope"
 import { notifyHostError } from "@/lib/host-error"
 import { cn } from "@/lib/utils"
 import { archLabel, isRecipeArch, type RecipeArch } from "@/lib/arch"
+import { LicenseNote } from "./license-info"
 
 type ModelsLibraryBodyProps = {
   /** When set, Install buttons target this arch first. */
@@ -236,6 +237,11 @@ function ModelsLibraryBody({
                               {model.description}
                             </p>
                           ) : null}
+                          {/* Descriptions no longer name the license: it shows here. */}
+                          <LicenseNote
+                            license={model.license}
+                            className="mt-1"
+                          />
                         </div>
                         {model.ready && onUninstallUpscaler ? (
                           <Button

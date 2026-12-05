@@ -9,6 +9,12 @@
 //! the image encoder it reads the picture with, if any). The Select by name entry is the
 //! WeVisOne-VL file ComfyUI's `WeVisOneDetect` node finds things with (Select by name in the
 //! mask editor, and Remove background).
+//!
+//! Every row states its model's license (`license`), and a file whose maker gates it on
+//! Hugging Face says where its license is accepted (`acceptance`), the same config an
+//! Official Blueprint manifest carries. Such a file downloads from the maker's own repo
+//! when the maker publishes the very file ComfyUI loads (Redux, the SD 3.5 ControlNets),
+//! and its install checks the acceptance before anything downloads.
 
 use std::path::{Path, PathBuf};
 
@@ -16,6 +22,10 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::AppHandle;
 
+use crate::blueprints::{AcceptanceGate, CommercialUse, LicenseAcceptance, ModelLicense};
+use crate::catalog_license::{
+    CatalogAcceptance, CatalogLicense, APACHE_2_0, FLUX_1_DEV_NON_COMMERCIAL, KREA_2_COMMUNITY,
+};
 use crate::comfy;
 use crate::model_assets::{InstalledModels, KnownFile};
 use crate::model_uninstall::{PackFiles, PackRef};
@@ -46,9 +56,10 @@ pub(crate) struct ModelFile {
     pub(crate) url: &'static str,
     /// SHA-256 the download must match.
     pub(crate) sha256: &'static str,
-    /// Its Hugging Face repo is gated: the download needs a token whose account accepted
-    /// the repo's terms, so Install asks for both first (like a gated Blueprint).
-    pub(crate) gated: bool,
+    /// Where the license must be accepted on Hugging Face before this file downloads: the
+    /// maker's gated repo. Install asks for a token and the acceptance first (like a gated
+    /// Blueprint), and the download job checks it again before any file downloads.
+    pub(crate) acceptance: Option<CatalogAcceptance>,
 }
 
 impl ModelFile {
@@ -86,6 +97,9 @@ pub(crate) struct CatalogEntry {
     /// Every file it downloads. A ControlNet has one; a style reference one per models
     /// folder it reads (see [`style_files`]).
     pub(crate) files: &'static [ModelFile],
+    /// The license of the model the row is for (the adapter, not the image encoder it
+    /// reads with), from its card.
+    pub(crate) license: CatalogLicense,
 }
 
 /// One ControlNet file for a family whose graph runs it `method`'s way, in that method's
@@ -101,7 +115,7 @@ const fn controlnet_for(
         filename,
         url,
         sha256,
-        gated: false,
+        acceptance: None,
     }
 }
 
@@ -110,13 +124,69 @@ const fn controlnet(filename: &'static str, url: &'static str, sha256: &'static 
     controlnet_for(ControlNetMethod::ApplyAdvanced, filename, url, sha256)
 }
 
+/// Stability's gated SD 3.5 ControlNets repo, at the commit the files are pinned to. Its
+/// license is accepted there (`config.json` is gated; its README and LICENSE are not).
+const SD35_CONTROLNETS_ACCEPTANCE: CatalogAcceptance = CatalogAcceptance {
+    check_repo: "stabilityai/stable-diffusion-3.5-controlnets",
+    check_revision: "0ef9181e00e9577948d37b23b43f443015a8fc44",
+    check_file: "config.json",
+};
+
+/// One of Stability's SD 3.5 Large ControlNets, from their own gated repo at
+/// [`SD35_CONTROLNETS_ACCEPTANCE`]'s commit (the same bytes as Comfy-Org's ungated copy).
+macro_rules! sd35_controlnet {
+    ($file:literal, $sha256:literal) => {
+        ModelFile {
+            acceptance: Some(SD35_CONTROLNETS_ACCEPTANCE),
+            ..controlnet(
+                $file,
+                concat!(
+                    "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets/resolve/0ef9181e00e9577948d37b23b43f443015a8fc44/",
+                    $file
+                ),
+                $sha256,
+            )
+        }
+    };
+}
+
+/// SD 1.5 ControlNet 1.1's license (lllyasviel's card; comfyanonymous' fp16 copies are
+/// the same models).
+const CONTROLNET_V11_OPENRAIL: CatalogLicense = CatalogLicense {
+    name: "CreativeML OpenRAIL-M",
+    url: "https://huggingface.co/lllyasviel/ControlNet-v1-1",
+    commercial_use: CommercialUse::Yes,
+    terms: "Commercial use allowed, within the license's use restrictions.",
+};
+
+/// The Stability AI Community License the SD 3.5 ControlNets come under.
+const STABILITY_COMMUNITY: CatalogLicense = CatalogLicense {
+    name: "Stability AI Community License",
+    url: "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets/blob/main/LICENSE.md",
+    commercial_use: CommercialUse::RevenueCap,
+    terms: "Free commercial use only while your company makes under US$1M a year (register with Stability AI first). Above that you need an enterprise license.",
+};
+
+/// Flux Redux's license: the FLUX.1 [dev] Non-Commercial License, linked from Redux's own
+/// repo, where it is accepted.
+const FLUX_REDUX_LICENSE: CatalogLicense = CatalogLicense {
+    url: "https://huggingface.co/black-forest-labs/FLUX.1-Redux-dev/blob/main/LICENSE.md",
+    ..FLUX_1_DEV_NON_COMMERCIAL
+};
+
+/// USO's license (ByteDance's card). It runs on Flux.1 Dev, whose own license is not.
+const USO_LICENSE: CatalogLicense = CatalogLicense {
+    terms: "Free for any use, including commercial. It runs on Flux.1 Dev, whose own license is non-commercial.",
+    ..APACHE_2_0
+};
+
 /// The ViT-H image encoder both IP-Adapter Plus models read (one file on disk for both).
 const CLIP_VISION_VIT_H: ModelFile = ModelFile {
     folder: CLIP_VISION_MODELS_DIR,
     filename: "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors",
     url: "https://huggingface.co/h94/IP-Adapter/resolve/018e402774aeeddd60609b4ecdb7e298259dc729/models/image_encoder/model.safetensors",
     sha256: "6ca9667da1ca9e0b0f75e46bb030f7e011f44f86cbfb8d5a36590fcd7507b030",
-    gated: false,
+    acceptance: None,
 };
 
 /// IP-Adapter Plus for SD 1.5.
@@ -125,7 +195,7 @@ const IPADAPTER_PLUS_SD15: ModelFile = ModelFile {
     filename: "ip-adapter-plus_sd15.safetensors",
     url: "https://huggingface.co/h94/IP-Adapter/resolve/018e402774aeeddd60609b4ecdb7e298259dc729/models/ip-adapter-plus_sd15.safetensors",
     sha256: "a1c250be40455cc61a43da1201ec3f1edaea71214865fb47f57927e06cbe4996",
-    gated: false,
+    acceptance: None,
 };
 
 /// IP-Adapter Plus for SDXL (the ViT-H one, so it shares the SD 1.5 encoder).
@@ -134,17 +204,22 @@ const IPADAPTER_PLUS_SDXL: ModelFile = ModelFile {
     filename: "ip-adapter-plus_sdxl_vit-h.safetensors",
     url: "https://huggingface.co/h94/IP-Adapter/resolve/018e402774aeeddd60609b4ecdb7e298259dc729/sdxl_models/ip-adapter-plus_sdxl_vit-h.safetensors",
     sha256: "3f5062b8400c94b7159665b21ba5c62acdcd7682262743d7f2aefedef00e6581",
-    gated: false,
+    acceptance: None,
 };
 
-/// Flux Redux, from Comfy-Org's copy: the same bytes as Black Forest Labs' gated
-/// `FLUX.1-Redux-dev` repo, without its login (still the FLUX.1 [dev] non-commercial license).
+/// Flux Redux, from Black Forest Labs' own gated `FLUX.1-Redux-dev` repo (the FLUX.1 [dev]
+/// non-commercial license is accepted there). Comfy-Org's ungated copy has the same bytes,
+/// but the maker publishes the very file ComfyUI loads, so it comes from the maker.
 const FLUX_REDUX: ModelFile = ModelFile {
     folder: STYLE_MODELS_DIR,
     filename: "flux1-redux-dev.safetensors",
-    url: "https://huggingface.co/Comfy-Org/Flux-1-Redux-Dev/resolve/b23a47a2b678424b5c9b4ca8bd6654d73fbd61b5/flux1-redux-dev.safetensors",
+    url: "https://huggingface.co/black-forest-labs/FLUX.1-Redux-dev/resolve/11deb8ffd0f117b9901605b34e2afaf33deb431f/flux1-redux-dev.safetensors",
     sha256: "a1b3bdcb4bdc58ce04874b9ca776d61fc3e914bb6beab41efb63e4e2694dca45",
-    gated: false,
+    acceptance: Some(CatalogAcceptance {
+        check_repo: "black-forest-labs/FLUX.1-Redux-dev",
+        check_revision: "11deb8ffd0f117b9901605b34e2afaf33deb431f",
+        check_file: "model_index.json",
+    }),
 };
 
 /// The SigLIP image encoder Flux Redux and USO read (one file on disk for both).
@@ -153,7 +228,7 @@ const SIGCLIP_VISION: ModelFile = ModelFile {
     filename: "sigclip_vision_patch14_384.safetensors",
     url: "https://huggingface.co/Comfy-Org/sigclip_vision_384/resolve/5421dab31229df19801c8e3af446b5a8bc71a3bc/sigclip_vision_patch14_384.safetensors",
     sha256: "1fee501deabac72f0ed17610307d7131e3e9d1e838d0363aa3c2b97a6e03fb33",
-    gated: false,
+    acceptance: None,
 };
 
 /// A file in Comfy-Org's repackage of ByteDance's USO 1.0 (Apache-2.0, not gated), at the
@@ -174,7 +249,7 @@ const USO_PROJECTOR: ModelFile = ModelFile {
     filename: "uso-flux1-projector-v1.safetensors",
     url: uso_file!("model_patches/uso-flux1-projector-v1.safetensors"),
     sha256: "9a0dfcd6644e3acaf6995625562ab0af1f9cf048bf739c7e5822ee106fb44311",
-    gated: false,
+    acceptance: None,
 };
 
 /// USO's DiT LoRA, which teaches Flux.1 to follow those tokens.
@@ -183,17 +258,19 @@ const USO_LORA: ModelFile = ModelFile {
     filename: "uso-flux1-dit-lora-v1.safetensors",
     url: uso_file!("loras/uso-flux1-dit-lora-v1.safetensors"),
     sha256: "a03fa8430997f1c371c2471b133bdc03433a50564e0a29c096217077b0309e41",
-    gated: false,
+    acceptance: None,
 };
 
 /// Krea 2's style reference LoRA, from Comfy-Org's Krea 2 repo at the commit both Krea 2
-/// Blueprints pin (the Krea 2 Community License, like the model).
+/// Blueprints pin (the Krea 2 Community License, like the model). Krea's own repos don't
+/// publish it, and it only runs on a Krea 2 Blueprint, whose install already had the
+/// license accepted on Krea's page, so it has no acceptance of its own.
 const KREA2_STYLE_LORA: ModelFile = ModelFile {
     folder: LORAS_DIR,
     filename: "krea2_style_reference.safetensors",
     url: "https://huggingface.co/Comfy-Org/Krea-2/resolve/588feaf955b08b9ac4723eeb751752ab045dba71/loras/krea2_style_reference.safetensors",
     sha256: "f50df5a9e62e4be8aa926a63dd5bb1a64770c4004f763c1208007ae13daa82b8",
-    gated: false,
+    acceptance: None,
 };
 
 /// WeVisOne-VL 4B (int8) from Comfy-Org's repackage of `tencent/WeVisOne-VL-4B` (Apache-2.0,
@@ -205,7 +282,7 @@ const WEVISONE_VL_4B: ModelFile = ModelFile {
     filename: "wevisone_vl_4b_int8_convrot.safetensors",
     url: "https://huggingface.co/Comfy-Org/WeVisOne-VL/resolve/135355350443103e34089dd39264fe0651691929/text_encoders/wevisone_vl_4b_int8_convrot.safetensors",
     sha256: "4acfe262119243f5cf1bf56e8f3035b2acd6857aef7c00053cc8c5146e8721d9",
-    gated: false,
+    acceptance: None,
 };
 
 /// Every control type: what a union ControlNet reads.
@@ -227,6 +304,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
             "https://huggingface.co/comfyanonymous/ControlNet-v1-1_fp16_safetensors/resolve/ab830a51c5c573a5b85bfdbaa3ae0ab7e1baf5f7/control_v11p_sd15_canny_fp16.safetensors",
             "8932b66e15aae835b3490dbf989f56c253104cee08a88bf21283762f557c9f10",
         )],
+        license: CONTROLNET_V11_OPENRAIL,
     },
     CatalogEntry {
         id: "sd15-depth",
@@ -242,6 +320,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
             "https://huggingface.co/comfyanonymous/ControlNet-v1-1_fp16_safetensors/resolve/ab830a51c5c573a5b85bfdbaa3ae0ab7e1baf5f7/control_v11f1p_sd15_depth_fp16.safetensors",
             "1c4a79aa52fb63f607cb9ff479ea5aa1923b6ceb21267bd14b69bd05d7b617be",
         )],
+        license: CONTROLNET_V11_OPENRAIL,
     },
     CatalogEntry {
         id: "sd15-openpose",
@@ -257,6 +336,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
             "https://huggingface.co/comfyanonymous/ControlNet-v1-1_fp16_safetensors/resolve/ab830a51c5c573a5b85bfdbaa3ae0ab7e1baf5f7/control_v11p_sd15_openpose_fp16.safetensors",
             "4003c1da17b0e4ba444e02140e1c0d83bb24b79e4dcfd613c3a554d38f0f89c7",
         )],
+        license: CONTROLNET_V11_OPENRAIL,
     },
     CatalogEntry {
         id: "sd15-lineart",
@@ -272,6 +352,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
             "https://huggingface.co/comfyanonymous/ControlNet-v1-1_fp16_safetensors/resolve/ab830a51c5c573a5b85bfdbaa3ae0ab7e1baf5f7/control_v11p_sd15_lineart_fp16.safetensors",
             "10559106d1bb8196298b7a81565ede9279295d2b2df15165b9dbe189994def56",
         )],
+        license: CONTROLNET_V11_OPENRAIL,
     },
     CatalogEntry {
         id: "sd15-tile",
@@ -287,6 +368,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
             "https://huggingface.co/comfyanonymous/ControlNet-v1-1_fp16_safetensors/resolve/ab830a51c5c573a5b85bfdbaa3ae0ab7e1baf5f7/control_v11f1e_sd15_tile_fp16.safetensors",
             "2f31868eedb243a77932e3c63907a6ba0a2058b6d65b5c27b89ee1b7f618ea33",
         )],
+        license: CONTROLNET_V11_OPENRAIL,
     },
     CatalogEntry {
         id: "sdxl-union-promax",
@@ -302,51 +384,52 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
             "https://huggingface.co/xinsir/controlnet-union-sdxl-1.0/resolve/801a4a3fa3d4c936f4feea95b98607bc6726f80c/diffusion_pytorch_model_promax.safetensors",
             "9fae2e50cb431bfcbe05822b59ec2228df545ef27f711dea8949e9f4ed9f7cdc",
         )],
+        license: APACHE_2_0,
     },
     CatalogEntry {
         id: "sd35-large-canny",
         name: "SD 3.5 Large Canny",
-        description: "Follows the edges of a picture",
+        description: "Follows the edges of a picture; needs a Hugging Face token",
         uses: ControlModelUse::ControlNet {
             family: RecipeArch::Sd35,
             types: &[ControlType::Canny],
             union: false,
         },
-        files: &[controlnet(
+        files: &[sd35_controlnet!(
             "sd3.5_large_controlnet_canny.safetensors",
-            "https://huggingface.co/Comfy-Org/stable-diffusion-3.5-controlnets/resolve/714fda3718608f4903dad0d16d2e90a74e4cb18a/split_files/controlnet/sd3.5_large_controlnet_canny.safetensors",
-            "4bc5cf949f6501a4bd125c6c1190e8fba0f1471f5ce36e9ebd1114867abedd4c",
+            "4bc5cf949f6501a4bd125c6c1190e8fba0f1471f5ce36e9ebd1114867abedd4c"
         )],
+        license: STABILITY_COMMUNITY,
     },
     CatalogEntry {
         id: "sd35-large-depth",
         name: "SD 3.5 Large Depth",
-        description: "Follows a depth map",
+        description: "Follows a depth map; needs a Hugging Face token",
         uses: ControlModelUse::ControlNet {
             family: RecipeArch::Sd35,
             types: &[ControlType::Depth],
             union: false,
         },
-        files: &[controlnet(
+        files: &[sd35_controlnet!(
             "sd3.5_large_controlnet_depth.safetensors",
-            "https://huggingface.co/Comfy-Org/stable-diffusion-3.5-controlnets/resolve/714fda3718608f4903dad0d16d2e90a74e4cb18a/split_files/controlnet/sd3.5_large_controlnet_depth.safetensors",
-            "d6ded6aa4f60eda74ae48a8fdc1a9fa11b36f05488975916f1ecd4834fddffd0",
+            "d6ded6aa4f60eda74ae48a8fdc1a9fa11b36f05488975916f1ecd4834fddffd0"
         )],
+        license: STABILITY_COMMUNITY,
     },
     CatalogEntry {
         id: "sd35-large-blur",
         name: "SD 3.5 Large Blur",
-        description: "Keeps a picture's layout and colours",
+        description: "Keeps a picture's layout and colours; needs a Hugging Face token",
         uses: ControlModelUse::ControlNet {
             family: RecipeArch::Sd35,
             types: &[ControlType::Tile],
             union: false,
         },
-        files: &[controlnet(
+        files: &[sd35_controlnet!(
             "sd3.5_large_controlnet_blur.safetensors",
-            "https://huggingface.co/Comfy-Org/stable-diffusion-3.5-controlnets/resolve/714fda3718608f4903dad0d16d2e90a74e4cb18a/split_files/controlnet/sd3.5_large_controlnet_blur.safetensors",
-            "43d71c6f570d93e04a2d00711c530c74dcd7eef5d322efaab967c2d8296854dc",
+            "43d71c6f570d93e04a2d00711c530c74dcd7eef5d322efaab967c2d8296854dc"
         )],
+        license: STABILITY_COMMUNITY,
     },
     CatalogEntry {
         id: "flux-canny",
@@ -362,6 +445,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
             "https://huggingface.co/InstantX/FLUX.1-dev-Controlnet-Canny/resolve/e7cee4b2afa335bf8f913f2b044764b1a1b01881/diffusion_pytorch_model.safetensors",
             "55b8b2c5f8aeca6d833e70af24585b44e26a6cd25d3076471272b61dbbef6e83",
         )],
+        license: FLUX_1_DEV_NON_COMMERCIAL,
     },
     CatalogEntry {
         id: "flux-depth",
@@ -377,6 +461,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
             "https://huggingface.co/Shakker-Labs/FLUX.1-dev-ControlNet-Depth/resolve/2fdfbcf28432e544b41151b1064a1666fd0d5b47/diffusion_pytorch_model.safetensors",
             "a4ba307773cb1f51c815f5b8ddf76b199465f3e89a05676f9a0bcab9d5a23d2b",
         )],
+        license: FLUX_1_DEV_NON_COMMERCIAL,
     },
     CatalogEntry {
         id: "qwen-image-union",
@@ -398,6 +483,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
             "https://huggingface.co/Comfy-Org/Qwen-Image-InstantX-ControlNets/resolve/90cf72c3b0e4b11f9a0037727459dbdd03ae029b/split_files/controlnet/Qwen-Image-InstantX-ControlNet-Union.safetensors",
             "d51dca0073366a675108d5b83c3b7ef941cf2214c9a1c95c23f1e9a228ddbdb0",
         )],
+        license: APACHE_2_0,
     },
     CatalogEntry {
         id: "z-image-turbo-fun-union-lite",
@@ -422,6 +508,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
             "https://huggingface.co/alibaba-pai/Z-Image-Turbo-Fun-Controlnet-Union-2.1/resolve/5155fc56d17821007d6f62ac192c09e0f0e72016/Z-Image-Turbo-Fun-Controlnet-Union-2.1-lite-2602-8steps.safetensors",
             "3ea098db9bd145be525c7e2366920b6d76c5ffd46b3d7aa8169bbc943fdaee35",
         )],
+        license: APACHE_2_0,
     },
     CatalogEntry {
         id: "style-ipadapter-sd15",
@@ -429,6 +516,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         description: "Style reference for SD 1.5: the adapter and its image encoder",
         uses: ControlModelUse::StyleReference(StyleReference::IpAdapterSd15),
         files: &[IPADAPTER_PLUS_SD15, CLIP_VISION_VIT_H],
+        license: APACHE_2_0,
     },
     CatalogEntry {
         id: "style-ipadapter-sdxl",
@@ -436,13 +524,15 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         description: "Style reference for SDXL, Pony and Illustrious: the adapter and its image encoder",
         uses: ControlModelUse::StyleReference(StyleReference::IpAdapterSdxl),
         files: &[IPADAPTER_PLUS_SDXL, CLIP_VISION_VIT_H],
+        license: APACHE_2_0,
     },
     CatalogEntry {
         id: "style-flux-redux",
         name: "Flux Redux",
-        description: "Style reference for Flux.1: Redux and its image encoder",
+        description: "Style reference for Flux.1: Redux and its image encoder; needs a Hugging Face token",
         uses: ControlModelUse::StyleReference(StyleReference::FluxRedux),
         files: &[FLUX_REDUX, SIGCLIP_VISION],
+        license: FLUX_REDUX_LICENSE,
     },
     CatalogEntry {
         id: "style-flux-uso",
@@ -450,6 +540,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         description: "Style reference for Flux.1 (ByteDance): its projector, its LoRA and Redux's image encoder",
         uses: ControlModelUse::StyleReference(StyleReference::FluxUso),
         files: &[USO_PROJECTOR, USO_LORA, SIGCLIP_VISION],
+        license: USO_LICENSE,
     },
     CatalogEntry {
         id: "style-krea2",
@@ -457,6 +548,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         description: "Style reference for Krea 2: its style reference LoRA",
         uses: ControlModelUse::StyleReference(StyleReference::Krea2StyleLora),
         files: &[KREA2_STYLE_LORA],
+        license: KREA_2_COMMUNITY,
     },
     CatalogEntry {
         id: SEGMENTATION_ENTRY_ID,
@@ -464,6 +556,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         description: "Finds what you name: Select by name in the mask editor, and Remove background",
         uses: ControlModelUse::Segmentation,
         files: &[WEVISONE_VL_4B],
+        license: APACHE_2_0,
     },
 ];
 
@@ -582,11 +675,39 @@ pub struct ControlModelInfo {
     /// ControlNet only: its file in its family's ControlNet folder (`controlnet`, or
     /// `model_patches` for Z-Image), as the model picker names it.
     pub filename: Option<String>,
-    /// Download links of its files from gated Hugging Face repos. Install asks for a token
-    /// and the repos' terms first when there are any.
-    pub gated_urls: Vec<String>,
+    /// The Hugging Face licenses its files need accepted first, one per maker repo. Install
+    /// asks for a token and the acceptance first when there are any.
+    pub acceptance: Vec<AcceptanceGate>,
+    /// Its model's license, as the panels show it (every catalog row has one).
+    pub license: ModelLicense,
     /// Every file is installed.
     pub ready: bool,
+}
+
+/// The license gates of `files`, one per check link, in file order.
+fn acceptances<'a>(files: impl IntoIterator<Item = &'a ModelFile>) -> Vec<LicenseAcceptance> {
+    let mut gates: Vec<LicenseAcceptance> = Vec::new();
+    for gate in files.into_iter().filter_map(|f| f.acceptance) {
+        let gate = gate.to_acceptance();
+        if !gates.iter().any(|g| g.check_url() == gate.check_url()) {
+            gates.push(gate);
+        }
+    }
+    gates
+}
+
+/// The license gates of row `entry`'s files that are not installed yet, which its install
+/// checks before anything downloads (see [`crate::blueprints::check_acceptances`]).
+pub(crate) fn pending_acceptances(
+    installed: &InstalledModels,
+    entry: &CatalogEntry,
+) -> Vec<LicenseAcceptance> {
+    acceptances(
+        entry
+            .files
+            .iter()
+            .filter(|f| !installed.file_ready(&f.rel_path(), f.url)),
+    )
 }
 
 /// `entry` as the Studio shows it.
@@ -601,12 +722,11 @@ fn info(installed: &InstalledModels, entry: &CatalogEntry) -> ControlModelInfo {
         control_types: Vec::new(),
         style_reference: None,
         filename: None,
-        gated_urls: entry
-            .files
+        acceptance: acceptances(entry.files)
             .iter()
-            .filter(|f| f.gated)
-            .map(|f| f.url.into())
+            .map(LicenseAcceptance::gate)
             .collect(),
+        license: entry.license.to_license(),
         ready,
     };
     match entry.uses {
@@ -910,45 +1030,137 @@ mod tests {
     }
 
     #[test]
-    fn no_row_needs_a_token_now_redux_and_sd35_come_from_open_mirrors() {
+    fn every_row_states_its_license() {
         let installed = InstalledModels::empty(Path::new("C:/nowhere"));
-        let gated: Vec<&str> = CATALOG
-            .iter()
-            .filter(|e| e.files.iter().any(|f| f.gated))
-            .map(|e| e.id)
-            .collect();
-        // Redux and the SD 3.5 ControlNets were the gated ones; Comfy-Org's copies of the
-        // same bytes need no login.
-        assert!(gated.is_empty(), "{gated:?}");
+        for entry in CATALOG {
+            let row = info(&installed, entry);
+            crate::catalog_license::check_license(&row.license)
+                .unwrap_or_else(|e| panic!("{}: {e}", entry.id));
+            assert_eq!(row.license, entry.license.to_license(), "{}", entry.id);
+        }
+        let commercial = |id: &str| catalog_entry(id).unwrap().license.commercial_use;
+        for id in ["flux-canny", "flux-depth", "style-flux-redux"] {
+            assert_eq!(commercial(id), CommercialUse::No, "{id}");
+        }
         for id in [
             "sd35-large-canny",
             "sd35-large-depth",
             "sd35-large-blur",
-            "style-flux-redux",
+            "style-krea2",
         ] {
-            for f in catalog_entry(id).unwrap().files {
+            assert_eq!(commercial(id), CommercialUse::RevenueCap, "{id}");
+        }
+        for id in [
+            "sd15-canny",
+            "sdxl-union-promax",
+            "qwen-image-union",
+            "z-image-turbo-fun-union-lite",
+            "style-ipadapter-sd15",
+            "style-ipadapter-sdxl",
+            "style-flux-uso",
+            SEGMENTATION_ENTRY_ID,
+        ] {
+            assert_eq!(commercial(id), CommercialUse::Yes, "{id}");
+        }
+    }
+
+    #[test]
+    fn files_under_a_gated_license_come_from_the_makers_repo_and_are_checked_there() {
+        let installed = InstalledModels::empty(Path::new("C:/nowhere"));
+        let gated: Vec<&str> = CATALOG
+            .iter()
+            .filter(|e| e.files.iter().any(|f| f.acceptance.is_some()))
+            .map(|e| e.id)
+            .collect();
+        assert_eq!(
+            gated,
+            [
+                "sd35-large-canny",
+                "sd35-large-depth",
+                "sd35-large-blur",
+                "style-flux-redux"
+            ]
+        );
+        for entry in CATALOG {
+            for f in entry.files {
+                let Some(gate) = f.acceptance else {
+                    continue;
+                };
+                crate::catalog_license::check_acceptance(&gate)
+                    .unwrap_or_else(|e| panic!("{}: {e}", entry.id));
+                // The maker publishes the very file: it downloads from the repo the
+                // license is accepted in, at the commit the check asks at.
                 assert!(
-                    f.url.starts_with("https://huggingface.co/Comfy-Org/"),
-                    "{id}: {}",
+                    f.url.starts_with(&format!(
+                        "https://huggingface.co/{}/resolve/{}/",
+                        gate.check_repo, gate.check_revision
+                    )),
+                    "{}: {}",
+                    entry.id,
                     f.url
                 );
             }
-        }
-        for entry in CATALOG {
             let row = info(&installed, entry);
             // The description says so exactly when Install will ask.
             assert_eq!(
                 entry.description.contains("needs a Hugging Face token"),
-                !row.gated_urls.is_empty(),
+                !row.acceptance.is_empty(),
                 "{}",
                 entry.id
             );
-            for url in &row.gated_urls {
-                assert!(url.starts_with("https://huggingface.co/"), "{url}");
-            }
         }
         let redux = info(&installed, catalog_entry("style-flux-redux").unwrap());
-        assert!(redux.gated_urls.is_empty());
+        assert_eq!(redux.acceptance.len(), 1, "the SigLIP encoder is open");
+        assert_eq!(
+            redux.acceptance[0].repo,
+            "black-forest-labs/FLUX.1-Redux-dev"
+        );
+        assert_eq!(
+            redux.acceptance[0].page_url,
+            "https://huggingface.co/black-forest-labs/FLUX.1-Redux-dev"
+        );
+        assert_eq!(
+            redux.acceptance[0].check_url,
+            "https://huggingface.co/black-forest-labs/FLUX.1-Redux-dev/resolve/11deb8ffd0f117b9901605b34e2afaf33deb431f/model_index.json"
+        );
+        let canny = info(&installed, catalog_entry("sd35-large-canny").unwrap());
+        assert_eq!(
+            canny.acceptance[0].repo,
+            "stabilityai/stable-diffusion-3.5-controlnets"
+        );
+        // Open mirrors of Krea 2's LoRA and Apache-2.0 models need no login.
+        for id in ["style-krea2", "style-flux-uso", SEGMENTATION_ENTRY_ID] {
+            assert!(info(&installed, catalog_entry(id).unwrap())
+                .acceptance
+                .is_empty());
+        }
+    }
+
+    #[test]
+    fn only_files_still_to_download_are_checked() {
+        let root = crate::user_packs::tests::temp_root("control-acceptance");
+        let redux = catalog_entry("style-flux-redux").unwrap();
+        let pending = pending_acceptances(&InstalledModels::empty(&root), redux);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].check_repo, "black-forest-labs/FLUX.1-Redux-dev");
+        // Redux on disk as the very download the ledger recorded: nothing left to check,
+        // even though its open image encoder is still missing.
+        let dest = root.join(FLUX_REDUX.rel_path());
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::write(&dest, b"weights").unwrap();
+        let row = crate::db::ModelAsset {
+            rel_path: crate::db::asset_key(FLUX_REDUX.rel_path().to_str().unwrap()).unwrap(),
+            url: FLUX_REDUX.url.into(),
+            size: 7,
+            sha256: None,
+            completed_at: 0,
+        };
+        let installed = InstalledModels::new(root.clone(), [row]);
+        assert!(pending_acceptances(&installed, redux).is_empty());
+        // The SD 3.5 rows share one gate, but each row checks its own.
+        let canny = catalog_entry("sd35-large-canny").unwrap();
+        assert_eq!(pending_acceptances(&installed, canny).len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -987,7 +1199,7 @@ mod tests {
         assert_eq!(segment.family, None);
         assert_eq!(segment.style_reference, None);
         assert!(segment.control_types.is_empty());
-        assert!(segment.gated_urls.is_empty());
+        assert!(segment.acceptance.is_empty());
     }
 
     #[test]
@@ -1005,7 +1217,7 @@ mod tests {
         assert!(file
             .url
             .ends_with(&format!("/text_encoders/{}", file.filename)));
-        assert!(!file.gated, "Apache-2.0 and not gated");
+        assert!(file.acceptance.is_none(), "Apache-2.0 and not gated");
         let key = crate::db::asset_key(file.rel_path().to_str().unwrap()).unwrap();
         assert_eq!(key, format!("text_encoders/{}", file.filename));
         // Not a ControlNet, not a style reference.

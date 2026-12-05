@@ -9,11 +9,11 @@ import { licenseBadgeLabel } from "@/lib/model-license"
 import { cn } from "@/lib/utils"
 
 /**
- * Badge over a Blueprint card's picture for a license that isn't plainly fine for
- * commercial use ("Non-commercial", "Revenue cap", "Check license"), with the terms as its
- * tooltip. Nothing for an open license or a Blueprint without one (every Mine Blueprint).
- * A card that is itself a button passes `tooltip={false}`: the badge then catches no
- * pointer events, so a click on it still picks the card.
+ * Badge for a license that isn't plainly fine for commercial use ("Non-commercial",
+ * "Revenue cap", "Check license"), with the terms as its tooltip: over a catalog card's
+ * picture, or beside a model in a panel. Nothing for an open license or a model without one
+ * (every Mine Blueprint and LoRA). A card that is itself a button passes `tooltip={false}`:
+ * the badge then catches no pointer events, so a click on it still picks the card.
  */
 export function LicenseBadge({
   license,
@@ -48,17 +48,20 @@ export function LicenseBadge({
 }
 
 /**
- * A Blueprint's license on its card: the name, which opens the license in the browser, and
- * the commercial terms in one line. Nothing when it has none.
+ * A model's license in one line: the name, which opens the license in the browser, and the
+ * commercial terms. Nothing when it has none. `className` sets the size where the line sits
+ * in a denser panel.
  */
 export function LicenseLine({
   license,
+  className,
 }: {
   license: ModelLicense | null | undefined
+  className?: string
 }) {
   if (!license) return null
   return (
-    <p className="text-2xs leading-snug text-muted-foreground">
+    <p className={cn("text-2xs leading-snug text-muted-foreground", className)}>
       <button
         type="button"
         className="font-medium text-foreground underline-offset-2 hover:underline"
@@ -74,5 +77,26 @@ export function LicenseLine({
       {" · "}
       {license.terms}
     </p>
+  )
+}
+
+/**
+ * A model's license where a panel or list names one model (Refine's upscale model, a
+ * ControlNet or style reference download, a Prompt Tools model): the same badge as a
+ * catalog card, then the license line. Nothing when it has none.
+ */
+export function LicenseNote({
+  license,
+  className,
+}: {
+  license: ModelLicense | null | undefined
+  className?: string
+}) {
+  if (!license) return null
+  return (
+    <div className={cn("flex flex-col items-start gap-1", className)}>
+      <LicenseBadge license={license} />
+      <LicenseLine license={license} className="text-3xs" />
+    </div>
   )
 }

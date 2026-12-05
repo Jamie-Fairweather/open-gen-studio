@@ -77,6 +77,7 @@ mod tests {
             url: String::new(),
             sha256: None,
             trigger_words: Vec::new(),
+            license: None,
         }
     }
 

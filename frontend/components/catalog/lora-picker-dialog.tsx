@@ -47,6 +47,7 @@ import {
   CatalogCardPicture,
   catalogCardClassName,
 } from "./catalog-card"
+import { LicenseBadge, LicenseLine } from "./license-info"
 
 type LoraPickerDialogProps = {
   open: boolean
@@ -384,6 +385,10 @@ function LoraCard({
           <>
             <CatalogBadge>{familyText}</CatalogBadge>
             <CatalogBadge>{catalogOriginLabel(pack.source)}</CatalogBadge>
+            <LicenseBadge
+              license={variant?.license}
+              className="backdrop-blur-sm"
+            />
           </>
         }
       />
@@ -396,6 +401,8 @@ function LoraCard({
               (trigger ? `Trigger: ${trigger}` : "LoRA pack")}
           </p>
         </div>
+        {/* The file this card installs: each arch's file has its own license. */}
+        <LicenseLine license={variant?.license} />
         <CatalogCardFacts>
           {pack.variantsReady}/{pack.variantCount} files
           {variant?.filename ? ` · ${variant.filename}` : ""}

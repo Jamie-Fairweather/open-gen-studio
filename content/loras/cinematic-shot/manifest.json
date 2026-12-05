@@ -13,28 +13,52 @@
       "path": "loras",
       "url": "https://civitai.com/api/download/models/3085969",
       "sha256": "1fdd66058bb285256a9848929879022583c904c5dc6d4eac95afc1c4946124ec",
-      "triggerWords": ["zy_cinematic"]
+      "triggerWords": ["zy_cinematic"],
+      "license": {
+        "name": "Krea 2 Community License",
+        "url": "https://civitai.com/models/432586?modelVersionId=3085969",
+        "commercialUse": "revenueCap",
+        "terms": "Images: free commercial use only while your company makes under US$1M a year (Krea 2's license). The creator lets you sell images."
+      }
     },
     {
       "arch": "z-image",
       "filename": "zy_CinematicShot_zit.safetensors",
       "path": "loras",
       "url": "https://civitai.com/api/download/models/2454927",
-      "sha256": "aad0ac36297d738180077763ced3c29eb0f9c19f0c1c4aa410c7a9101493e10e"
+      "sha256": "aad0ac36297d738180077763ced3c29eb0f9c19f0c1c4aa410c7a9101493e10e",
+      "license": {
+        "name": "Apache-2.0",
+        "url": "https://civitai.com/models/432586?modelVersionId=2454927",
+        "commercialUse": "yes",
+        "terms": "You may sell images made with it. Don't sell the LoRA itself."
+      }
     },
     {
       "arch": "sdxl",
       "filename": "CinematicStyle_v1.safetensors",
       "path": "loras",
       "url": "https://civitai.com/api/download/models/481917",
-      "sha256": "a190d6f35f81e397d04ff49b2932ba27794f9a4d87211a6a78648895d989c14c"
+      "sha256": "a190d6f35f81e397d04ff49b2932ba27794f9a4d87211a6a78648895d989c14c",
+      "license": {
+        "name": "CreativeML Open RAIL++-M",
+        "url": "https://civitai.com/models/432586?modelVersionId=481917",
+        "commercialUse": "yes",
+        "terms": "You may sell images made with it, within the license's use restrictions."
+      }
     },
     {
       "arch": "flux",
       "filename": "CinematicStyleFlux_v1.safetensors",
       "path": "loras",
       "url": "https://civitai.com/api/download/models/857668",
-      "sha256": "0420d9287a587bcbd95e8ae4588bedf14278516b2d27ea74666399cfa7bc7c29"
+      "sha256": "0420d9287a587bcbd95e8ae4588bedf14278516b2d27ea74666399cfa7bc7c29",
+      "license": {
+        "name": "FLUX.1 [dev] Non-Commercial License",
+        "url": "https://civitai.com/models/432586?modelVersionId=857668",
+        "commercialUse": "no",
+        "terms": "Built on Flux.1 Dev, whose license is non-commercial. Read it before any commercial use."
+      }
     }
   ]
 }

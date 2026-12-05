@@ -11,6 +11,7 @@ import {
 import { fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expectNoAxeViolations } from "@/test/axe"
+import { makeLicense } from "@/test/fixtures"
 import type { InpaintEdit } from "@/lib/inpaint"
 
 // The panel's ScrollArea waits on animations jsdom does not have.
@@ -449,7 +450,8 @@ const MODEL: ControlModelInfo = {
   controlTypes: [],
   styleReference: null,
   filename: null,
-  gatedUrls: [],
+  acceptance: [],
+  license: makeLicense(),
   ready: true,
 }
 

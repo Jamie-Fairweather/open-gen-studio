@@ -190,6 +190,14 @@ pub async fn check_hf_access(urls: Vec<String>) -> Result<Vec<HfAccess>, String>
     .await
 }
 
+/// The license of the image safety check's classifier, which installs with Official
+/// Blueprints: Settings > About lists it with the other model licenses.
+#[tauri::command]
+#[specta::specta]
+pub fn get_image_check_license() -> blueprints::ModelLicense {
+    crate::safety::image_check::MODEL_LICENSE.to_license()
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn clear_provider_token(app: AppHandle, provider: ProviderKind) -> Result<(), String> {

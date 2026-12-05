@@ -151,6 +151,7 @@ fn models_view(
                 vram_gb: id.vram_gb(),
                 ready: installed.contains(&id),
                 recommended: id == recommended,
+                license: id.license().to_license(),
             })
             .collect(),
         recommended,

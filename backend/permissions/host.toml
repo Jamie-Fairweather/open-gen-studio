@@ -13,6 +13,7 @@ commands.allow = [
   "clear_provider_token",
   "provider_token_status",
   "check_hf_access",
+  "get_image_check_license",
   "get_data_dir_info",
   "get_drive_space",
   "pick_data_dir",

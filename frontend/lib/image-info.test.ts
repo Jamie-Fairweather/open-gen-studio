@@ -15,6 +15,7 @@ const packs = [
         url: "",
         ready: true,
         triggerWords: [],
+        license: null,
       },
     ],
   }),

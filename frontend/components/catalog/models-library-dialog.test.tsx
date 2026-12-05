@@ -6,6 +6,7 @@ import { holdExitAnimations } from "@/test/exit-animations"
 import userEvent from "@testing-library/user-event"
 import type { LoraPack, UpscaleModelInfo } from "@/lib/host"
 import type { HostFns } from "@/test/mocks/host"
+import { makeLicense, makeUpscaler } from "@/test/fixtures"
 
 const listLoras = vi.fn(async (): Promise<LoraPack[]> => [])
 const listUpscalers = vi.fn(async (): Promise<UpscaleModelInfo[]> => [])
@@ -105,6 +106,7 @@ describe("ModelsLibraryDialog", () => {
             url: "u",
             ready: false,
             triggerWords: [],
+            license: null,
           },
           {
             arch: "bogus",
@@ -113,6 +115,7 @@ describe("ModelsLibraryDialog", () => {
             url: "u",
             ready: false,
             triggerWords: [],
+            license: null,
           },
         ],
         variantsReady: 0,
@@ -249,6 +252,38 @@ describe("ModelsLibraryDialog", () => {
     )
   })
 
+  it("shows each upscaler's license, with the badge for a non-commercial one", async () => {
+    const user = userEvent.setup()
+    listUpscalers.mockResolvedValue([
+      makeUpscaler({
+        id: "4x-ultrasharp",
+        name: "4x UltraSharp",
+        ready: false,
+        license: makeLicense({
+          name: "CC BY-NC-SA 4.0",
+          url: "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+          commercialUse: "no",
+          terms: "Non-commercial use only.",
+        }),
+      }),
+      makeUpscaler({ id: "4x-nomos8k-sc", name: "4x Nomos8k SC" }),
+    ])
+    render(<ModelsLibraryDialog open onOpenChange={() => {}} />)
+    await user.click(screen.getByRole("tab", { name: /^Upscale$/i }))
+    const ultrasharp = (await screen.findByText("4x UltraSharp")).closest("li")!
+    expect(
+      within(ultrasharp).getByRole("button", {
+        name: "Open the CC BY-NC-SA 4.0 license",
+      })
+    ).toBeInTheDocument()
+    expect(within(ultrasharp).getByText("Non-commercial")).toBeInTheDocument()
+    const nomos = screen.getByText("4x Nomos8k SC").closest("li")!
+    expect(
+      within(nomos).getByRole("button", { name: "Open the Apache-2.0 license" })
+    ).toBeInTheDocument()
+    expect(within(nomos).queryByText("Non-commercial")).toBeNull()
+  })
+
   it("shows user packs, ready variants, loading tabs, and list string errors", async () => {
     const user = userEvent.setup()
     let resolveLoras!: (v: LoraPack[]) => void
@@ -297,6 +332,7 @@ describe("ModelsLibraryDialog", () => {
             url: "u",
             ready: true,
             triggerWords: [],
+            license: null,
           },
           {
             arch: "z-image",
@@ -305,6 +341,7 @@ describe("ModelsLibraryDialog", () => {
             url: "u",
             ready: false,
             triggerWords: [],
+            license: null,
           },
         ],
         variantsReady: 1,
@@ -411,6 +448,7 @@ describe("ModelsLibraryDialog", () => {
             url: "https://civitai.com/api/download/models/1",
             ready: false,
             triggerWords: [],
+            license: null,
           },
         ],
         variantsReady: 0,

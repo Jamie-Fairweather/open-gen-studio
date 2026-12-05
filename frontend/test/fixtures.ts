@@ -14,6 +14,7 @@ import type {
   JobHistoryItem,
   JobHistorySummary,
   LoraPack,
+  ModelLicense,
   PromptToolsModelId,
   PromptToolsModels,
   ProviderTokenStatus,
@@ -195,6 +196,17 @@ export function makeGalleryRecipe(
   }
 }
 
+/** An open (Apache-2.0) `ModelLicense`; pass only the fields a test cares about. */
+export function makeLicense(partial: Partial<ModelLicense> = {}): ModelLicense {
+  return {
+    name: "Apache-2.0",
+    url: "https://www.apache.org/licenses/LICENSE-2.0",
+    commercialUse: "yes",
+    terms: "Free for any use, including commercial.",
+    ...partial,
+  }
+}
+
 /** A complete `UpscaleModelInfo`; pass only the fields a test cares about. */
 export function makeUpscaler(
   partial: Partial<UpscaleModelInfo> = {}
@@ -209,6 +221,7 @@ export function makeUpscaler(
     kind: "sr",
     ready: true,
     isDefault: false,
+    license: makeLicense(),
     ...partial,
   }
 }
@@ -226,7 +239,8 @@ export function makeControlModel(
     controlTypes: ["canny"],
     styleReference: null,
     filename: "union.safetensors",
-    gatedUrls: [],
+    acceptance: [],
+    license: makeLicense(),
     ready: false,
     ...partial,
   }
@@ -344,6 +358,7 @@ export function makePromptToolsModels({
       ...m,
       ready: installed.includes(m.id),
       recommended: m.id === recommended,
+      license: makeLicense(),
     })),
     recommended,
     active:

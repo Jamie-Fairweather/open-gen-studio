@@ -6,6 +6,7 @@ mod asset_scope;
 #[cfg(windows)]
 mod authenticode;
 mod blueprints;
+mod catalog_license;
 mod comfy;
 mod commands;
 mod control_models;

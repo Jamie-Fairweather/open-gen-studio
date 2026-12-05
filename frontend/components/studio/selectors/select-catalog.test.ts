@@ -221,6 +221,7 @@ describe("select-catalog", () => {
               url: "",
               ready: true,
               triggerWords: [],
+              license: null,
             },
           ],
           variantsReady: 1,

@@ -1,7 +1,14 @@
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { ARCHES, ARCH_ITEMS, archDefFor, isArchId } from "./creator-arches"
+import {
+  ARCHES,
+  ARCH_ITEMS,
+  archDefFor,
+  isArchId,
+  keepsModels,
+  type ArchDef,
+} from "./creator-arches"
 import {
   RECIPE_ARCH_DEFAULTS,
   RECIPE_ARCH_PROFILES,
@@ -56,11 +63,22 @@ describe("creator-arches", () => {
     expect(ARCHES.map((a) => a.key)).toEqual(expected)
     for (const arch of ARCHES) {
       const profile = RECIPE_ARCH_PROFILES[arch.id]
+      const variant = profile.variants.find(
+        (v) => v.key === arch.variant?.key && v.value === arch.variant?.value
+      )
       expect(
         arch.slots.map((s) => s.role),
         arch.key
       ).toEqual(profile.slots.map((s) => s.role))
-      expect(arch.capabilities, arch.key).toEqual(profile.capabilities)
+      expect(arch.capabilities, arch.key).toEqual(
+        variant?.capabilities ?? profile.capabilities
+      )
+      expect(
+        arch.slots.map((s) => s.defaultUrl ?? null),
+        arch.key
+      ).toEqual(
+        (variant?.slots ?? profile.slots).map((s) => s.defaultUrl ?? null)
+      )
     }
   })
 
@@ -98,6 +116,48 @@ describe("creator-arches", () => {
     expect(archDefFor("flux", { steps: 20 })?.key).toBe("flux")
     expect(archDefFor("flux2", { fluxVariant: "schnell" })?.key).toBe("flux2")
     expect(archDefFor("future-arch", {})).toBeNull()
+  })
+
+  it("offers Flux.2 [klein] with 4 steps, Z-Image's text encoder and no LoRAs", () => {
+    const klein = ARCHES.find((a) => a.key === "flux2:klein")!
+    const flux2 = ARCHES.find((a) => a.key === "flux2")!
+    const zImage = ARCHES.find((a) => a.key === "z-image")!
+    expect(klein).toMatchObject({
+      id: "flux2",
+      label: "Flux.2 [klein]",
+      usesGuidance: false,
+      cfgFixed: true,
+      capabilities: { negative: false, loras: false },
+      variant: { key: "flux2Variant", value: "klein" },
+    })
+    expect(klein.hint).toMatch(/commercial/)
+    expect(klein.hint).toMatch(/LoRAs don't work/)
+    expect(klein.defaults.steps).toBe(4)
+    expect(klein.defaults.guidance).toBeUndefined()
+    // Same roles as Flux.2, so the compiler finds them; other stock downloads.
+    expect(klein.slots.map((s) => s.role)).toEqual(
+      flux2.slots.map((s) => s.role)
+    )
+    const url = (arch: ArchDef, role: string) =>
+      arch.slots.find((s) => s.role === role)?.defaultUrl
+    expect(url(klein, "clip")).toBe(url(zImage, "text_encoder"))
+    expect(url(klein, "clip")).not.toBe(url(flux2, "clip"))
+    expect(url(klein, "vae")).toBe(url(flux2, "vae"))
+    expect(flux2.capabilities.loras).toBe(true)
+    expect(archDefFor("flux2", { flux2Variant: "klein" })?.key).toBe(
+      "flux2:klein"
+    )
+    expect(archDefFor("flux", { flux2Variant: "klein" })?.key).toBe("flux")
+  })
+
+  it("keeps the entered models only between rows with the same slots", () => {
+    const row = (key: string) => ARCHES.find((a) => a.key === key)!
+    expect(keepsModels(row("flux"), row("flux:schnell"))).toBe(true)
+    expect(keepsModels(row("flux:schnell"), row("flux"))).toBe(true)
+    expect(keepsModels(row("flux2"), row("flux2:klein"))).toBe(false)
+    expect(keepsModels(row("flux2:klein"), row("flux2"))).toBe(false)
+    // Same slot shapes, but another model family.
+    expect(keepsModels(row("sdxl"), row("sd15"))).toBe(false)
   })
 
   it("gives every new Blueprint the arch settings its compiler reads", () => {

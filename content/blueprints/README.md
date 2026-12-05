@@ -17,6 +17,7 @@ Shipped vs candidate arches: [`docs/contributing/architecture-catalog.md`](../..
 | `flux-dev`           | `flux`        | Flux.1 Dev                                   |
 | `flux-schnell`       | `flux`        | Apache, 4-step                               |
 | `flux2-dev`          | `flux2`       | FP8 mixed                                    |
+| `flux2-klein-4b`     | `flux2`       | Apache, 4-step, edits; Z-Image's TE, no LoRA |
 | `ideogram4`          | `ideogram4`   | Dual UNET                                    |
 | `sdxl-base`          | `sdxl`        | RealVisXL V5.0 (photoreal, VAE built in)     |
 | `sd15`               | `sd15`        | Classic 512²                                 |
@@ -141,19 +142,19 @@ Each model with a `url` pins the SHA-256 of the file it downloads. The app check
 
 ### Supported `arch` (v1)
 
-| `arch`          | Loaders                                                                                                              | Negative                                    |
-| --------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| `z-image`       | UNET + text encoder + VAE (+ AuraFlow)                                                                               | when `capabilities.negative` and CFG &gt; 1 |
-| `krea2`         | UNET + text encoder (`CLIPLoader` type `krea2`) + VAE + EmptyLatentImage                                             | no                                          |
-| `flux`          | UNET + DualCLIP (`t5` + `clip_l`) + VAE (+ FluxGuidance / ModelSamplingFlux; neither with `fluxVariant: "schnell"`)  | no (use Guidance)                           |
-| `flux2`         | UNET + CLIP (`clip`) + VAE (+ FluxGuidance / EmptyFlux2LatentImage / Flux2Scheduler)                                 | no (use Guidance)                           |
-| `ideogram4`     | Dual UNET (`unet` + `unet_uncond`) + CLIP (`ideogram4`) + VAE (+ CFGOverride / DualModelGuider / Ideogram4Scheduler) | no                                          |
-| `sdxl` / `sd15` | Checkpoint (+ optional VAE)                                                                                          | when `capabilities.negative` and CFG &gt; 1 |
-| `pony`          | Checkpoint (+ optional VAE) + `CLIPSetLastLayer` (−2)                                                                | when `capabilities.negative` and CFG &gt; 1 |
-| `illustrious`   | Checkpoint + clip skip (−2) + `ModelSamplingDiscrete` (v_prediction / zsnr)                                          | when `capabilities.negative` and CFG &gt; 1 |
-| `qwen-image`    | UNET + CLIP (`qwen_image`) + VAE + EmptySD3Latent + AuraFlow                                                         | when `capabilities.negative` and CFG &gt; 1 |
-| `sd3.5`         | Checkpoint + TripleCLIP (`clip_l` / `clip_g` / `t5`) + EmptySD3Latent + ModelSamplingSD3                             | when `capabilities.negative` and CFG &gt; 1 |
-| `chroma`        | UNET + CLIP (`chroma`) + `T5TokenizerOptions` (0, 0) + Flux VAE + EmptySD3Latent + AuraFlow                          | when `capabilities.negative` and CFG &gt; 1 |
+| `arch`          | Loaders                                                                                                                                                       | Negative                                    |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `z-image`       | UNET + text encoder + VAE (+ AuraFlow)                                                                                                                        | when `capabilities.negative` and CFG &gt; 1 |
+| `krea2`         | UNET + text encoder (`CLIPLoader` type `krea2`) + VAE + EmptyLatentImage                                                                                      | no                                          |
+| `flux`          | UNET + DualCLIP (`t5` + `clip_l`) + VAE (+ FluxGuidance / ModelSamplingFlux; neither with `fluxVariant: "schnell"`)                                           | no (use Guidance)                           |
+| `flux2`         | UNET + CLIP (`clip`) + VAE (+ FluxGuidance / EmptyFlux2LatentImage / Flux2Scheduler; CFGGuider at CFG 1 instead of FluxGuidance with `flux2Variant: "klein"`) | no (use Guidance)                           |
+| `ideogram4`     | Dual UNET (`unet` + `unet_uncond`) + CLIP (`ideogram4`) + VAE (+ CFGOverride / DualModelGuider / Ideogram4Scheduler)                                          | no                                          |
+| `sdxl` / `sd15` | Checkpoint (+ optional VAE)                                                                                                                                   | when `capabilities.negative` and CFG &gt; 1 |
+| `pony`          | Checkpoint (+ optional VAE) + `CLIPSetLastLayer` (−2)                                                                                                         | when `capabilities.negative` and CFG &gt; 1 |
+| `illustrious`   | Checkpoint + clip skip (−2) + `ModelSamplingDiscrete` (v_prediction / zsnr)                                                                                   | when `capabilities.negative` and CFG &gt; 1 |
+| `qwen-image`    | UNET + CLIP (`qwen_image`) + VAE + EmptySD3Latent + AuraFlow                                                                                                  | when `capabilities.negative` and CFG &gt; 1 |
+| `sd3.5`         | Checkpoint + TripleCLIP (`clip_l` / `clip_g` / `t5`) + EmptySD3Latent + ModelSamplingSD3                                                                      | when `capabilities.negative` and CFG &gt; 1 |
+| `chroma`        | UNET + CLIP (`chroma`) + `T5TokenizerOptions` (0, 0) + Flux VAE + EmptySD3Latent + AuraFlow                                                                   | when `capabilities.negative` and CFG &gt; 1 |
 
 ### Model `role`
 
@@ -200,6 +201,8 @@ Default `0` = random each generate.
 `sampler`, `scheduler`, `steps`, `cfg`, `guidance`, `width` and `height` fall back to the arch's stock settings in [`backend/src/recipe/defaults.rs`](../../backend/src/recipe/defaults.rs), which follow the official ComfyUI templates. The frontend reads the same table from the generated bindings (`RECIPE_ARCH_DEFAULTS`).
 
 Flux.1 Schnell sets `"fluxVariant": "schnell"` in `defaults`: it has no guidance input and samples at its own shift, so the graph has no `FluxGuidance` or `ModelSamplingFlux` and the Studio shows no Guidance control.
+
+Flux.2 [klein] 4B sets `"flux2Variant": "klein"`: it has no guidance input either, so the graph samples through a `CFGGuider` at CFG 1 (against the zeroed prompt) in place of `FluxGuidance` and `BasicGuider`, in 4 steps, and the Studio shows no Guidance control. It reads Z-Image's Qwen 3 4B text encoder (same file, same URL and hash) with Flux.2 Dev's VAE, so with both installed it downloads only its own 4 GB model. Flux.2 Dev's LoRAs don't fit it, so it sets `capabilities.loras: false`.
 
 ## Tips
 

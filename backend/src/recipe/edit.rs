@@ -191,8 +191,8 @@ fn reference_latent_edit(
 }
 
 /// The node and input that hold the positive conditioning the image's sampler reads: a
-/// `KSampler`'s `positive`, or its guider's `conditioning` (`positive` on a two-model
-/// guider). A guider the upscale tail also reads is copied for the sampler first, so only
+/// `KSampler`'s `positive`, or its guider's `conditioning` (`positive` on a `CFGGuider`,
+/// as Flux.2 [klein] uses, or a two-model guider). A guider the upscale tail also reads is copied for the sampler first, so only
 /// the image's own sampling gets what is chained onto it.
 fn sampler_conditioning(
     obj: &mut Map<String, Value>,

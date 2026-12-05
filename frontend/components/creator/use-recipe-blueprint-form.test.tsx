@@ -1477,6 +1477,42 @@ describe("useRecipeBlueprintForm Generate defaults", () => {
     expect(payload.defaults).not.toHaveProperty("guidance")
   })
 
+  it("saves Flux.2 [klein] as Flux.2 with its marker, its models and no LoRAs", async () => {
+    const { result } = newForm("flux2")
+    const klein = ARCHES.find((a) => a.key === "flux2:klein")!
+    // Other slots than Flux.2's: the entered diffusion model would be dropped, so ask.
+    act(() => result.current.applyArch("flux2:klein"))
+    expect(result.current.pendingArch).toBe("flux2:klein")
+    expect(result.current.archId).toBe("flux2")
+    act(() => result.current.confirmArchChange())
+    expect(result.current.archId).toBe("flux2:klein")
+    expect(result.current.steps).toBe(4)
+    // Klein's own text encoder replaces Flux.2 Dev's.
+    const clip = result.current.models.find((m) => m.role === "clip")!
+    expect(clip.url).toBe(
+      klein.slots.find((s) => s.role === "clip")!.defaultUrl
+    )
+    expect(clip.filename).toBe("qwen_3_4b.safetensors")
+    expect(result.current.models[0]).toMatchObject({ role: "unet", url: "" })
+    act(() =>
+      result.current.updateModelUrl(0, "https://cdn.example/klein.safetensors")
+    )
+
+    await save(result)
+    const payload = host.saveUserBlueprint.mock.calls[0][0]
+    expect(payload.arch).toBe("flux2")
+    expect(payload.capabilities).toMatchObject({
+      negative: false,
+      loras: false,
+    })
+    expect(payload.defaults).toMatchObject({
+      flux2Variant: "klein",
+      steps: 4,
+      cfg: 1,
+    })
+    expect(payload.defaults).not.toHaveProperty("guidance")
+  })
+
   it("opens a saved Schnell Blueprint as Flux.1 Schnell", async () => {
     host.getBlueprint.mockResolvedValue({
       id: "fast",

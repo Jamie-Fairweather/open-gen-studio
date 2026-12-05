@@ -129,7 +129,8 @@ pub const fn arch_defaults(arch: RecipeArch) -> ArchDefaults {
     }
 }
 
-/// Stock settings for the Blueprint's arch, with its variant's steps (Flux.1 Schnell).
+/// Stock settings for the Blueprint's arch, with its variant's steps (Flux.1 Schnell,
+/// Flux.2 [klein]).
 pub(crate) fn manifest_arch_defaults(manifest: &ManifestFile) -> ArchDefaults {
     let Some(arch) = RecipeArch::parse(&manifest.arch) else {
         return FALLBACK_ARCH_DEFAULTS;
@@ -145,7 +146,7 @@ pub(crate) fn manifest_arch_defaults(manifest: &ManifestFile) -> ArchDefaults {
 }
 
 /// Whether the Blueprint's graph keeps its arch's distilled-guidance input: always,
-/// unless its variant drops it (Flux.1 Schnell).
+/// unless its variant drops it (Flux.1 Schnell, Flux.2 [klein]).
 fn has_guidance_input(manifest: &ManifestFile) -> bool {
     RecipeArch::parse(&manifest.arch)
         .and_then(|arch| manifest_variant(manifest, arch))
@@ -153,7 +154,8 @@ fn has_guidance_input(manifest: &ManifestFile) -> bool {
 }
 
 /// The distilled guidance this Blueprint samples with, or `None` when it has no
-/// guidance input (CFG archs and Flux Schnell). The Blueprint's own default wins.
+/// guidance input (CFG archs, Flux Schnell and Flux.2 [klein]). The Blueprint's own
+/// default wins.
 pub(crate) fn guidance_default(manifest: &ManifestFile) -> Option<f64> {
     let stock = manifest_arch_defaults(manifest).guidance?;
     if !has_guidance_input(manifest) {
@@ -315,6 +317,11 @@ mod tests {
         );
         let schnell = manifest("flux", json!({ "fluxVariant": "schnell", "guidance": 3.5 }));
         assert_eq!(guidance_default(&schnell), None);
+        // Flux.2 [klein] has no guidance input either, and samples in 4 steps.
+        assert_eq!(guidance_default(&manifest("flux2", json!({}))), Some(4.0));
+        let klein = manifest("flux2", json!({ "flux2Variant": "klein", "guidance": 4.0 }));
+        assert_eq!(guidance_default(&klein), None);
+        assert_eq!(steps_val(&klein, &HashMap::new()), 4);
         assert_eq!(guidance_default(&manifest("chroma", json!({}))), None);
         // The variant key means nothing outside Flux.1.
         assert_eq!(

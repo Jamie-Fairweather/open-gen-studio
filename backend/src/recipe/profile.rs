@@ -84,8 +84,8 @@ const NO_TUNING: ArchTuning = ArchTuning {
 };
 
 /// A model of the same arch that samples differently, picked by one manifest
-/// `defaults` entry (`{ "fluxVariant": "schnell" }`). Everything not set here comes
-/// from its arch's profile and stock settings.
+/// `defaults` entry (`{ "fluxVariant": "schnell" }`, `{ "flux2Variant": "klein" }`).
+/// Everything not set here comes from its arch's profile and stock settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ArchVariant {
@@ -102,6 +102,13 @@ pub struct ArchVariant {
     /// Whether the graph has the arch's distilled-guidance input. `false` drops it
     /// (and the shift node that goes with it), as Flux.1 Schnell's template does.
     pub guidance: bool,
+    /// Models a Blueprint of this variant has, in place of the arch's, with the same
+    /// roles; `None` keeps the arch's. Flux.2 [klein] reads the smaller Qwen 3 4B text
+    /// encoder instead of Flux.2 Dev's Mistral.
+    pub slots: Option<&'static [ArchModelSlot]>,
+    /// What new Blueprints of this variant can do, in place of the arch's; `None` keeps
+    /// the arch's. Flux.2 Dev's LoRAs don't fit Flux.2 [klein], so it takes none.
+    pub capabilities: Option<ArchCapabilities>,
 }
 
 /// Everything the app knows about one recipe arch, apart from its stock settings.
@@ -150,7 +157,7 @@ pub struct ArchProfile {
     pub v_prediction: bool,
     /// Arch-specific graph settings.
     pub tuning: ArchTuning,
-    /// Variants picked by a manifest `defaults` entry (Flux.1 Schnell).
+    /// Variants picked by a manifest `defaults` entry (Flux.1 Schnell, Flux.2 [klein]).
     pub variants: &'static [ArchVariant],
 }
 
@@ -214,6 +221,8 @@ const fn unet(role: &'static str, label: &'static str, url: &'static str) -> Arc
 const FLUX_AE: &str = "https://huggingface.co/Comfy-Org/Lumina-Image-2/resolve/5b072540ef86570fecb8249c505f23d5bdeb88cd/split_files/vae/ae.safetensors";
 const FLUX2_VAE: &str =
     "https://huggingface.co/Comfy-Org/Flux-2-Dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/vae/flux2-vae.safetensors";
+/// The Qwen 3 4B text encoder Z-Image and Flux.2 [klein] share: one source for one file.
+const QWEN3_4B: &str = "https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/text_encoders/qwen_3_4b.safetensors";
 const QWEN_VAE: &str = "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/vae/qwen_image_vae.safetensors";
 const T5XXL_FP16: &str =
     "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp16.safetensors";
@@ -242,6 +251,30 @@ const FLUX_VARIANTS: &[ArchVariant] = &[ArchVariant {
     hint: Some("The fast, freely licensed Flux: about 4 steps and no guidance. For Dev-style models, pick Flux.1."),
     steps: 4,
     guidance: false,
+    slots: None,
+    capabilities: None,
+}];
+
+/// Flux.2 [klein] 4B: step-distilled without a guidance input, sampled through a
+/// `CFGGuider` at CFG 1 in four steps (the distilled subgraph of the official
+/// `image_flux2_klein_text_to_image` template). Same graph and VAE as Flux.2 Dev, but
+/// Z-Image's Qwen 3 4B text encoder, and Dev's LoRAs don't fit it.
+const FLUX2_VARIANTS: &[ArchVariant] = &[ArchVariant {
+    key: "flux2Variant",
+    value: "klein",
+    label: "Flux.2 [klein]",
+    hint: Some("The small, fast Flux.2 that allows commercial use: 4 steps, no guidance, and Z-Image's text encoder. Flux.2 Dev LoRAs don't work on it. For Flux.2 Dev, pick Flux.2."),
+    steps: 4,
+    guidance: false,
+    slots: Some(const { &[
+        UNET,
+        text_encoder("clip", "Text encoder (shared with Z-Image)", QWEN3_4B),
+        vae("VAE (shared with Flux.2 Dev)", FLUX2_VAE),
+    ] }),
+    capabilities: Some(ArchCapabilities {
+        negative: false,
+        loras: false,
+    }),
 }];
 
 /// The profile row for `arch`.
@@ -271,11 +304,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
             label: "Z-Image",
             slots: const { &[
                 UNET,
-                text_encoder(
-                    "text_encoder",
-                    "Text encoder",
-                    "https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/text_encoders/qwen_3_4b.safetensors",
-                ),
+                text_encoder("text_encoder", "Text encoder", QWEN3_4B),
                 vae("VAE", FLUX_AE),
             ] },
             capabilities: LORAS_ONLY,
@@ -348,6 +377,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
                 weight_dtype: Some("default"),
                 ..NO_TUNING
             },
+            variants: FLUX2_VARIANTS,
             ..base
         },
         RecipeArch::Ideogram4 => ArchProfile {
@@ -505,7 +535,8 @@ pub fn loras_compatible(lora_arch: RecipeArch, model_arch: RecipeArch) -> bool {
         || arch_profile(lora_arch).lora_family == arch_profile(model_arch).lora_family
 }
 
-/// The variant a Blueprint picks with its `defaults` (Flux.1 Schnell), if any.
+/// The variant a Blueprint picks with its `defaults` (Flux.1 Schnell, Flux.2 [klein]), if
+/// any.
 pub(crate) fn manifest_variant(
     manifest: &ManifestFile,
     arch: RecipeArch,
@@ -713,22 +744,154 @@ mod tests {
         .is_none());
     }
 
+    #[test]
+    fn klein_is_picked_by_its_defaults_entry_with_its_own_models() {
+        let manifest = |arch: &str, defaults: Value| -> ManifestFile {
+            serde_json::from_value(json!({
+                "id": "t", "name": "T", "category": "image", "runtime": "comfyui",
+                "arch": arch, "defaults": defaults
+            }))
+            .unwrap()
+        };
+        let klein = manifest_variant(
+            &manifest("flux2", json!({ "flux2Variant": "klein" })),
+            RecipeArch::Flux2,
+        )
+        .expect("klein");
+        assert_eq!(klein.label, "Flux.2 [klein]");
+        assert_eq!((klein.steps, klein.guidance), (4, false));
+        assert_eq!(
+            klein.capabilities,
+            Some(ArchCapabilities {
+                negative: false,
+                loras: false
+            })
+        );
+        // Z-Image's text encoder and Flux.2 Dev's VAE, from the very same links.
+        let slots = klein.slots.expect("klein slots");
+        let url = |slots: &[ArchModelSlot], role: &str| {
+            slots
+                .iter()
+                .find(|s| s.role == role)
+                .and_then(|s| s.default_url)
+        };
+        let z_image = arch_profile(RecipeArch::ZImage).slots;
+        assert_eq!(url(slots, "clip"), url(z_image, "text_encoder"));
+        assert_eq!(url(slots, "clip"), Some(QWEN3_4B));
+        assert_eq!(
+            url(slots, "vae"),
+            url(arch_profile(RecipeArch::Flux2).slots, "vae")
+        );
+        assert!(manifest_variant(&manifest("flux2", json!({})), RecipeArch::Flux2).is_none());
+        // The key means nothing outside Flux.2.
+        assert!(manifest_variant(
+            &manifest("flux", json!({ "flux2Variant": "klein" })),
+            RecipeArch::Flux
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn a_variant_keeps_its_archs_model_roles() {
+        // The compiler finds models by role, so a variant's own slots must name the same
+        // ones as its arch's: only the labels and stock downloads differ.
+        for arch in RecipeArch::ALL {
+            let p = arch_profile(*arch);
+            let roles = |slots: &[ArchModelSlot]| slots.iter().map(|s| s.role).collect::<Vec<_>>();
+            for v in p.variants {
+                if let Some(slots) = v.slots {
+                    assert_eq!(roles(slots), roles(p.slots), "{arch} {}", v.value);
+                }
+            }
+            let mut markers: Vec<_> = p.variants.iter().map(|v| (v.key, v.value)).collect();
+            markers.sort_unstable();
+            markers.dedup();
+            assert_eq!(markers.len(), p.variants.len(), "{arch}: duplicate variant");
+        }
+    }
+
     /// A Blueprint the Creator would save for `arch`: one file per profile slot and the
     /// profile's capabilities, with no `defaults` of its own.
     fn creator_blueprint(arch: RecipeArch) -> ManifestFile {
         let p = arch_profile(arch);
-        let models: Vec<Value> = p
-            .slots
+        creator_blueprint_with(arch, p.slots, p.capabilities)
+    }
+
+    /// A Blueprint the Creator would save for `slots` and `capabilities` of `arch`.
+    fn creator_blueprint_with(
+        arch: RecipeArch,
+        slots: &[ArchModelSlot],
+        capabilities: ArchCapabilities,
+    ) -> ManifestFile {
+        let models: Vec<Value> = slots
             .iter()
             .map(|s| json!({ "role": s.role, "path": s.path, "filename": format!("{}.safetensors", s.role) }))
             .collect();
         serde_json::from_value(json!({
             "id": "t", "name": "T", "category": "image", "runtime": "comfyui",
             "arch": arch.as_str(),
-            "capabilities": { "negative": p.capabilities.negative, "loras": p.capabilities.loras },
+            "capabilities": { "negative": capabilities.negative, "loras": capabilities.loras },
             "models": models,
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn every_variant_compiles_with_its_own_slots_and_marker() {
+        let values = std::collections::HashMap::from([("prompt".to_string(), json!("a cat"))]);
+        for arch in RecipeArch::ALL {
+            let p = arch_profile(*arch);
+            for v in p.variants {
+                let mut bp = creator_blueprint_with(
+                    *arch,
+                    v.slots.unwrap_or(p.slots),
+                    v.capabilities.unwrap_or(p.capabilities),
+                );
+                bp.defaults.insert(v.key.into(), json!(v.value));
+                assert_eq!(manifest_variant(&bp, *arch), Some(v), "{arch}");
+                let graph = crate::recipe::compile(&bp, &values)
+                    .unwrap_or_else(|e| panic!("{arch} {}: {e}", v.value));
+                let nodes: Vec<&Value> = graph.as_object().unwrap().values().collect();
+                let has = |class: &str| nodes.iter().any(|n| n["class_type"] == class);
+                // A variant without a guidance input gets no guidance node.
+                if !v.guidance {
+                    assert!(!has("FluxGuidance"), "{arch} {}", v.value);
+                }
+                assert!(
+                    nodes.iter().any(|n| n["inputs"]["steps"] == json!(v.steps)),
+                    "{arch} {}: steps",
+                    v.value
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn klein_variant_samples_through_a_cfg_guider_at_one() {
+        let p = arch_profile(RecipeArch::Flux2);
+        let klein = &p.variants[0];
+        let mut bp = creator_blueprint_with(
+            RecipeArch::Flux2,
+            klein.slots.unwrap(),
+            klein.capabilities.unwrap(),
+        );
+        bp.defaults.insert("flux2Variant".into(), json!("klein"));
+        let values = std::collections::HashMap::from([("prompt".to_string(), json!("a cat"))]);
+        let graph = crate::recipe::compile(&bp, &values).unwrap();
+        assert_eq!(graph["5"]["class_type"], "ConditioningZeroOut");
+        assert_eq!(graph["5"]["inputs"]["conditioning"], json!(["4", 0]));
+        assert_eq!(graph["8"]["class_type"], "CFGGuider");
+        assert_eq!(graph["8"]["inputs"]["cfg"], json!(1.0));
+        assert_eq!(graph["8"]["inputs"]["positive"], json!(["4", 0]));
+        assert_eq!(graph["8"]["inputs"]["negative"], json!(["5", 0]));
+        assert_eq!(graph["10"]["inputs"]["steps"], json!(4));
+        assert_eq!(graph["2"]["inputs"]["type"], "flux2");
+
+        // Flux.2 Dev keeps FluxGuidance into a BasicGuider.
+        let dev = crate::recipe::compile(&creator_blueprint(RecipeArch::Flux2), &values).unwrap();
+        assert_eq!(dev["5"]["class_type"], "FluxGuidance");
+        assert_eq!(dev["8"]["class_type"], "BasicGuider");
+        assert_eq!(dev["10"]["inputs"]["steps"], json!(20));
     }
 
     #[test]
@@ -793,5 +956,8 @@ mod tests {
         assert!(ts.contains("\"promptTarget\":\"zImageKrea\""), "{ts}");
         assert!(ts.contains("\"clipType\":\"lumina2\""), "{ts}");
         assert!(ts.contains("\"fluxVariant\""), "{ts}");
+        assert!(ts.contains("\"flux2Variant\""), "{ts}");
+        // A variant without its own models or capabilities says so.
+        assert!(ts.contains("\"slots\":null,\"capabilities\":null"), "{ts}");
     }
 }

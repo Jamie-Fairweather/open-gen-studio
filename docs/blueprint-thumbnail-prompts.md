@@ -354,17 +354,17 @@ Editorial studio photograph of a model in a structured ivory wool coat standing 
 
 ## `ernie-image` — ERNIE-Image
 
-**Showcase:** a detailed infographic-style layout with readable labels.
+**Showcase:** a person in a warm scene with several lines of clean, readable text (ERNIE's strength).
 
 **Positive**
 
 ```
-High-fashion summer outfit infographic: a breathable straw hat, a sleeveless organic cotton top, a flowing pleated skirt, handcrafted leather sandals and a woven palm leaf handbag float in an elegant circle on a soft cream background, each with a short neat label in black sans-serif type.
+A cheerful baker in a flour-dusted apron leans on the counter of a cosy bakery at golden hour, smiling at the camera. Behind her a large chalkboard menu in neat white chalk lettering reads "TODAY'S BAKES", then "Sourdough Loaf 4.50", "Cinnamon Swirl 3.20", "Almond Croissant 2.80". Warm window light, fresh bread on wooden shelves, shallow depth of field, photorealistic.
 ```
 
 **Negative:** _(empty)_
 
-**Notes:** After the official template's example; keep 20 steps and CFG 4.
+**Notes:** 20 steps and CFG 4, as in the official template. The first version (a product infographic) had no subject and garbled labels, so it was replaced (2026-12-05).
 
 ---
 
@@ -386,17 +386,17 @@ A stylized cinematic side-profile portrait of a young woman with sleek dark hair
 
 ## `qwen-image-2-1` — Qwen Image 2.1 (research only)
 
-**Showcase:** a bold typographic event poster.
+**Showcase:** a person holding a sign with text in two languages (English and Chinese), in bright daylight.
 
 **Positive**
 
 ```
-Underground techno event poster: black background, a two-line headline in heavy white grotesque capitals reading "NIGHT SIGNAL" spanning the full width, a single red laser line cutting diagonally across, small white details text at the bottom.
+A smiling girl in a bright yellow raincoat holds up a hand-painted cardboard sign in a sunny field of red poppies. The sign reads "HELLO WORLD" in bold black letters and "你好世界" underneath. Blue sky with soft clouds, vivid colour, sharp focus on her and the sign, cinematic photo.
 ```
 
 **Negative:** _(not used)_
 
-**Notes:** After the official template's example. Research and non-commercial use only: don't use its pictures commercially, the thumbnail included.
+**Notes:** Blueprint defaults. The first version (a plain text poster) was replaced (2026-12-05). Research and non-commercial use only: don't use its pictures commercially, the thumbnail included.
 
 ---
 

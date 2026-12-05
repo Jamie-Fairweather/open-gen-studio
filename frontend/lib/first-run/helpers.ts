@@ -42,24 +42,26 @@ export function forceFirstRunSpecs(): boolean {
 }
 
 /**
- * Featured first-run Blueprints, best first. A pick only shows as Recommended when it fits
- * the detected GPU (`partitionRecommended`); its VRAM need comes from the manifest, not here.
+ * Featured first-run Blueprints, best first; the first that fits the GPU is preselected
+ * (`pickFirstRunBlueprintId`). A pick only shows as Recommended when it fits the detected
+ * GPU (`partitionRecommended`). Its VRAM need and whether it needs a Hugging Face account
+ * come from the manifest, not here.
  */
 export const FIRST_RUN_RECOMMENDED: {
   id: string
   blurb: string
 }[] = [
   {
-    id: "krea2-turbo",
-    blurb: "Best balance of quality and speed.",
+    id: "flux3-image-klein",
+    blurb: "Top quality in a small model. Runs from 8 GB.",
   },
   {
-    id: "flux2-dev",
-    blurb: "Highest quality.",
+    id: "krea2-turbo",
+    blurb: "Fast, with a natural photo look.",
   },
   {
     id: "z-image-turbo",
-    blurb: "Faster on lower-end GPUs.",
+    blurb: "Open licence. No Hugging Face account needed.",
   },
 ]
 
@@ -73,8 +75,9 @@ const FIRST_RUN_STEPS: FirstRunStep[] = [
 
 /**
  * Steps older versions saved that no longer exist, and where they resume now. First-run
- * used to ask for a Hugging Face token between Blueprint and Install; gated Blueprints are
- * hidden there, so that step is gone and a save on it carries on to Install.
+ * used to ask for a Hugging Face token on its own step between Blueprint and Install; the
+ * token and licence dialogs now open from the Blueprint step's Continue, so a save on the
+ * old step carries on to Install.
  */
 const RETIRED_STEPS: Partial<Record<string, FirstRunStep>> = {
   hf: "install",
@@ -308,7 +311,7 @@ export function stepAfterStorage(
 
 /**
  * First-run order: Specs (if under min) → Storage → GPU (if needed) → Blueprint → Install.
- * Gated Blueprints stay out of the picker, so first-run never asks for a Hugging Face token.
+ * A pick that needs a token asks for it (and its licences) on the Blueprint step.
  */
 export function resolveFirstRunStep(opts: {
   persisted: FirstRunState | null
@@ -338,16 +341,42 @@ export function resolveFirstRunStep(opts: {
   return afterStorage
 }
 
-/** Official image blueprints for first-run — gated (HF) packs are always hidden. */
+/**
+ * Official image Blueprints for first-run, including ones that need a token: picking one
+ * asks for the token and licences before Install (see `needsAccount`).
+ */
 export function officialBlueprintsForFirstRun(
   blueprints: Blueprint[]
 ): Blueprint[] {
-  return blueprints.filter((bp) => {
-    if (bp.source !== "official") return false
-    if (bp.category !== "image") return false
-    if (bp.requiresHfToken) return false
-    return true
-  })
+  return blueprints.filter(
+    (bp) => bp.source === "official" && bp.category === "image"
+  )
+}
+
+/**
+ * The Blueprint's downloads need a Hugging Face token (and licences accepted there) or a
+ * CivitAI key, so setup runs the token dialogs before Install.
+ */
+export function needsAccount(
+  bp: Pick<Blueprint, "requiresHfToken" | "requiresCivitaiToken">
+): boolean {
+  return Boolean(bp.requiresHfToken || bp.requiresCivitaiToken)
+}
+
+/**
+ * The pick to suggest when the user won't set up an account: the best featured pick that
+ * needs no token and fits `vramGb`, else the first other such pick (name order); null when
+ * there is none.
+ */
+export function noAccountPick(
+  blueprints: Blueprint[],
+  vramGb: number | null = null
+): Blueprint | null {
+  const { recommended, rest } = partitionRecommended(blueprints, vramGb)
+  const fits = (bp: Blueprint) =>
+    !needsAccount(bp) &&
+    blueprintVramFit(bp.minimumVramGb, vramGb) !== "needs-more"
+  return recommended.find(fits) ?? rest.find(fits) ?? null
 }
 
 /**

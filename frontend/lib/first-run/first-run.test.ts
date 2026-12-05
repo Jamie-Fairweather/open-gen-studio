@@ -296,6 +296,18 @@ describe("pickFirstRunBlueprintId", () => {
     expect(pickFirstRunBlueprintId(catalog, null)).toBe("krea2-turbo")
   })
 
+  it("preselects FLUX 3 Image Klein when it fits, else the next pick that does", () => {
+    const picks = [
+      { id: "z-image-turbo", minimumVramGb: 8 },
+      { id: "krea2-turbo", minimumVramGb: 12 },
+      { id: "flux3-image-klein", minimumVramGb: 16 },
+    ]
+    expect(pickFirstRunBlueprintId(picks, null, 24)).toBe("flux3-image-klein")
+    expect(pickFirstRunBlueprintId(picks, null)).toBe("flux3-image-klein")
+    expect(pickFirstRunBlueprintId(picks, null, 12)).toBe("krea2-turbo")
+    expect(pickFirstRunBlueprintId(picks, null, 8)).toBe("z-image-turbo")
+  })
+
   it("keeps the user's own pick even when it needs more VRAM", () => {
     expect(pickFirstRunBlueprintId(catalog, "flux2-dev", 8)).toBe("flux2-dev")
   })

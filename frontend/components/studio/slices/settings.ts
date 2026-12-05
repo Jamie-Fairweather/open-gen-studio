@@ -144,6 +144,13 @@ export type SettingsSlice = {
     stillWanted?: () => boolean
   ) => Promise<boolean>
   /**
+   * For setup: run the same gates for `row`, waiting through every dialog they open.
+   * Resolves true once nothing is missing, false when the user cancels or a check fails
+   * (with a toast). It never queues the download: setup queues it itself once ComfyUI
+   * is installed.
+   */
+  passInstallGates: (row: HfGatedInstall) => Promise<boolean>
+  /**
    * Queue a Blueprint download. A failure shows a toast unless `notify` is false (for
    * callers that show the error themselves), and is always returned.
    */
@@ -233,11 +240,44 @@ export const createSettingsSlice: StateCreator<
     }
   }
 
+  /**
+   * Setup waiting on `passInstallGates` for `row`: settled once its gates pass (true) or
+   * the gate closes another way, or moves on to another row (false). Only one waits at a
+   * time, like `pendingInstall`.
+   */
+  let gateWaiter: {
+    row: HfGatedInstall
+    settle: (passed: boolean) => void
+  } | null = null
+
+  function settleGateWaiter(passed: boolean) {
+    const waiter = gateWaiter
+    gateWaiter = null
+    waiter?.settle(passed)
+  }
+
+  /** True when setup is waiting on the gates of `row`. */
+  function waitingOn(row: PendingInstall): boolean {
+    return gateWaiter?.row.kind === row.kind && gateWaiter.row.id === row.id
+  }
+
   /** See {@link SettingsSlice.checkInstallGates}. */
   async function ensureInstallGates(
     row: HfGatedInstall,
     stillWanted: () => boolean = () => true
   ): Promise<boolean> {
+    return (await runInstallGates(row, stillWanted)) === "pass"
+  }
+
+  /**
+   * The gates for `row`: `pass` when nothing is missing, `gate` when a dialog opened (the
+   * row then waits as `pendingInstall`), `stop` when the check failed (with a toast) or
+   * `stillWanted` said no.
+   */
+  async function runInstallGates(
+    row: HfGatedInstall,
+    stillWanted: () => boolean
+  ): Promise<"pass" | "gate" | "stop"> {
     try {
       const status = await refreshStatus()
       const accepted = await loadAcceptedRepos()
@@ -250,8 +290,8 @@ export const createSettingsSlice: StateCreator<
           checkHfAccess(repos.map((repo) => repo.fileUrl)),
       })
       // The access check can take a while; a Cancel in the meantime wins.
-      if (!stillWanted()) return false
-      if (plan.action === "proceed") return true
+      if (!stillWanted()) return "stop"
+      if (plan.action === "proceed") return "pass"
       const need = plan.need
       if (need.type === "gated-terms") {
         // Hugging Face says these aren't accepted (or can't say, and nobody vouched for
@@ -269,10 +309,12 @@ export const createSettingsSlice: StateCreator<
           "Hugging Face token"
         )
       }
+      // A gate for another row replaces the one setup was waiting on.
+      if (!waitingOn(row)) settleGateWaiter(false)
       // A new row object: `continuePendingInstall` tells a gate that opened again from
       // the one it resumed by identity.
       set(catalogGatePatch(need, { ...row }))
-      return false
+      return "gate"
     } catch (e) {
       notifyHostError(
         e,
@@ -280,7 +322,7 @@ export const createSettingsSlice: StateCreator<
           ? "Couldn't check what this Blueprint needs"
           : "Couldn't check what this model needs"
       )
-      return false
+      return "stop"
     }
   }
 
@@ -326,7 +368,10 @@ export const createSettingsSlice: StateCreator<
         civitaiTokenDialogOpen: applySet(s.civitaiTokenDialogOpen, next),
       })),
 
-    dismissInstallGate: () => set(CLOSED_INSTALL_GATE),
+    dismissInstallGate: () => {
+      set(CLOSED_INSTALL_GATE)
+      settleGateWaiter(false)
+    },
 
     continuePendingInstall: async () => {
       const pending = get().pendingInstall
@@ -338,10 +383,17 @@ export const createSettingsSlice: StateCreator<
       // dialog keeps its state; a gate that still blocks swaps in a new row
       // object, and Cancel clears it.
       const stillWaiting = () => get().pendingInstall === pending
+      // The gate moved on to another row: setup's wait for its own is over.
+      if (!waitingOn(pending)) settleGateWaiter(false)
       if (pending.kind === "lora") {
         await get().beginLoraInstall(pending.id, pending.arch)
       } else if (await ensureInstallGates(pending, stillWaiting)) {
         set(CLOSED_INSTALL_GATE)
+        if (waitingOn(pending)) {
+          // Setup is waiting on these gates and queues the download itself.
+          settleGateWaiter(true)
+          return
+        }
         if (pending.kind === "blueprint") {
           await get().requestBlueprintInstall(pending.id)
         } else {
@@ -350,7 +402,10 @@ export const createSettingsSlice: StateCreator<
         return
       }
       // Queued or failed (already reported): no dialog left to show.
-      if (stillWaiting()) set(CLOSED_INSTALL_GATE)
+      if (stillWaiting()) {
+        set(CLOSED_INSTALL_GATE)
+        settleGateWaiter(false)
+      }
     },
 
     refreshProviderTokenStatus: async () => {
@@ -475,6 +530,22 @@ export const createSettingsSlice: StateCreator<
 
     checkInstallGates: (row, stillWanted) =>
       ensureInstallGates(row, stillWanted),
+
+    passInstallGates: async (row) => {
+      // A newer wait replaces an older one, which then counts as cancelled.
+      settleGateWaiter(false)
+      let settle: (passed: boolean) => void = () => {}
+      const passed = new Promise<boolean>((resolve) => {
+        settle = resolve
+      })
+      const waiter = { row, settle }
+      gateWaiter = waiter
+      const outcome = await runInstallGates(row, () => gateWaiter === waiter)
+      if (outcome !== "gate" && gateWaiter === waiter) {
+        settleGateWaiter(outcome === "pass")
+      }
+      return passed
+    },
 
     handleUninstallBlueprint: async (id) => {
       try {

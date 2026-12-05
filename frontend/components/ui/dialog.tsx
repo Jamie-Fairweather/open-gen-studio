@@ -17,6 +17,9 @@ export const Dialog: typeof DialogPrimitive.Root = DialogPrimitive.Root
 export const DialogPortal: typeof DialogPrimitive.Portal =
   DialogPrimitive.Portal
 
+/** Where a dialog portals to (an element or a ref); the document body when unset. */
+export type DialogPortalContainer = DialogPrimitive.Portal.Props["container"]
+
 export function DialogTrigger(
   props: DialogPrimitive.Trigger.Props
 ): React.ReactElement {

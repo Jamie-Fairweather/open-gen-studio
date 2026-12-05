@@ -8,13 +8,11 @@ import {
   ModelsLibraryDialog,
 } from "@/components/catalog"
 import {
-  CivitaiTokenDialog,
-  GatedModelDialog,
   GpuVendorDialog,
-  HfTokenDialog,
   vendorOptionsFromAdapters,
 } from "@/components/dialogs"
 import { JobQueueExpandDialog } from "@/components/jobs/job-queue-expand-dialog"
+import { InstallGateDialogs } from "@/components/studio/install-gate-dialogs"
 import { StudioUpscaleDialog } from "@/components/studio/studio-upscale-dialog"
 import { StudioMaskEditorDialog } from "@/components/studio/studio-mask-editor-dialog"
 import { StudioLayoutEditorDialog } from "@/components/studio/studio-layout-editor-dialog"
@@ -80,34 +78,9 @@ export function StudioDialogs() {
   const beginUpscaleUninstall = useStudioStore((s) => s.beginUpscaleUninstall)
   const upscaleBusyIds = useStudioSelector(selectUpscaleBusyIds)
 
-  const tokens = useStudioStore(
-    useShallow((s) => ({
-      gatedOpen: s.gatedModelDialogOpen,
-      gatedRepos: s.gatedModelRepos,
-      handleGatedConfirm: s.handleGatedModelDialogConfirm,
-      hfOpen: s.hfTokenDialogOpen,
-      civitaiOpen: s.civitaiTokenDialogOpen,
-      pendingInstall: s.pendingInstall,
-      dismissGate: s.dismissInstallGate,
-      blueprints: s.blueprints,
-      controlModels: s.controlModelsCatalog,
-      handleHfConfirm: s.handleHfTokenDialogConfirm,
-      handleCivitaiConfirm: s.handleCivitaiTokenDialogConfirm,
-    }))
-  )
-  const pending = tokens.pendingInstall
-  const pendingName = !pending
-    ? null
-    : pending.kind === "blueprint"
-      ? (tokens.blueprints.find((b) => b.id === pending.id)?.name ?? null)
-      : pending.kind === "control-model"
-        ? (tokens.controlModels?.find((m) => m.id === pending.id)?.name ?? null)
-        : (lora.packs.find((p) => p.id === pending.id)?.name ?? null)
-  // Closing a gate dialog (Cancel, Esc, ×) drops the waiting install; confirms close the
-  // dialogs from the store instead, so they never come through here.
-  const onGateOpenChange = (open: boolean) => {
-    if (!open) tokens.dismissGate()
-  }
+  const blueprints = useStudioStore((s) => s.blueprints)
+  // While the setup cover is up it shows the install gates itself, above the cover.
+  const firstRunCoverReady = useStudioStore((s) => s.firstRunCoverReady)
 
   const gpu = useStudioStore((s) => s.gpu)
   const firstRunComplete = useStudioStore((s) => s.firstRunComplete)
@@ -117,7 +90,7 @@ export function StudioDialogs() {
   const gpuVendorOptions = gpu ? vendorOptionsFromAdapters(gpu.adapters) : []
   const firstRunOwnsGpu = needsFirstRun(firstRunComplete)
   // Warn before removing the last Official Blueprint (the wizard won't come back).
-  const soleOfficialId = soleInstalledOfficialBlueprintId(tokens.blueprints)
+  const soleOfficialId = soleInstalledOfficialBlueprintId(blueprints)
 
   return (
     <>
@@ -192,29 +165,7 @@ export function StudioDialogs() {
         }}
       />
 
-      {/* Each gate dialog starts a fresh draft per opening (its content mounts per opening),
-          so a new gate never shows an old one, and closing keeps its animation. */}
-      <GatedModelDialog
-        open={tokens.gatedOpen}
-        onOpenChange={onGateOpenChange}
-        blueprintName={pendingName}
-        repos={tokens.gatedRepos}
-        onConfirm={tokens.handleGatedConfirm}
-      />
-
-      <HfTokenDialog
-        open={tokens.hfOpen}
-        onOpenChange={onGateOpenChange}
-        blueprintName={pendingName}
-        onConfirm={tokens.handleHfConfirm}
-      />
-
-      <CivitaiTokenDialog
-        open={tokens.civitaiOpen}
-        onOpenChange={onGateOpenChange}
-        blueprintName={pendingName}
-        onConfirm={tokens.handleCivitaiConfirm}
-      />
+      {firstRunCoverReady ? null : <InstallGateDialogs />}
 
       <GpuVendorDialog
         open={gpuVendorDialogOpen && !firstRunOwnsGpu}

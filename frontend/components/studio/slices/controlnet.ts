@@ -4,11 +4,13 @@ import {
   CONTROLNET_STRENGTH_DEFAULT,
   CONTROL_TYPE_DEFAULT,
   clampControlStrength,
+  controlNetFamily,
   controlNetModelNames,
   controlNetModelsDir,
   type ControlImage,
   type ControlType,
 } from "@/lib/controlnet"
+import type { RecipeArch } from "@/lib/arch"
 import { selectActiveArch } from "../selectors/select-catalog"
 import {
   addPendingUpscaleId as addPendingId,
@@ -65,10 +67,17 @@ export type ControlNetSlice = {
    */
   controlPreprocess: boolean
   /**
-   * File name in the active arch's ControlNet models folder (`controlnet`, or
-   * `model_patches` for Z-Image); empty when none is picked.
+   * The ControlNet model file the user picked by hand (in the active arch's
+   * ControlNet models folder: `controlnet`, or `model_patches` for Z-Image);
+   * empty when they didn't. What a Generate uses is `selectControlModel`: this
+   * while it fits the Blueprint's family, else the family's default.
    */
-  controlModel: string
+  controlModelPick: string
+  /**
+   * The ControlNet family of the Blueprint `controlModelPick` was made on: the
+   * user's own file (one the catalog doesn't know) is used on that family only.
+   */
+  controlModelPickFamily: RecipeArch | null
   /** How strongly the control image steers (`CONTROLNET_STRENGTH_MIN` to `_MAX`). */
   controlStrength: number
   /**
@@ -101,6 +110,7 @@ export type ControlNetSlice = {
   setControlImage: (image: ControlImage | null) => void
   setControlType: (type: ControlType) => void
   setControlPreprocess: (preprocess: boolean) => void
+  /** Pick ControlNet model file `model` by hand, for the active Blueprint's family. */
   setControlModel: (model: string) => void
   /** Set the strength; out-of-range values are clamped. */
   setControlStrength: (strength: number) => void
@@ -121,8 +131,9 @@ export type ControlNetSlice = {
   handleUseAsControlImage: (item: GalleryItem) => void
   /**
    * List the ControlNet models installed in the active arch's ControlNet
-   * folder (the shared `controlnet` one when no Blueprint takes one). With none
-   * picked (or the picked one gone), the first one is picked.
+   * folder (the shared `controlnet` one when no Blueprint takes one). Nothing
+   * is picked here: with no hand pick that fits, `selectControlModel` uses the
+   * family's catalog default.
    */
   loadControlNetModels: () => Promise<void>
   /** List the catalog's ControlNet and style reference models again. */
@@ -169,7 +180,8 @@ export const createControlNetSlice: StateCreator<
   controlImage: null,
   controlType: CONTROL_TYPE_DEFAULT,
   controlPreprocess: false,
-  controlModel: "",
+  controlModelPick: "",
+  controlModelPickFamily: null,
   controlStrength: CONTROLNET_STRENGTH_DEFAULT,
   controlNetModels: null,
   controlNetModelsDir: null,
@@ -190,7 +202,11 @@ export const createControlNetSlice: StateCreator<
 
   setControlPreprocess: (controlPreprocess) => set({ controlPreprocess }),
 
-  setControlModel: (controlModel) => set({ controlModel }),
+  setControlModel: (controlModelPick) =>
+    set({
+      controlModelPick,
+      controlModelPickFamily: controlNetFamily(selectActiveArch(get())),
+    }),
 
   setControlStrength: (strength) =>
     set({ controlStrength: clampControlStrength(strength) }),
@@ -258,12 +274,7 @@ export const createControlNetSlice: StateCreator<
     }
     try {
       const models = controlNetModelNames(await listModelFiles(), dir)
-      const picked = get().controlModel
-      set({
-        controlNetModels: models,
-        controlNetModelsDir: dir,
-        controlModel: models.includes(picked) ? picked : (models[0] ?? ""),
-      })
+      set({ controlNetModels: models, controlNetModelsDir: dir })
     } catch (e) {
       // Keep the last list of this folder; with none yet (or only another
       // folder's), stop "looking" (the toast says why). The Advanced rail

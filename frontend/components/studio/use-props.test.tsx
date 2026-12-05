@@ -67,6 +67,7 @@ vi.mock("./selectors", () => ({
   selectUpscaleInstallingId: () => null,
   selectUpscaleQueuedIds: () => [],
   selectUpscalePendingIds: () => [],
+  selectControlModel: () => "fun-union.safetensors",
   selectControlModelBusyIds: () => [],
   selectTabGallery: () => [],
   selectTabGalleryPaging: () => ({ next: null, unloaded: 0 }),
@@ -281,6 +282,8 @@ describe("studio use-*-props", () => {
     expect(a.current.selected).toEqual({ id: "bp1" })
     // Open in the store, but what shows is what the selector says.
     expect(a.current.advanced.open).toBe(false)
+    // The ControlNet model that fits the Blueprint, not the raw hand pick.
+    expect(a.current.controlNet.controlModel).toBe("fun-union.safetensors")
 
     const { result: g } = renderHook(() => useGalleryRailProps())
     expect(g.current.tabGallery).toEqual([])

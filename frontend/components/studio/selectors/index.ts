@@ -16,6 +16,7 @@ export {
   selectCfgValue,
   selectSupportsLoras,
   selectActiveArch,
+  selectControlModel,
   selectCanEdit,
   selectCanLayout,
   selectEditing,

@@ -612,7 +612,7 @@ describe("reuse all settings", () => {
       })
     )
     store.getState().handleReuseGallerySettings(item("g1"))
-    expect(store.getState()).toMatchObject(before)
+    expect(store.getState()).toMatchObject({ ...before, sizeChosen: false })
 
     host.parseGalleryRecipe.mockReturnValueOnce(
       makeGalleryRecipe({
@@ -622,10 +622,12 @@ describe("reuse all settings", () => {
       })
     )
     store.getState().handleReuseGallerySettings(item("g1"))
+    // The image's size is now the user's: a Blueprint switch keeps it.
     expect(store.getState()).toMatchObject({
       prompt: "p",
       aspectId: "16:9",
       sideLength: 768,
+      sizeChosen: true,
     })
   })
 })

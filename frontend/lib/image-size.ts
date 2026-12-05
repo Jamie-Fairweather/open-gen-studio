@@ -103,3 +103,71 @@ export function syncSizeControls(
     sideLength: sideLengthFromSize(width, height),
   }
 }
+
+/**
+ * The smallest and largest width and height a Blueprint's size controls take
+ * (from Rust's control ranges); null is an open bound.
+ */
+export type SizeLimits = {
+  minWidth: number | null
+  maxWidth: number | null
+  minHeight: number | null
+  maxHeight: number | null
+}
+
+/** The size limits of a Blueprint's `width` and `height` controls; missing ones are open. */
+export function sizeLimitsOf(
+  controls: ReadonlyArray<{
+    id: string
+    min?: number | null
+    max?: number | null
+  }>
+): SizeLimits {
+  const width = controls.find((c) => c.id === "width")
+  const height = controls.find((c) => c.id === "height")
+  return {
+    minWidth: width?.min ?? null,
+    maxWidth: width?.max ?? null,
+    minHeight: height?.min ?? null,
+    maxHeight: height?.max ?? null,
+  }
+}
+
+/** Whether a width×height pair is inside `limits`. */
+export function sizeFitsLimits(
+  size: { width: number; height: number },
+  limits: SizeLimits
+): boolean {
+  const { minWidth, maxWidth, minHeight, maxHeight } = limits
+  return (
+    (minWidth == null || size.width >= minWidth) &&
+    (maxWidth == null || size.width <= maxWidth) &&
+    (minHeight == null || size.height >= minHeight) &&
+    (maxHeight == null || size.height <= maxHeight)
+  )
+}
+
+/**
+ * The size-slider step nearest `sideLength` whose size at `aspectId` fits
+ * `limits` (the smaller one on a tie); null when no step fits.
+ */
+export function nearestFittingSideLength(
+  aspectId: string,
+  sideLength: number,
+  limits: SizeLimits
+): number | null {
+  let best: number | null = null
+  for (
+    let side = SIDE_LENGTH_MIN;
+    side <= SIDE_LENGTH_MAX;
+    side += SIDE_LENGTH_STEP
+  ) {
+    if (!sizeFitsLimits(sizeFromAspectAndSide(aspectId, side), limits)) continue
+    if (
+      best === null ||
+      Math.abs(side - sideLength) < Math.abs(best - sideLength)
+    )
+      best = side
+  }
+  return best
+}

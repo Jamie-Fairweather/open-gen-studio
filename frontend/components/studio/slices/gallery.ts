@@ -784,12 +784,15 @@ export const createGallerySlice: StateCreator<
     // one Blueprint's, so they land now.
     state.setLayoutBoxes(layoutBoxesOf(recipe.values))
 
+    // Reusing reproduces the image: its own size, which Blueprint switches
+    // after this keep.
     const width = Number(recipe.values.width)
     const height = Number(recipe.values.height)
     if (Number.isFinite(width) && Number.isFinite(height)) {
       const synced = syncSizeControls(width, height)
       state.setAspectId(synced.aspectId)
       state.setSideLength(synced.sideLength)
+      state.setSizeChosen(true)
     }
 
     // The route change above lands later, so `studioTab` may still be the old

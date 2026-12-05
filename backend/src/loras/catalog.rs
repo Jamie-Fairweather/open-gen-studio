@@ -1,5 +1,9 @@
 //! LoRA catalog listing and manifest loading.
 //!
+//! The user's own (Mine) packs are the LoRAs people pick. Official packs (`content/loras`)
+//! are only helpers that power a Blueprint feature, offered in the LoRA panel of the
+//! Blueprints their `helperFor` names (see [`super::types::LoraManifestFile::helper_for`]).
+//!
 //! Packs are keyed by origin and id, the same way Blueprints are: when a Mine pack and an
 //! Official one share an id, the Mine pack keeps the plain id and the Official copy is
 //! listed and loaded as `official@<id>` (see [`crate::user_packs::official_ref`]).
@@ -263,6 +267,11 @@ fn read_pack(entry: ListEntry, installed: &InstalledModels) -> LoraPack {
         variants,
         thumbnail_path: crate::thumbnails::find_in_dir(&dir)
             .map(crate::blueprints::path_for_asset_protocol),
+        // Official-only config, like `license`: a Mine pack is never a helper.
+        helper_for: match source {
+            CatalogOrigin::Official => m.helper_for,
+            CatalogOrigin::Mine => Vec::new(),
+        },
     }
 }
 
@@ -424,8 +433,22 @@ pub(crate) fn download_files(app: &AppHandle) -> Vec<KnownFile> {
 /// Every variant of every listed pack (by its list id) as its own pack of one file, for
 /// the uninstall protect set. Variants with an unsafe path are left out (never installed).
 pub(crate) fn pack_files(app: &AppHandle) -> Vec<PackFiles> {
-    let (official, user) = scan_both(app);
-    pack_files_of(list_entries(official.packs, user.packs))
+    let official = official_dir(app).ok();
+    let user = user_dir(app).ok();
+    pack_files_in(official.as_deref(), user.as_deref())
+}
+
+/// [`pack_files`] for the packs in the Official folder `official` and the Mine folder
+/// `user` (a missing folder has none).
+pub(crate) fn pack_files_in(official: Option<&Path>, user: Option<&Path>) -> Vec<PackFiles> {
+    let scan = |root: Option<&Path>, source| {
+        root.map(|dir| scan_root(dir, source).packs)
+            .unwrap_or_default()
+    };
+    pack_files_of(list_entries(
+        scan(official, CatalogOrigin::Official),
+        scan(user, CatalogOrigin::Mine),
+    ))
 }
 
 fn pack_files_of(entries: Vec<ListEntry>) -> Vec<PackFiles> {
@@ -701,70 +724,90 @@ mod tests {
                 arches.push(v.arch.clone());
             }
         }
-        assert!(count >= 3, "only {count} shipped LoRA packs");
+        assert!(count >= 1, "only {count} shipped LoRA packs");
+    }
 
-        // A file built on Flux.1 Dev is under its non-commercial license, one built on
-        // Krea 2 under Krea's revenue cap, whatever the LoRA's own permissions say.
-        use crate::blueprints::CommercialUse;
-        let use_of = |pack: &str, arch: &str| {
-            let m = read_manifest(&root.join(pack), pack).unwrap();
-            variant_for_arch(&m, arch)
-                .ok()
-                .and_then(|v| v.license.as_ref())
-                .map(|l| l.commercial_use)
+    #[test]
+    fn every_shipped_lora_pack_is_a_helper_for_a_shipped_blueprint_it_runs_on() {
+        // Official LoRA packs are only helpers: the LoRA picker lists Mine packs, and an
+        // Official pack is offered nowhere but the LoRA panel of the Blueprints it names.
+        // So each one names at least one, and each named Blueprint ships, takes LoRAs and
+        // has an arch one of the pack's files runs on.
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("content");
+        let packs = scan_root(&root.join("loras"), CatalogOrigin::Official);
+        assert!(packs.broken.is_empty(), "{:?}", packs.broken);
+        assert!(!packs.packs.is_empty());
+        for (_, m) in &packs.packs {
+            assert!(!m.helper_for.is_empty(), "{}: no \"helperFor\"", m.id);
+            for bp_id in &m.helper_for {
+                let dir = root.join("blueprints").join(bp_id);
+                let bp = crate::blueprints::read_manifest(&dir, bp_id)
+                    .unwrap_or_else(|e| panic!("{}: helperFor {bp_id}: {e}", m.id));
+                assert!(bp.capabilities.loras, "{}: {bp_id} takes no LoRAs", m.id);
+                variant_for_model(m, &bp.arch).unwrap_or_else(|e| panic!("{bp_id}: {e}"));
+            }
+        }
+    }
+
+    #[test]
+    fn the_retired_official_lora_packs_are_gone() {
+        // #299: the Official age slider, Cinematic Shot and Lenovo UltraReal packs were
+        // removed. Their downloads show in Storage as unused (see `model_uninstall`), and
+        // the Studio drops them from a saved stack (`frontend/lib/retired-loras.ts`).
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../content/loras");
+        for id in ["age-slider", "cinematic-shot", "lenovo-ultrareal"] {
+            assert!(!root.join(id).exists(), "{id} still ships");
+        }
+        // The helper that stays keeps its license (an Apache-2.0 file).
+        let m = read_manifest(&root.join("qwen-edit-lightning"), "qwen-edit-lightning").unwrap();
+        let license = variant_for_arch(&m, "qwen-image")
+            .ok()
+            .and_then(|v| v.license.as_ref())
+            .map(|l| l.commercial_use);
+        assert_eq!(license, Some(crate::blueprints::CommercialUse::Yes));
+    }
+
+    #[test]
+    fn only_official_packs_are_helpers() {
+        let root = crate::user_packs::tests::temp_root("lora-helper-for");
+        let (user, official) = (root.join("user"), root.join("official"));
+        let manifest = |id: &str| {
+            format!(
+                r#"{{"id":"{id}","name":"{id}","helperFor":["qwen-image-edit-2511"],
+                    "variants":[{{"arch":"qwen-image","filename":"{id}.safetensors"}}]}}"#
+            )
         };
-        for pack in ["age-slider", "cinematic-shot", "lenovo-ultrareal"] {
-            assert_eq!(
-                use_of(pack, "krea2"),
-                Some(CommercialUse::RevenueCap),
-                "{pack}"
-            );
-            assert_eq!(use_of(pack, "z-image"), Some(CommercialUse::Yes), "{pack}");
-        }
-        assert_eq!(use_of("cinematic-shot", "flux"), Some(CommercialUse::No));
-        assert_eq!(use_of("lenovo-ultrareal", "flux"), Some(CommercialUse::No));
-        assert_eq!(
-            use_of("lenovo-ultrareal", "flux2"),
-            Some(CommercialUse::Unclear)
+        write_pack(&official, "speed", &manifest("speed"));
+        write_pack(&user, "mine", &manifest("mine"));
+        let packs = list_packs(
+            scan_root(&official, CatalogOrigin::Official).packs,
+            scan_root(&user, CatalogOrigin::Mine).packs,
+            &InstalledModels::empty(&root),
         );
-        assert_eq!(use_of("cinematic-shot", "sdxl"), Some(CommercialUse::Yes));
-        assert_eq!(
-            use_of("qwen-edit-lightning", "qwen-image"),
-            Some(CommercialUse::Yes)
-        );
-
-        // Cinematic Shot's trigger word belongs to its Krea 2 file only.
-        let m = read_manifest(&root.join("cinematic-shot"), "cinematic-shot").unwrap();
-        assert!(m.trigger_words.is_empty());
-        let krea2 = variant_for_arch(&m, "krea2").unwrap();
-        assert_eq!(krea2.trigger_words, vec!["zy_cinematic"]);
-        for arch in ["z-image", "sdxl", "flux"] {
-            assert!(variant_for_arch(&m, arch).unwrap().trigger_words.is_empty());
-        }
-
-        // Lenovo UltraReal was trained on `l3n0v0` everywhere but its Krea 2 file.
-        let m = read_manifest(&root.join("lenovo-ultrareal"), "lenovo-ultrareal").unwrap();
-        assert!(m.trigger_words.is_empty());
-        for arch in ["z-image", "flux2", "flux"] {
-            assert_eq!(
-                variant_for_arch(&m, arch).unwrap().trigger_words,
-                vec!["l3n0v0"],
-                "{arch}"
-            );
-        }
-        assert!(variant_for_arch(&m, "krea2")
-            .unwrap()
-            .trigger_words
-            .is_empty());
+        let helper_for = |id: &str| {
+            packs
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| p.helper_for.clone())
+                .unwrap()
+        };
+        assert_eq!(helper_for("speed"), vec!["qwen-image-edit-2511"]);
+        // A Mine pack that copies the field is still an ordinary pick.
+        assert!(helper_for("mine").is_empty());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn qwen_edit_lightning_is_lightx2vs_4_step_lora_for_edit_2511() {
         // A Blueprint can't bundle a LoRA, so Qwen Image Edit 2511's 4-step option ships as
-        // this pack: the file the official template loads, on the qwen-image arch, and a
-        // description that says which model it is for and how to set it up.
+        // this helper pack, offered in that Blueprint's LoRA panel only: the file the
+        // official template loads, on the qwen-image arch, and a description that says how
+        // to set it up.
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../content/loras");
         let m = read_manifest(&root.join("qwen-edit-lightning"), "qwen-edit-lightning").unwrap();
+        assert_eq!(m.helper_for, vec!["qwen-image-edit-2511"]);
         assert_eq!(m.variants.len(), 1);
         let v = variant_for_arch(&m, "qwen-image").unwrap();
         assert_eq!(

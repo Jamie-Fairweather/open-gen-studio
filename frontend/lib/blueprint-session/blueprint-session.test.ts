@@ -12,7 +12,6 @@ vi.mock("@/lib/host", async () => {
 import { SETTING_SELECTED_BLUEPRINT } from "@/lib/setting-keys"
 import {
   defaultsFromBlueprintDetail,
-  filterSessionLoras,
   overlayControlValues,
   overlaySessionControls,
   parseImageSessionFields,
@@ -116,9 +115,6 @@ describe("image session parse/serialize", () => {
     expect(
       overlaySessionControls({ a: 1 }, { controlValues: { a: 9 } }, ["a"])
     ).toEqual({ a: 9 })
-    expect(
-      filterSessionLoras([{ id: "a", strength: 1 }], new Set(["a"]))
-    ).toEqual([{ id: "a", strength: 1 }])
     expect(resolveSessionUpscaleModelId("x", new Set(["x"]))).toBe("x")
     expect(
       resolveSessionUpscaleModelId("missing", new Set(["4x-nomos2-hq-dat2"]))

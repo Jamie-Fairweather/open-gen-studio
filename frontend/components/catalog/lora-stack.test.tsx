@@ -33,7 +33,7 @@ function pack(partial: Partial<LoraPack> = {}): LoraPack {
     id: "p1",
     name: "Style",
     description: "d",
-    source: "official",
+    source: "mine",
     triggerWords: [],
     defaultStrength: 1,
     strengthMin: 0,
@@ -53,6 +53,7 @@ function pack(partial: Partial<LoraPack> = {}): LoraPack {
     variantsReady: 1,
     variantCount: 1,
     thumbnailPath: null,
+    helperFor: [],
     ...partial,
   }
 }
@@ -74,7 +75,27 @@ describe("LoraStack", () => {
         onOpenLibrary={onOpen}
       />
     )
-    expect(screen.getByText(/No LoRA packs for this model family/)).toBeTruthy()
+    // None of the user's own: the picker (behind Add LoRA) says how to add one.
+    expect(
+      screen.getByText(/You haven't added a LoRA for this model family yet/)
+    ).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: /Add LoRA/i }))
+    expect(onOpen).toHaveBeenCalledTimes(1)
+
+    // An Official pack is never one of the user's own picks.
+    rerender(
+      <LoraStack
+        arch="flux"
+        packs={[pack({ source: "official" })]}
+        stack={[]}
+        onChange={onChange}
+        onInstallVariant={onInstall}
+        onOpenLibrary={onOpen}
+      />
+    )
+    expect(
+      screen.getByText(/You haven't added a LoRA for this model family yet/)
+    ).toBeTruthy()
 
     rerender(
       <LoraStack
@@ -236,7 +257,7 @@ describe("LoraStack", () => {
         onOpenLibrary={vi.fn()}
       />
     )
-    expect(screen.queryByText(/No LoRA packs/)).toBeNull()
+    expect(screen.queryByText(/You haven't added a LoRA/)).toBeNull()
     await user.click(screen.getByRole("button", { name: /^Install$/i }))
     expect(onInstall).toHaveBeenCalledWith("p1", "sdxl")
 
@@ -273,8 +294,79 @@ describe("LoraStack", () => {
     )
     expect(
       screen.getByText(
-        /Not used with SDXL: Style, Grain, gone\. They have no version for this model\./
+        /Not used with SDXL: Style, Grain, gone\. They aren't made for this model\./
       )
     ).toBeTruthy()
+  })
+
+  it("offers the Blueprint's helper LoRAs with their own Add row", async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    const lightning = pack({
+      id: "qwen-edit-lightning",
+      name: "Qwen Image Edit Lightning",
+      description: "Edits in 4 steps. Set Steps to 4 and CFG to 1.",
+      source: "official",
+      defaultStrength: 1,
+      helperFor: ["qwen-image-edit-2511"],
+      arches: ["qwen-image"],
+      variants: [
+        {
+          arch: "qwen-image",
+          filename: "lightning.safetensors",
+          path: "loras",
+          url: "u",
+          ready: false,
+          triggerWords: [],
+          license: {
+            name: "Apache-2.0",
+            url: "https://example.com/license",
+            commercialUse: "yes",
+            terms: "Free for any use.",
+          },
+        },
+      ],
+    })
+    const { rerender } = render(
+      <LoraStack
+        arch="qwen-image"
+        packs={[lightning]}
+        stack={[]}
+        helpers={[lightning]}
+        onChange={onChange}
+        onInstallVariant={vi.fn()}
+        onOpenLibrary={vi.fn()}
+      />
+    )
+    expect(screen.getByText(/Set Steps to 4 and CFG to 1/)).toBeTruthy()
+    // An Official file: its license, as on every Official row.
+    expect(screen.getByText(/Free for any use/)).toBeTruthy()
+    // The helper isn't one of the user's own LoRAs.
+    expect(
+      screen.getByText(/You haven't added a LoRA for this model family yet/)
+    ).toBeTruthy()
+    await user.click(
+      screen.getByRole("button", { name: "Add Qwen Image Edit Lightning" })
+    )
+    expect(onChange).toHaveBeenCalledWith([
+      { id: "qwen-edit-lightning", strength: 1 },
+    ])
+
+    // On the stack, it's an ordinary row and its Add row goes.
+    rerender(
+      <LoraStack
+        arch="qwen-image"
+        packs={[lightning]}
+        stack={[{ id: "qwen-edit-lightning", strength: 1 }]}
+        helpers={[lightning]}
+        onChange={onChange}
+        onInstallVariant={vi.fn()}
+        onOpenLibrary={vi.fn()}
+      />
+    )
+    expect(
+      screen.queryByRole("button", { name: "Add Qwen Image Edit Lightning" })
+    ).toBeNull()
+    expect(screen.getByText("Needs download")).toBeTruthy()
   })
 })

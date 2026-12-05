@@ -5,7 +5,6 @@ export { defaultsFromBlueprintDetail } from "./defaults"
 export {
   overlayControlValues,
   overlaySessionControls,
-  filterSessionLoras,
   resolveSessionUpscaleModelId,
 } from "./overlay"
 export {

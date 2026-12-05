@@ -1,4 +1,4 @@
-//! LoRA pack types (official + user).
+//! LoRA pack types (Official helpers + user).
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -53,6 +53,12 @@ pub(crate) struct LoraManifestFile {
     pub strength_max: f64,
     #[serde(default)]
     pub variants: Vec<LoraVariant>,
+    /// Official only: the Official Blueprint ids this helper LoRA powers. Official LoRA
+    /// packs are helpers a Blueprint offers in its own LoRA panel (Qwen Image Edit's
+    /// Lightning 4-step LoRA), never packs picked from the LoRA list, and they only run on
+    /// the Blueprints named here. Ignored when a Mine pack has one.
+    #[serde(default)]
+    pub helper_for: Vec<String>,
 }
 
 impl LoraManifestFile {
@@ -103,8 +109,9 @@ pub struct LoraVariantInfo {
     /// This variant's own trigger words, exactly as stored (so an edit saves them back
     /// unchanged). Empty means the pack's `triggerWords` apply to this arch.
     pub trigger_words: Vec<String>,
-    /// This file's license, as the LoRA picker shows it. Official packs only: always null
-    /// for a Mine pack, even one whose manifest has a `license`.
+    /// This file's license, shown on a helper LoRA's row in its Blueprint's LoRA panel.
+    /// Official packs only: always null for a Mine pack, even one whose manifest has a
+    /// `license`.
     pub license: Option<ModelLicense>,
 }
 
@@ -130,6 +137,10 @@ pub struct LoraPack {
     /// Absolute path to pack `thumbnail.*` when present.
     #[serde(default)]
     pub thumbnail_path: Option<String>,
+    /// Official Blueprint ids this helper LoRA is offered on (its manifest's `helperFor`).
+    /// Official packs only: always empty for a Mine pack. The LoRA picker lists Mine packs
+    /// only; a helper shows in the LoRA panel of the Blueprints named here.
+    pub helper_for: Vec<String>,
 }
 
 /// A LoRA pack folder the library leaves out because its manifest can't be used.

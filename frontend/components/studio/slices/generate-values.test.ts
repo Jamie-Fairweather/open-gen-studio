@@ -10,7 +10,7 @@ const packs: LoraPack[] = [
     id: "p1",
     name: "P",
     description: "",
-    source: "official",
+    source: "mine",
     triggerWords: [],
     defaultStrength: null,
     strengthMin: null,
@@ -29,6 +29,7 @@ const packs: LoraPack[] = [
     ],
     variantsReady: 1,
     variantCount: 1,
+    helperFor: [],
     thumbnailPath: null,
   },
 ]

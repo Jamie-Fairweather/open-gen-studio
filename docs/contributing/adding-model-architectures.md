@@ -194,7 +194,7 @@ Update the supported-`arch` table in [`content/blueprints/README.md`](../../cont
 
 ## 5. LoRA support
 
-LoRAs are a **shared library**, not blueprint `models[]`. Generate resolves the stack with `resolve_stack_for_generate(…, &manifest.arch, …)` and the compiler inserts `LoraLoader` nodes via `finish_recipe` / `finish_with_loras`.
+LoRAs are a **shared library**, not blueprint `models[]`. Generate resolves the stack with `resolve_stack_for_generate(…, StackTarget::of(&manifest, source), …)` (an Official helper LoRA only on the Blueprints its `helperFor` names) and the compiler inserts `LoraLoader` nodes via `finish_recipe` / `finish_with_loras`.
 
 A model loads a pack's variant for its own arch, else one of its LoRA family (`lora_family` in the profile; `variant_for_model` in Rust, `loraVariantFor` in TypeScript). Pony and Illustrious are in the SDXL family, so an `sdxl` LoRA runs on them. Stacked LoRAs with no variant for the family are left out of the generate, and the LoRA panel names them.
 
@@ -203,7 +203,7 @@ A model loads a pack's variant for its own arch, else one of its LoRA family (`l
 | Compiler                  | Call `finish_recipe` with correct model/clip consumers                                                                  |
 | `profile.rs`              | `lora_family`: the arch itself, unless it loads another arch's LoRAs                                                    |
 | `content/loras/README.md` | Document the new `arch`                                                                                                 |
-| Official / user packs     | Optional: `{ "arch": "your-arch", "filename", "path", "url" }` variant (plus `triggerWords` when that file has its own) |
+| Helper / user packs       | Optional: `{ "arch": "your-arch", "filename", "path", "url" }` variant (plus `triggerWords` when that file has its own) |
 
 Enable `capabilities.loras: true` on recipes that should show the LoRA stack.
 
@@ -248,7 +248,7 @@ Keep README / PLAN tables in sync. No database migration - recipes and LoRA pack
 | Finish / LoRA / upscale | `recipe/upscale_tail.rs`, `recipe/lora.rs`                                                                            |
 | Controls / values       | `recipe/controls.rs`, `recipe/values.rs`                                                                              |
 | Official recipes        | `content/blueprints/<id>/manifest.json`                                                                               |
-| LoRA packs              | `content/loras/<pack>/manifest.json`                                                                                  |
+| Helper LoRA packs       | `content/loras/<pack>/manifest.json` (`helperFor` names their Blueprints)                                             |
 | Prompt Tools            | `frontend/lib/prompt-tools.ts`, `prompt_tools/types.rs`, `prompts.rs`                                                 |
 | USDU defaults UI        | `frontend/lib/host/upscale.ts`, `frontend/components/workspace/refine-controls.tsx`                                   |
 | IPC standards           | [`coding-standards.md`](./coding-standards.md)                                                                        |

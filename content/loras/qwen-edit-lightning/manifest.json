@@ -6,6 +6,7 @@
   "defaultStrength": 1,
   "strengthMin": 0,
   "strengthMax": 2,
+  "helperFor": ["qwen-image-edit-2511"],
   "variants": [
     {
       "arch": "qwen-image",

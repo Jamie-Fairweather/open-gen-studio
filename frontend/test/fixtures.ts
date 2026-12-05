@@ -156,6 +156,7 @@ export function makeLoraPack(partial: Partial<LoraPack> = {}): LoraPack {
     variantsReady: 0,
     variantCount: 0,
     thumbnailPath: null,
+    helperFor: [],
     ...partial,
   }
 }

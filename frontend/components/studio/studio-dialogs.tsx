@@ -31,6 +31,7 @@ import {
   selectUpscaleBusyIds,
 } from "@/components/studio/selectors"
 import { useStudioSelector, useStudioStore } from "@/components/studio/store"
+import { pushStudioPath } from "@/components/studio/studio-router"
 import {
   bytesToGb,
   needsFirstRun,
@@ -140,6 +141,7 @@ export function StudioDialogs() {
           if (!isRecipeArch(arch)) return
           lora.beginLoraUninstall(id, arch).catch(() => {})
         }}
+        onOpenCreator={() => pushStudioPath("/creator?mode=lora")}
       />
 
       <ModelsLibraryDialog

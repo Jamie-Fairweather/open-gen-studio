@@ -1,7 +1,7 @@
 //! User LoRA CRUD and generate-time stack resolution.
 
 use crate::blueprints::UninstallSummary;
-use crate::ipc::LorasUpdated;
+use crate::ipc::{CatalogOrigin, LorasUpdated};
 use crate::model_assets::InstalledModels;
 use crate::providers::{self, ResolvedModelUrl};
 use crate::recipe::RecipeArch;
@@ -254,12 +254,33 @@ pub fn clear_user_lora_thumbnail(app: &AppHandle, id: &str) -> Result<(), String
     Ok(())
 }
 
+/// The Blueprint a LoRA stack runs on.
+#[derive(Debug, Clone, Copy)]
+pub struct StackTarget<'a> {
+    /// The Blueprint's arch: each LoRA loads its file for it.
+    pub arch: &'a str,
+    /// The Blueprint's id when it is an Official Blueprint, else `None`. An Official LoRA
+    /// pack is a helper that only runs on the Official Blueprints its `helperFor` names.
+    pub official_blueprint: Option<&'a str>,
+}
+
+impl<'a> StackTarget<'a> {
+    /// The target for the Blueprint `manifest`, found on the `source` side.
+    pub(crate) fn of(manifest: &'a crate::blueprints::ManifestFile, source: CatalogOrigin) -> Self {
+        Self {
+            arch: &manifest.arch,
+            official_blueprint: (source == CatalogOrigin::Official).then_some(manifest.id.as_str()),
+        }
+    }
+}
+
 /// Resolve User Mode `loras: [{id, strength}]` into compiler input
 /// `[{id, filename, strength}]` (id kept for gallery reuse).
-/// Errors if a pack/variant is missing or the file is not on disk.
+/// Errors if a pack/variant is missing, the file is not on disk, or an Official helper LoRA
+/// is sent to a Blueprint it isn't a helper for.
 pub fn resolve_stack_for_generate(
     app: &AppHandle,
-    arch: &str,
+    target: StackTarget<'_>,
     values: &mut HashMap<String, Value>,
 ) -> Result<(), String> {
     let Some(arr) = values.get("loras").cloned() else {
@@ -274,19 +295,19 @@ pub fn resolve_stack_for_generate(
     }
 
     let installed = InstalledModels::load(app)?;
-    let resolved = resolve_stack(items, arch, &installed, |id| {
-        load_manifest(app, id).map(|(_dir, manifest, _source)| manifest)
+    let resolved = resolve_stack(items, target.arch, &installed, |id| {
+        load_for_stack(app, id, target)
     })?;
     values.insert("loras".into(), Value::Array(resolved));
     Ok(())
 }
 
-/// Error unless every LoRA in `values.loras` has its `arch` file installed (the same rules
-/// as [`resolve_stack_for_generate`]), so a generate that would fail is refused when it is
-/// queued instead of after waiting its turn.
+/// Error unless every LoRA in `values.loras` has its file for `target` installed (the same
+/// rules as [`resolve_stack_for_generate`]), so a generate that would fail is refused when
+/// it is queued instead of after waiting its turn.
 pub fn check_stack_for_generate(
     app: &AppHandle,
-    arch: &str,
+    target: StackTarget<'_>,
     values: &HashMap<String, Value>,
 ) -> Result<(), String> {
     let Some(items) = values
@@ -297,10 +318,41 @@ pub fn check_stack_for_generate(
         return Ok(());
     };
     let installed = InstalledModels::load(app)?;
-    resolve_stack(items, arch, &installed, |id| {
-        load_manifest(app, id).map(|(_dir, manifest, _source)| manifest)
+    resolve_stack(items, target.arch, &installed, |id| {
+        load_for_stack(app, id, target)
     })
     .map(|_| ())
+}
+
+/// The manifest of pack `id` for a stack on `target` (see [`check_helper`]).
+fn load_for_stack(
+    app: &AppHandle,
+    id: &str,
+    target: StackTarget<'_>,
+) -> Result<LoraManifestFile, String> {
+    let (_dir, manifest, source) = load_manifest(app, id)?;
+    check_helper(&manifest, source, target.official_blueprint)?;
+    Ok(manifest)
+}
+
+/// Errors when an Official LoRA pack runs on a Blueprint it isn't a helper for: Official
+/// packs only power the feature of the Official Blueprints their `helperFor` names (Qwen
+/// Image Edit's 4-step Lightning). The user's own packs run on any Blueprint of their arch.
+fn check_helper(
+    manifest: &LoraManifestFile,
+    source: CatalogOrigin,
+    official_blueprint: Option<&str>,
+) -> Result<(), String> {
+    if source == CatalogOrigin::Mine
+        || official_blueprint.is_some_and(|bp| manifest.helper_for.iter().any(|h| h == bp))
+    {
+        return Ok(());
+    }
+    Err(format!(
+        "{} only works with the Blueprint it comes with ({}) - remove it from the LoRAs",
+        manifest.name,
+        manifest.helper_for.join(", ")
+    ))
 }
 
 /// Resolve each stack entry by its pack `id` to the file of the pack's variant that runs
@@ -803,18 +855,45 @@ mod tests {
     }
 
     #[test]
+    fn official_loras_only_run_on_the_blueprints_they_are_helpers_for() {
+        let helper: LoraManifestFile = serde_json::from_value(json!({
+            "id": "qwen-edit-lightning",
+            "name": "Qwen Image Edit Lightning",
+            "helperFor": ["qwen-image-edit-2511"],
+            "variants": [{ "arch": "qwen-image", "filename": "lightning.safetensors" }],
+        }))
+        .unwrap();
+        let official = CatalogOrigin::Official;
+        assert!(check_helper(&helper, official, Some("qwen-image-edit-2511")).is_ok());
+        // Same arch, but not the Blueprint it powers.
+        let err = check_helper(&helper, official, Some("qwen-image-2512")).unwrap_err();
+        assert!(
+            err.contains("Qwen Image Edit Lightning only works with the Blueprint it comes with (qwen-image-edit-2511)"),
+            "{err}"
+        );
+        // A Mine Blueprint is never an Official one, even with the same id.
+        assert!(check_helper(&helper, official, None).is_err());
+        // An Official pack that names no Blueprint runs nowhere.
+        let orphan = flux_pack("old", "old.ckpt");
+        assert!(check_helper(&orphan, official, Some("flux-dev")).is_err());
+        // The user's own packs run anywhere, whatever their manifest says.
+        assert!(check_helper(&helper, CatalogOrigin::Mine, None).is_ok());
+        assert!(check_helper(&orphan, CatalogOrigin::Mine, Some("flux-dev")).is_ok());
+    }
+
+    #[test]
     fn stack_strength_stays_inside_the_pack_range() {
         let root = temp_root("lora-strength");
         fs::create_dir_all(root.join("loras")).unwrap();
-        fs::write(root.join("loras").join("age.ckpt"), b"weights").unwrap();
+        fs::write(root.join("loras").join("slider.ckpt"), b"weights").unwrap();
         let pack = |min: f64, max: f64| -> LoraManifestFile {
             serde_json::from_value(json!({
-                "id": "age",
-                "name": "Age",
+                "id": "slider",
+                "name": "Slider",
                 "defaultStrength": 0.25,
                 "strengthMin": min,
                 "strengthMax": max,
-                "variants": [{ "arch": "flux", "filename": "age.ckpt" }],
+                "variants": [{ "arch": "flux", "filename": "slider.ckpt" }],
             }))
             .unwrap()
         };
@@ -826,28 +905,28 @@ mod tests {
         };
 
         assert_eq!(
-            strength(json!({ "id": "age", "strength": 50 }), -3.0, 10.0),
+            strength(json!({ "id": "slider", "strength": 50 }), -3.0, 10.0),
             Ok(json!(10.0))
         );
         assert_eq!(
-            strength(json!({ "id": "age", "strength": -9.5 }), -3.0, 10.0),
+            strength(json!({ "id": "slider", "strength": -9.5 }), -3.0, 10.0),
             Ok(json!(-3.0))
         );
         assert_eq!(
-            strength(json!({ "id": "age", "strength": -1.5 }), -3.0, 10.0),
+            strength(json!({ "id": "slider", "strength": -1.5 }), -3.0, 10.0),
             Ok(json!(-1.5))
         );
         // No strength sent: the pack's default, not a blanket 1.0.
         assert_eq!(
-            strength(json!({ "id": "age" }), -3.0, 10.0),
+            strength(json!({ "id": "slider" }), -3.0, 10.0),
             Ok(json!(0.25))
         );
         assert_eq!(
-            strength(json!({ "id": "age", "strength": "x" }), 0.5, 2.0),
+            strength(json!({ "id": "slider", "strength": "x" }), 0.5, 2.0),
             Ok(json!(0.5))
         );
         // A pack with no valid strength is an error, not a panic in `clamp`.
-        let err = strength(json!({ "id": "age", "strength": 1 }), 2.0, 1.0).unwrap_err();
+        let err = strength(json!({ "id": "slider", "strength": 1 }), 2.0, 1.0).unwrap_err();
         assert!(
             err.contains("strengthMin (2) must not be above strengthMax (1)"),
             "{err}"

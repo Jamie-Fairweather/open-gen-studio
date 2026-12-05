@@ -187,7 +187,8 @@ pub fn check_before_queue(
     crate::recipe::check_values(&manifest, values)?;
     check_lora_support(manifest.capabilities.loras, values)?;
     if manifest.capabilities.loras {
-        crate::loras::check_stack_for_generate(app, &manifest.arch, values)?;
+        let target = crate::loras::StackTarget::of(&manifest, source);
+        crate::loras::check_stack_for_generate(app, target, values)?;
     }
     crate::upscale::check_installed(app, values)
 }
@@ -286,7 +287,8 @@ pub fn run_generate(
     safety::check_prompt(source, &values)?;
     check_lora_support(manifest.capabilities.loras, &values)?;
     if manifest.capabilities.loras {
-        crate::loras::resolve_stack_for_generate(app, &manifest.arch, &mut values)?;
+        let target = crate::loras::StackTarget::of(&manifest, source);
+        crate::loras::resolve_stack_for_generate(app, target, &mut values)?;
     }
     // Decided (and on first use installed) before any GPU work, so a missing classifier
     // never leaves finished images waiting.

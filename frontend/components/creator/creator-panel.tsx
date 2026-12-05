@@ -52,7 +52,8 @@ import { notifyHostError } from "@/lib/host-error"
 import { notifySuccess } from "@/lib/notify"
 import { cn } from "@/lib/utils"
 
-type CreatorMode = "blueprint" | "lora"
+/** Which list the Creator shows: the user's Blueprints or their LoRA packs. */
+export type CreatorMode = "blueprint" | "lora"
 type CreatorView = "list" | "editor"
 
 const LIST_MAX = "max-w-5xl"
@@ -65,6 +66,8 @@ type CreatorPanelProps = {
   onBlueprintsChanged: () => void
   editBlueprintId?: string | null
   onEditCleared?: () => void
+  /** List to open on: Blueprints (default), or LoRAs (the LoRA picker's "Add a LoRA"). */
+  initialMode?: CreatorMode
 }
 
 /**
@@ -75,8 +78,11 @@ export function CreatorPanel({
   onBlueprintsChanged,
   editBlueprintId = null,
   onEditCleared,
+  initialMode = "blueprint",
 }: CreatorPanelProps) {
-  const [mode, setMode] = useState<CreatorMode>("blueprint")
+  const [mode, setMode] = useState<CreatorMode>(
+    editBlueprintId ? "blueprint" : initialMode
+  )
   const [view, setView] = useState<CreatorView>(() =>
     editBlueprintId ? "editor" : "list"
   )

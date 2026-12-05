@@ -8,7 +8,7 @@ import type {
 import { blueprintSession } from "@/lib/blueprint-session/state"
 import type { DetailLoad } from "@/components/studio/slices/catalog"
 import type { StudioSessionV1 } from "@/components/studio/slices/session-persist"
-import { makeBlueprint } from "@/test/fixtures"
+import { makeBlueprint, makeLoraPack } from "@/test/fixtures"
 
 // The size setters write through, as the store's do: the size fallbacks read it back.
 const setAspectId = vi.fn((next: string) => {
@@ -144,6 +144,7 @@ beforeEach(() => {
   state.blueprints = []
   state.studioTab = "image"
   state.controlValues = {}
+  state.loraPacks = []
   state.startupHydrated = false
   blueprintSession.preferredBlueprintId = null
   blueprintSession.pendingRecipe = null
@@ -249,15 +250,18 @@ describe("applyLoadedBlueprintDetail", () => {
         width: 768,
         height: 768,
         upscale: { modelId: "m", usdu: false },
-        loras: [{ id: "missing", strength: 0.5 }],
+        loras: [
+          { id: "kept", strength: 0.5 },
+          { id: "cinematic-shot", strength: 1 },
+        ],
       },
     }
+    state.loraPacks = [makeLoraPack({ id: "kept" })]
     applyLoadedBlueprintDetail(detail())
     expect(setPrompt).toHaveBeenCalledWith("reuse me")
     expect(setUpscaleEnabled).toHaveBeenCalledWith(true)
-    expect(setLoraStack).toHaveBeenCalledWith([
-      { id: "missing", strength: 0.5 },
-    ])
+    // A LoRA whose pack is gone (an update retired it) is left out of the stack.
+    expect(setLoraStack).toHaveBeenCalledWith([{ id: "kept", strength: 0.5 }])
 
     const session: StudioSessionV1 = {
       v: 1,

@@ -6,6 +6,7 @@ import {
   type ControlType,
 } from "@/lib/controlnet"
 import type { GalleryRecipe, LoraPack } from "@/lib/host"
+import { goneLoraName } from "@/lib/retired-loras"
 import { labelledLayoutBoxes, layoutBoxesOf } from "@/lib/layout"
 import { formatStyleStrength, styleStrengthOf } from "@/lib/style-reference"
 import {
@@ -116,7 +117,8 @@ function lorasOf(raw: unknown, packs: readonly LoraPack[]): ImageInfoLora[] {
       : filename
         ? packs.find((p) => p.variants.some((v) => v.filename === filename))
         : undefined
-    const name = pack?.name ?? id ?? filename
+    // A pack an update retired keeps its old name (`goneLoraName`).
+    const name = pack?.name ?? (id ? goneLoraName(id) : filename)
     if (name) out.push({ name, strength })
   }
   return out

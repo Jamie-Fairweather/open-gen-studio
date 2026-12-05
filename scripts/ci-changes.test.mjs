@@ -9,17 +9,59 @@ import {
   formatDecision,
   globToRegExp,
   groupsFor,
+  packageJsonGroups,
 } from "./ci-changes.mjs"
 
 const BASE = "0123456789abcdef0123456789abcdef01234567"
 
-/** A fake git whose base is in HEAD's history and whose diff is `files`. */
-function fakeGit(files, { hasCommit = true, isAncestor = true } = {}) {
+/**
+ * A fake git whose base is in HEAD's history and whose diff is `files`; `packageJson`
+ * is `package.json` before and after (missing on both sides by default).
+ */
+function fakeGit(
+  files,
+  {
+    hasCommit = true,
+    isAncestor = true,
+    packageJson = { before: null, after: null },
+  } = {}
+) {
   return {
     hasCommit: () => hasCommit,
     isAncestor: () => isAncestor,
     changedFiles: () => files,
+    fileChange: (_sha, path) => {
+      if (path !== "package.json") throw new Error(`unexpected read of ${path}`)
+      return packageJson
+    },
   }
+}
+
+/** A `package.json` text like the real one, with `change` applied on top. */
+function packageJson(change = {}) {
+  return JSON.stringify(
+    {
+      name: "open-gen-studio",
+      version: "0.2.2",
+      scripts: { test: "vitest run", "test:rust": "bun scripts/test-rust.mjs" },
+      dependencies: { next: "16.2.6", react: "19.2.4" },
+      devDependencies: {
+        prettier: "^3.8.1",
+        "prettier-plugin-tailwindcss": "^0.7.2",
+        vitest: "^4.1.10",
+      },
+      ...change,
+    },
+    null,
+    2
+  )
+}
+
+/** `package.json` with these devDependencies changed or added. */
+function withDevDependencies(bump) {
+  return packageJson({
+    devDependencies: { ...JSON.parse(packageJson()).devDependencies, ...bump },
+  })
 }
 
 /** What a pull request changing `files` runs. */
@@ -35,6 +77,7 @@ function pr(files, git = fakeGit(files)) {
 
 const NOTHING = { rust: false, frontend: false, ipc: false }
 const EVERYTHING = { rust: true, frontend: true, ipc: true }
+const EVERYTHING_GROUPS = ["rust", "frontend", "ipc"]
 
 describe("globToRegExp", () => {
   it.each([
@@ -158,7 +201,6 @@ describe("decide on a pull request", () => {
   })
 
   it.each([
-    ["package.json"],
     [".github/workflows/ci.yml"],
     ["scripts/ci-changes.mjs"],
     ["scripts/ci-changes.test.mjs"],
@@ -190,6 +232,98 @@ describe("decide on a pull request", () => {
     expect(
       pr(["README.md"], fakeGit(["README.md"], { hasCommit: false }))
     ).toEqual(EVERYTHING)
+  })
+})
+
+describe("packageJsonGroups", () => {
+  const before = packageJson()
+
+  it("runs only the frontend for a dependency bump", () => {
+    const after = packageJson({
+      dependencies: { next: "16.3.0", react: "19.2.4" },
+    })
+    expect(packageJsonGroups(before, after)).toEqual(["frontend"])
+    expect(
+      packageJsonGroups(before, withDevDependencies({ vitest: "^5.0.0" }))
+    ).toEqual(["frontend"])
+  })
+
+  it("runs everything when the scripts change", () => {
+    const after = packageJson({ scripts: { test: "vitest run --bail 1" } })
+    expect(packageJsonGroups(before, after)).toEqual(EVERYTHING_GROUPS)
+  })
+
+  it.each([
+    ["Prettier", { prettier: "^3.9.0" }],
+    ["a Prettier plugin", { "prettier-plugin-tailwindcss": "^0.8.0" }],
+    ["a new Prettier plugin", { "@acme/prettier-plugin-x": "^1.0.0" }],
+  ])("adds ipc:check when %s changes", (_what, bump) => {
+    expect(packageJsonGroups(before, withDevDependencies(bump))).toEqual([
+      "frontend",
+      "ipc",
+    ])
+  })
+
+  it("adds ipc:check when a Prettier override appears", () => {
+    const after = packageJson({ overrides: { prettier: "3.9.0" } })
+    expect(packageJsonGroups(before, after)).toEqual(["frontend", "ipc"])
+  })
+
+  it("runs everything when either side is missing or not JSON", () => {
+    for (const [a, b] of [
+      [null, before],
+      [before, null],
+      ["{ not json", before],
+      [before, "null"],
+    ]) {
+      expect(packageJsonGroups(a, b)).toEqual(EVERYTHING_GROUPS)
+    }
+  })
+})
+
+describe("decide on a pull request that changes package.json", () => {
+  /** What a PR changing `files`, with `package.json` going to `after`, runs. */
+  const prWith = (files, after) =>
+    pr(files, fakeGit(files, { packageJson: { before: packageJson(), after } }))
+
+  it("runs only the frontend for a dependency-only bump", () => {
+    expect(
+      prWith(
+        ["package.json", "bun.lock"],
+        withDevDependencies({ vitest: "^5.0.0" })
+      )
+    ).toEqual({ rust: false, frontend: true, ipc: false })
+  })
+
+  it("runs ipc:check (in the Rust job) for a Prettier bump", () => {
+    expect(
+      prWith(
+        ["package.json", "bun.lock"],
+        withDevDependencies({ prettier: "^3.9.0" })
+      )
+    ).toEqual({ rust: false, frontend: true, ipc: true })
+  })
+
+  it("runs everything for a scripts edit", () => {
+    expect(
+      prWith(["package.json"], packageJson({ scripts: { test: "vitest" } }))
+    ).toEqual(EVERYTHING)
+  })
+
+  it("keeps what the other files turn on", () => {
+    const after = packageJson({ version: "0.2.3" })
+    expect(prWith(["package.json", "backend/src/lib.rs"], after)).toEqual(
+      EVERYTHING
+    )
+    expect(prWith(["package.json", "backend/build.rs"], after)).toEqual({
+      rust: true,
+      frontend: true,
+      ipc: false,
+    })
+  })
+
+  it("runs everything when package.json can't be read", () => {
+    expect(pr(["package.json"])).toEqual(EVERYTHING)
   })
 })
 
@@ -321,6 +455,46 @@ describe("the CLI on a real git history", () => {
     git("switch", "-q", "feature")
     expect(run(orphan)).toContain("rust=true\nfrontend=true\nipc=true")
     // About 25 git and node processes: slow on Windows runners.
+  }, 60_000)
+
+  it("compares package.json where the branch left its base with HEAD's", () => {
+    const repo = mkdtempSync(join(tmpdir(), "ogs-ci-changes-"))
+    temps.push(repo)
+    const env = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Test",
+      GIT_AUTHOR_EMAIL: "test@example.invalid",
+      GIT_COMMITTER_NAME: "Test",
+      GIT_COMMITTER_EMAIL: "test@example.invalid",
+      GIT_CONFIG_NOSYSTEM: "1",
+    }
+    const git = (...args) =>
+      execFileSync("git", ["-c", "commit.gpgsign=false", ...args], {
+        cwd: repo,
+        env,
+        encoding: "utf8",
+      }).trim()
+    const commit = (text, message) => {
+      writeFileSync(join(repo, "package.json"), text)
+      git("add", "package.json")
+      git("commit", "-q", "-m", message)
+      return git("rev-parse", "HEAD")
+    }
+    const run = (base) =>
+      execFileSync(
+        process.execPath,
+        [SCRIPT, "--event", "pull_request", "--base", base],
+        { cwd: repo, env, encoding: "utf8" }
+      )
+
+    git("init", "-q", "-b", "dev")
+    const base = commit(packageJson(), "chore: start")
+    git("switch", "-q", "-c", "deps")
+    commit(withDevDependencies({ vitest: "^5.0.0" }), "chore(deps): bump")
+    expect(run(base)).toContain("rust=false\nfrontend=true\nipc=false")
+    commit(packageJson({ scripts: { test: "vitest" } }), "chore: a script")
+    expect(run(base)).toContain("rust=true\nfrontend=true\nipc=true")
+    // About 15 git and node processes: slow on Windows runners.
   }, 60_000)
 
   it("prints its usage without an event", () => {

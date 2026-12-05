@@ -85,7 +85,12 @@ export function CatalogCardPicture({
       </span>
       {children}
       {badges ? (
-        <span className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap gap-1.5 p-2">
+        // A dark fade behind the badges, sized to them (one row or two) and fading out above,
+        // so they read on a bright thumbnail without darkening the rest of the picture.
+        <span
+          data-slot="catalog-card-badges"
+          className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap gap-1.5 bg-linear-to-t from-background/85 via-background/45 to-transparent p-2 pt-10"
+        >
           {badges}
         </span>
       ) : null}

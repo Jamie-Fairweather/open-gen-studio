@@ -1,14 +1,8 @@
 {
-  "id": "sd35-large",
-  "name": "SD 3.5 Large",
+  "id": "mine-sd35-large",
+  "name": "My SD 3.5 Large",
   "category": "image",
   "description": "Stability AI's SD 3.5 Large. Strong at matching what you describe - a solid all-rounder for detailed images.",
-  "license": {
-    "name": "Stability AI Community License",
-    "url": "https://stability.ai/community-license-agreement",
-    "commercialUse": "revenueCap",
-    "terms": "Free commercial use under US$1M revenue a year, after registering with Stability AI."
-  },
   "runtime": "comfyui",
   "minimumVramGb": 12,
   "flowType": "txt2img",
@@ -33,13 +27,7 @@
       "filename": "sd3.5_large.safetensors",
       "path": "checkpoints",
       "url": "https://huggingface.co/stabilityai/stable-diffusion-3.5-large/resolve/ceddf0a7fdf2064ea28e2213e3b84e4afa170a0f/sd3.5_large.safetensors",
-      "sha256": "ffef7a279d9134626e6ce0d494fba84fc1c7e720b3c7df2d19a09dc3796d8f93",
-      "acceptance": {
-        "hfPage": "https://huggingface.co/stabilityai/stable-diffusion-3.5-large",
-        "checkRepo": "stabilityai/stable-diffusion-3.5-large",
-        "checkRevision": "ceddf0a7fdf2064ea28e2213e3b84e4afa170a0f",
-        "checkFile": "model_index.json"
-      }
+      "sha256": "ffef7a279d9134626e6ce0d494fba84fc1c7e720b3c7df2d19a09dc3796d8f93"
     },
     {
       "role": "clip_l",
@@ -53,13 +41,7 @@
       "filename": "clip_g.safetensors",
       "path": "text_encoders",
       "url": "https://huggingface.co/stabilityai/stable-diffusion-3.5-large/resolve/ceddf0a7fdf2064ea28e2213e3b84e4afa170a0f/text_encoders/clip_g.safetensors",
-      "sha256": "ec310df2af79c318e24d20511b601a591ca8cd4f1fce1d8dff822a356bcdb1f4",
-      "acceptance": {
-        "hfPage": "https://huggingface.co/stabilityai/stable-diffusion-3.5-large",
-        "checkRepo": "stabilityai/stable-diffusion-3.5-large",
-        "checkRevision": "ceddf0a7fdf2064ea28e2213e3b84e4afa170a0f",
-        "checkFile": "model_index.json"
-      }
+      "sha256": "ec310df2af79c318e24d20511b601a591ca8cd4f1fce1d8dff822a356bcdb1f4"
     },
     {
       "role": "t5",

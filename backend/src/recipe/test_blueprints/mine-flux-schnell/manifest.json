@@ -1,14 +1,8 @@
 {
-  "id": "flux-schnell",
-  "name": "Flux.1 Schnell",
+  "id": "mine-flux-schnell",
+  "name": "My Flux.1 Schnell",
   "category": "image",
   "description": "The fast Flux. Good images in about four steps - pick this when you want speed over maximum detail.",
-  "license": {
-    "name": "Apache-2.0",
-    "url": "https://www.apache.org/licenses/LICENSE-2.0",
-    "commercialUse": "yes",
-    "terms": "Free for any use, including commercial."
-  },
   "runtime": "comfyui",
   "minimumVramGb": 12,
   "flowType": "txt2img",
@@ -34,13 +28,7 @@
       "filename": "flux1-schnell.safetensors",
       "path": "diffusion_models",
       "url": "https://huggingface.co/black-forest-labs/FLUX.1-schnell/resolve/169573f54945f633efbe126a40a5676b4228363c/flux1-schnell.safetensors",
-      "sha256": "9403429e0052277ac2a87ad800adece5481eecefd9ed334e1f348723621d2a0a",
-      "acceptance": {
-        "hfPage": "https://huggingface.co/black-forest-labs/FLUX.1-schnell",
-        "checkRepo": "black-forest-labs/FLUX.1-schnell",
-        "checkRevision": "169573f54945f633efbe126a40a5676b4228363c",
-        "checkFile": "model_index.json"
-      }
+      "sha256": "9403429e0052277ac2a87ad800adece5481eecefd9ed334e1f348723621d2a0a"
     },
     {
       "role": "t5",

@@ -8,26 +8,24 @@ Shipped vs candidate arches: [`docs/contributing/architecture-catalog.md`](../..
 
 ### Packs today
 
-| Blueprint id         | `arch`        | Notes                                        |
-| -------------------- | ------------- | -------------------------------------------- |
-| `z-image-turbo`      | `z-image`     | Official turbo pack                          |
-| `z-image-base`       | `z-image`     | Non-distilled base (quality / LoRA training) |
-| `krea2-turbo`        | `krea2`       | Official turbo pack                          |
-| `krea2-raw`          | `krea2`       | Undistilled RAW (train LoRAs here)           |
-| `flux-dev`           | `flux`        | Flux.1 Dev                                   |
-| `flux-schnell`       | `flux`        | Apache, 4-step                               |
-| `flux2-dev`          | `flux2`       | FP8 mixed                                    |
-| `flux2-klein-4b`     | `flux2`       | Apache, 4-step, edits; Z-Image's TE, no LoRA |
-| `ideogram4`          | `ideogram4`   | Dual UNET                                    |
-| `sdxl-base`          | `sdxl`        | RealVisXL V5.0 (photoreal, VAE built in)     |
-| `sd15`               | `sd15`        | Classic 512²                                 |
-| `pony-v6`            | `pony`        | Clip skip 2                                  |
-| `qwen-image`         | `qwen-image`  | Qwen-Image-2512, text-in-image               |
-| `qwen-image-distill` | `qwen-image`  | Faster distill                               |
-| `noobai-vpred`       | `illustrious` | NoobAI XL V-Pred                             |
-| `sd35-large`         | `sd3.5`       | TripleCLIP                                   |
-| `sd35-large-turbo`   | `sd3.5`       | Few-step turbo                               |
-| `chroma`             | `chroma`      | Chroma1-HD (fp8), real negatives             |
+| Blueprint id           | `arch`        | Notes                                        |
+| ---------------------- | ------------- | -------------------------------------------- |
+| `z-image-turbo`        | `z-image`     | Official turbo pack                          |
+| `z-image-base`         | `z-image`     | Non-distilled base (quality / LoRA training) |
+| `krea2-turbo`          | `krea2`       | Official turbo pack                          |
+| `krea2-raw`            | `krea2`       | Undistilled RAW (train LoRAs here)           |
+| `flux-dev`             | `flux`        | Flux.1 Dev                                   |
+| `flux2-dev`            | `flux2`       | FP8 mixed                                    |
+| `flux2-klein-4b`       | `flux2`       | Apache, 4-step, edits; Z-Image's TE, no LoRA |
+| `ideogram4`            | `ideogram4`   | Dual UNET                                    |
+| `sdxl-base`            | `sdxl`        | RealVisXL V5.0 (photoreal, VAE built in)     |
+| `pony-v6`              | `pony`        | Clip skip 2                                  |
+| `qwen-image`           | `qwen-image`  | Qwen-Image-2512, text-in-image               |
+| `qwen-image-2512-fast` | `qwen-image`  | 2512 + Lightning merged, 4-step, CFG 1       |
+| `noobai-vpred`         | `illustrious` | NoobAI XL V-Pred                             |
+| `chroma`               | `chroma`      | Chroma1-HD (fp8), real negatives             |
+
+Retired: `qwen-image-distill`, `sd15`, `sd35-large`, `sd35-large-turbo` and `flux-schnell`. Their arches (and Flux.1's `fluxVariant: "schnell"`) still work for Blueprints made in the Creator and for the SD 1.5 / SD 3.5 ControlNets. Their downloads show in Settings → Storage as unused model files, except files another Blueprint still uses, and gallery images made with them keep their settings.
 
 ## Layout
 
@@ -200,9 +198,11 @@ Default `0` = random each generate.
 
 `sampler`, `scheduler`, `steps`, `cfg`, `guidance`, `width` and `height` fall back to the arch's stock settings in [`backend/src/recipe/defaults.rs`](../../backend/src/recipe/defaults.rs), which follow the official ComfyUI templates. The frontend reads the same table from the generated bindings (`RECIPE_ARCH_DEFAULTS`).
 
-Flux.1 Schnell sets `"fluxVariant": "schnell"` in `defaults`: it has no guidance input and samples at its own shift, so the graph has no `FluxGuidance` or `ModelSamplingFlux` and the Studio shows no Guidance control.
+A Flux.1 Schnell Blueprint (no Official one ships; FLUX.2 [klein] 4B replaced it, but users can make one in the Creator) sets `"fluxVariant": "schnell"` in `defaults`: it has no guidance input and samples at its own shift, so the graph has no `FluxGuidance` or `ModelSamplingFlux` and the Studio shows no Guidance control.
 
 Flux.2 [klein] 4B sets `"flux2Variant": "klein"`: it has no guidance input either, so the graph samples through a `CFGGuider` at CFG 1 (against the zeroed prompt) in place of `FluxGuidance` and `BasicGuider`, in 4 steps, and the Studio shows no Guidance control. It reads Z-Image's Qwen 3 4B text encoder (same file, same URL and hash) with Flux.2 Dev's VAE, so with both installed it downloads only its own 4 GB model. Flux.2 Dev's LoRAs don't fit it, so it sets `capabilities.loras: false`.
+
+Qwen Image 2512 Fast downloads [lightx2v/Qwen-Image-2512-Lightning](https://huggingface.co/lightx2v/Qwen-Image-2512-Lightning)'s merged file (`qwen_image_2512_fp8_e4m3fn_scaled_comfyui_4steps_v1.0.safetensors`, Qwen-Image-2512 with the 4-step Lightning LoRA baked in): a Blueprint can't bundle a LoRA (no model `role` loads one), so the merged file is the only way without code. It samples as Lightning's ComfyUI workflow does: 4 steps, CFG 1, euler / simple, AuraFlow shift 3. At CFG 1 a negative does nothing, so it sets `capabilities.negative: false`. It shares Qwen Image 2512's text encoder and VAE (same files, URLs and hashes).
 
 ## Tips
 

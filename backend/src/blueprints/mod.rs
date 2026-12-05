@@ -22,6 +22,8 @@ pub(crate) use install::format_bytes;
 pub(crate) use install::{check_acceptances, pending_acceptances};
 pub(crate) use install::{checked_custom_nodes, install_custom_nodes};
 pub(crate) use install::{model_dest, model_is_ready};
+#[cfg(test)]
+pub(crate) use list::pack_files_in;
 pub(crate) use list::{download_files, pack_files, unreadable_packs};
 pub use list::{enqueue_size_probe, list_blueprints};
 pub use models_fs::{list_model_files, open_models_dir};

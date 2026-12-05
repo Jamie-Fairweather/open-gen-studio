@@ -28,9 +28,9 @@ const catalog: Blueprint[] = [
     totalSizeBytes: 30 * GB,
   }),
   makeBlueprint({
-    id: "sd15",
-    name: "SD 1.5",
-    minimumVramGb: 4,
+    id: "sdxl-base",
+    name: "RealVisXL V5.0",
+    minimumVramGb: 8,
     totalSizeBytes: null,
   }),
 ]
@@ -84,7 +84,7 @@ describe("BlueprintStep", () => {
     expect(within(card("Flux.2 Dev")).getByText("Needs more VRAM")).toBeTruthy()
     // Size still being looked up.
     expect(
-      within(card("SD 1.5")).getByText("Checking size… · 4 GB VRAM")
+      within(card("RealVisXL V5.0")).getByText("Checking size… · 8 GB VRAM")
     ).toBeTruthy()
   })
 

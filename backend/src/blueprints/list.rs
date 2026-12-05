@@ -73,8 +73,16 @@ pub(crate) fn download_files(app: &AppHandle) -> Vec<KnownFile> {
 /// protect set. A pack with an entry that could point outside the library is left out: it
 /// can never be installed, so it protects nothing.
 pub(crate) fn pack_files(app: &AppHandle) -> Vec<PackFiles> {
-    let official = official_dir(app).map(|d| scan_root(&d)).unwrap_or_default();
-    let user = user_dir(app).map(|d| scan_root(&d)).unwrap_or_default();
+    let official = official_dir(app).ok();
+    let user = user_dir(app).ok();
+    pack_files_in(official.as_deref(), user.as_deref())
+}
+
+/// [`pack_files`] for the Blueprints in the `official` and `user` folders (either may be
+/// missing).
+pub(crate) fn pack_files_in(official: Option<&Path>, user: Option<&Path>) -> Vec<PackFiles> {
+    let official = official.map(scan_root).unwrap_or_default();
+    let user = user.map(scan_root).unwrap_or_default();
     list_entries(official, user)
         .into_iter()
         .filter_map(|entry| {
@@ -499,9 +507,9 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_flux_1_blueprints_ask_for_a_token_then_the_makers_license() {
-        // Both download from Black Forest Labs' own gated repos (HTTP 401 without a token),
-        // so the app must ask for a token and send the user to accept on BFL's page.
+    fn the_shipped_flux_1_blueprint_asks_for_a_token_then_the_makers_license() {
+        // Flux.1 Dev downloads from Black Forest Labs' own gated repo (HTTP 401 without a
+        // token), so the app must ask for a token and send the user to accept on BFL's page.
         let official = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join("content")
@@ -513,45 +521,41 @@ mod tests {
             .map(|entry| read_blueprint(entry, &installed, false))
             .collect();
 
-        for (id, repo) in [
-            ("flux-schnell", "black-forest-labs/FLUX.1-schnell"),
-            ("flux-dev", "black-forest-labs/FLUX.1-dev"),
-        ] {
-            let row = rows.iter().find(|b| b.id == id).unwrap();
-            assert!(row.requires_hf_token, "{id}: the token is asked for first");
+        let (id, repo) = ("flux-dev", "black-forest-labs/FLUX.1-dev");
+        let row = rows.iter().find(|b| b.id == id).unwrap();
+        assert!(row.requires_hf_token, "{id}: the token is asked for first");
 
-            let found = super::super::crud::locate_in(None, Some(&official), id).unwrap();
-            let pending = super::super::install::pending_acceptances(&found.manifest, &installed);
-            assert_eq!(pending.len(), 1, "{id}: one license to accept");
-            let gate = pending[0].gate();
-            assert_eq!(gate.repo, repo);
-            assert_eq!(gate.page_url, format!("https://huggingface.co/{repo}"));
-            // The check asks the repo, at the commit, the unet downloads from.
-            let unet = found
-                .manifest
-                .models
-                .iter()
-                .find(|m| m.role == "unet")
-                .unwrap();
-            let check_dir = gate.check_url.rsplit_once('/').unwrap().0;
-            assert!(
-                unet.url.starts_with(&format!("{check_dir}/")),
-                "{id}: {} is checked at {}",
-                unet.url,
-                gate.check_url
-            );
+        let found = super::super::crud::locate_in(None, Some(&official), id).unwrap();
+        let pending = super::super::install::pending_acceptances(&found.manifest, &installed);
+        assert_eq!(pending.len(), 1, "{id}: one license to accept");
+        let gate = pending[0].gate();
+        assert_eq!(gate.repo, repo);
+        assert_eq!(gate.page_url, format!("https://huggingface.co/{repo}"));
+        // The check asks the repo, at the commit, the unet downloads from.
+        let unet = found
+            .manifest
+            .models
+            .iter()
+            .find(|m| m.role == "unet")
+            .unwrap();
+        let check_dir = gate.check_url.rsplit_once('/').unwrap().0;
+        assert!(
+            unet.url.starts_with(&format!("{check_dir}/")),
+            "{id}: {} is checked at {}",
+            unet.url,
+            gate.check_url
+        );
 
-            // No token, then not accepted, then accepted.
-            let verdict = |answer| super::super::install::check_acceptances(&pending, |_| answer);
-            let no_token = verdict(providers::HfAccess::NoToken).unwrap_err();
-            assert!(no_token.contains("token"), "{id}: {no_token}");
-            let not_accepted = verdict(providers::HfAccess::TermsNotAccepted).unwrap_err();
-            assert!(
-                not_accepted.contains(&gate.page_url),
-                "{id}: {not_accepted}"
-            );
-            assert_eq!(verdict(providers::HfAccess::Granted), Ok(()));
-        }
+        // No token, then not accepted, then accepted.
+        let verdict = |answer| super::super::install::check_acceptances(&pending, |_| answer);
+        let no_token = verdict(providers::HfAccess::NoToken).unwrap_err();
+        assert!(no_token.contains("token"), "{id}: {no_token}");
+        let not_accepted = verdict(providers::HfAccess::TermsNotAccepted).unwrap_err();
+        assert!(
+            not_accepted.contains(&gate.page_url),
+            "{id}: {not_accepted}"
+        );
+        assert_eq!(verdict(providers::HfAccess::Granted), Ok(()));
         let _ = fs::remove_dir_all(&root);
     }
 

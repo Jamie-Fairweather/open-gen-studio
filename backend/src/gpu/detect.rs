@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use super::portable::{nvidia_variant_for, primary_adapter};
 use super::support::{is_integrated, pick_vendor, unsupported_reason};
-use super::types::{GpuAdapter, GpuInfo, GpuVendor};
+use super::types::{CudaCards, GpuAdapter, GpuInfo, GpuVendor};
 
 /// Probes must not hang install/first-run (VMs / broken nvidia-smi are common).
 const PROBE_TIMEOUT: Duration = Duration::from_secs(12);
@@ -24,15 +24,26 @@ pub fn detect_gpus() -> GpuInfo {
     DETECTED.get_or_init(probe_gpus).clone()
 }
 
-/// The `nvidia-smi` indexes ([`GpuAdapter::cuda_index`]) of the NVIDIA cards this launch's
-/// detection found, or `None` when detection hasn't finished yet. Never probes: a ComfyUI
-/// start must not wait on a cold detection.
-pub fn detected_cuda_indexes() -> Option<Vec<u32>> {
-    DETECTED.get().map(|info| cuda_indexes(&info.adapters))
+/// The NVIDIA cards this launch's detection found, for a ComfyUI start.
+///
+/// Waits for [`detect_gpus`]: the probes usually finished (or are already running) since the
+/// app's start-up detection, and without them a ComfyUI started on a PC with two NVIDIA cards
+/// could run on another card than the one the app's VRAM advice describes.
+pub fn detected_cuda_cards() -> CudaCards {
+    cuda_cards(&detect_gpus().adapters)
 }
 
-fn cuda_indexes(adapters: &[GpuAdapter]) -> Vec<u32> {
-    adapters.iter().filter_map(|a| a.cuda_index).collect()
+/// The NVIDIA cards among `adapters` that `--cuda-device` can name, and the primary one.
+///
+/// A primary card too old for ComfyUI's builds ([`unsupported_reason`]) is not named: forcing
+/// ComfyUI onto it would break every job, while ComfyUI's own pick can still be a usable card.
+pub fn cuda_cards(adapters: &[GpuAdapter]) -> CudaCards {
+    CudaCards {
+        indexes: adapters.iter().filter_map(|a| a.cuda_index).collect(),
+        primary: primary_adapter(adapters, GpuVendor::Nvidia)
+            .filter(|a| unsupported_reason(a).is_none())
+            .and_then(|a| a.cuda_index),
+    }
 }
 
 fn probe_gpus() -> GpuInfo {
@@ -190,7 +201,7 @@ fn summarize_adapters(mut adapters: Vec<GpuAdapter>) -> GpuInfo {
 fn detect_nvidia_adapters() -> Vec<GpuAdapter> {
     let mut cmd = process_cmd::new("nvidia-smi");
     cmd.args([
-        "--query-gpu=index,name,memory.total,driver_version,compute_cap",
+        "--query-gpu=index,name,memory.total,driver_version,compute_cap,pci.bus_id",
         "--format=csv,noheader,nounits",
     ]);
     let Ok(out) = process_cmd::output_timed(cmd, PROBE_TIMEOUT) else {
@@ -202,9 +213,16 @@ fn detect_nvidia_adapters() -> Vec<GpuAdapter> {
     parse_nvidia_smi_rows(&String::from_utf8_lossy(&out.stdout))
 }
 
-/// One adapter per `index, name, memory.total, driver_version, compute_cap` CSV row.
+/// One adapter per `index, name, memory.total, driver_version, compute_cap, pci.bus_id` CSV
+/// row.
+///
+/// Each card's [`GpuAdapter::cuda_index`] is its place in PCI bus order, the order CUDA
+/// numbers cards under `CUDA_DEVICE_ORDER=PCI_BUS_ID`. `nvidia-smi`'s own index follows the
+/// same order in practice, but NVIDIA doesn't promise it, so it is only the fallback for rows
+/// without a bus ID.
 fn parse_nvidia_smi_rows(text: &str) -> Vec<GpuAdapter> {
-    text.lines()
+    let rows: Vec<(GpuAdapter, Option<String>)> = text
+        .lines()
         .filter_map(|line| {
             let line = line.trim();
             if line.is_empty() {
@@ -215,7 +233,7 @@ fn parse_nvidia_smi_rows(text: &str) -> Vec<GpuAdapter> {
             if name.is_empty() {
                 return None;
             }
-            Some(GpuAdapter {
+            let adapter = GpuAdapter {
                 vendor: GpuVendor::Nvidia,
                 name,
                 memory_total: parts.get(2).map(|m| format!("{m} MiB")),
@@ -225,9 +243,46 @@ fn parse_nvidia_smi_rows(text: &str) -> Vec<GpuAdapter> {
                 integrated: false,
                 cuda_index: parts.first().and_then(|i| i.parse().ok()),
                 unsupported_reason: None,
-            })
+            };
+            Some((adapter, parts.get(5).and_then(|b| pci_bus_key(b))))
+        })
+        .collect();
+
+    // Every row has its own bus ID: number the cards by it, as CUDA does.
+    let bus_ids: Option<Vec<&String>> = rows.iter().map(|(_, bus)| bus.as_ref()).collect();
+    let distinct = |ids: &Vec<&String>| {
+        let mut sorted = ids.clone();
+        sorted.sort();
+        sorted.dedup();
+        sorted.len() == ids.len()
+    };
+    let bus_order: Option<Vec<u32>> = bus_ids.filter(distinct).map(|ids| {
+        ids.iter()
+            .map(|id| ids.iter().filter(|&&other| other < *id).count() as u32)
+            .collect()
+    });
+    rows.into_iter()
+        .enumerate()
+        .map(|(i, (mut adapter, _))| {
+            if let Some(order) = &bus_order {
+                adapter.cuda_index = Some(order[i]);
+            }
+            adapter
         })
         .collect()
+}
+
+/// A sortable key for an `nvidia-smi` `pci.bus_id` (`00000000:01:00.0`, hex, fixed width),
+/// or `None` when the field is missing or not in that shape.
+fn pci_bus_key(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    let well_formed = raw.len() == 16
+        && raw.chars().enumerate().all(|(i, c)| match i {
+            8 | 11 => c == ':',
+            14 => c == '.',
+            _ => c.is_ascii_hexdigit(),
+        });
+    well_formed.then(|| raw.to_ascii_uppercase())
 }
 
 fn probe_driver_cuda_version() -> Option<String> {
@@ -768,7 +823,79 @@ mod tests {
         assert_eq!(index_of("NVIDIA GeForce RTX 3060"), Some(1));
         assert_eq!(index_of("NVIDIA GeForce RTX 4090"), Some(0));
         assert_eq!(index_of("Intel(R) UHD Graphics 770"), None);
-        assert_eq!(cuda_indexes(&adapters), vec![1, 0]);
+        assert_eq!(
+            cuda_cards(&adapters),
+            CudaCards {
+                indexes: vec![1, 0],
+                primary: Some(0),
+            }
+        );
+    }
+
+    #[test]
+    fn cards_are_numbered_by_pci_bus_as_cuda_numbers_them() {
+        // nvidia-smi's own index disagrees with the bus order here: the bus wins, since
+        // `CUDA_DEVICE_ORDER=PCI_BUS_ID` is what `--cuda-device` is read under.
+        let rows = parse_nvidia_smi_rows(
+            "0, NVIDIA GeForce RTX 3060, 12288, 560.94, 8.6, 00000000:41:00.0\n\
+             1, NVIDIA GeForce RTX 4090, 24564, 560.94, 8.9, 00000000:0a:00.0\n\
+             2, NVIDIA GeForce RTX 3090, 24576, 560.94, 8.6, 00000001:01:00.0\n",
+        );
+        let indexes: Vec<_> = rows.iter().map(|r| r.cuda_index).collect();
+        assert_eq!(indexes, [Some(1), Some(0), Some(2)]);
+
+        // A row without a usable bus ID (older driver, odd output): nvidia-smi's index stays.
+        let rows = parse_nvidia_smi_rows(
+            "0, NVIDIA GeForce RTX 3060, 12288, 560.94, 8.6, 00000000:41:00.0\n\
+             1, NVIDIA GeForce RTX 4090, 24564, 560.94, 8.9, [N/A]\n",
+        );
+        let indexes: Vec<_> = rows.iter().map(|r| r.cuda_index).collect();
+        assert_eq!(indexes, [Some(0), Some(1)]);
+        let rows = parse_nvidia_smi_rows(
+            "0, NVIDIA GeForce RTX 3060, 12288, 560.94, 8.6, 00000000:41:00.0\n\
+             1, NVIDIA GeForce RTX 4090, 24564, 560.94, 8.9, 00000000:41:00.0\n",
+        );
+        let indexes: Vec<_> = rows.iter().map(|r| r.cuda_index).collect();
+        assert_eq!(indexes, [Some(0), Some(1)], "a repeated bus ID can't rank");
+        assert_eq!(
+            pci_bus_key(" 00000000:0a:00.0 "),
+            Some("00000000:0A:00.0".into())
+        );
+        assert_eq!(pci_bus_key("0000:0a:00.0"), None);
+    }
+
+    #[test]
+    fn the_primary_cuda_card_is_the_nvidia_card_with_most_vram() {
+        let with_index = |a: GpuAdapter, i: u32| GpuAdapter {
+            cuda_index: Some(i),
+            ..a
+        };
+        // A bigger AMD card doesn't count: `--cuda-device` only names NVIDIA cards.
+        let cards = cuda_cards(&[
+            adapter(GpuVendor::Amd, "Radeon RX 7900 XTX", Some("24560 MiB")),
+            with_index(smi("RTX 3060", "12288 MiB", "8.6"), 0),
+            with_index(smi("RTX 4070", "12282 MiB", "8.9"), 1),
+            with_index(smi("RTX 4080", "16376 MiB", "8.9"), 2),
+        ]);
+        assert_eq!(cards.indexes, [0, 1, 2]);
+        assert_eq!(cards.primary, Some(2));
+
+        // The primary card has no index (nvidia-smi didn't list it): nothing to name.
+        let cards = cuda_cards(&[
+            adapter(GpuVendor::Nvidia, "RTX 4090", Some("24564 MiB")),
+            with_index(smi("RTX 3060", "12288 MiB", "8.6"), 0),
+        ]);
+        assert_eq!(cards.indexes, [0]);
+        assert_eq!(cards.primary, None);
+        assert_eq!(cuda_cards(&[]), CudaCards::default());
+
+        // The biggest card is too old for ComfyUI (Kepler): don't force ComfyUI onto it.
+        let cards = cuda_cards(&[
+            with_index(smi("Tesla K80", "24576 MiB", "3.7"), 0),
+            with_index(smi("RTX 3060", "12288 MiB", "8.6"), 1),
+        ]);
+        assert_eq!(cards.indexes, [0, 1]);
+        assert_eq!(cards.primary, None);
     }
 
     #[test]

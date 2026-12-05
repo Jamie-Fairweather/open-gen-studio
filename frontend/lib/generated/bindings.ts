@@ -1497,7 +1497,8 @@ export type GpuAdapter = {
   /**  Built into the CPU (shares system memory). Setup prefers a discrete card over it. */
   integrated: boolean
   /**
-   *  The card's `nvidia-smi` index, which is its PCI bus order: what ComfyUI's
+   *  The card's place in PCI bus order among the NVIDIA cards (from `nvidia-smi`'s
+   *  `pci.bus_id`, which is also the order `nvidia-smi` numbers them): what ComfyUI's
    *  `--cuda-device` means when ComfyUI is started with `CUDA_DEVICE_ORDER=PCI_BUS_ID`.
    *  Unset for cards `nvidia-smi` didn't list (every AMD and Intel card).
    */
@@ -1889,8 +1890,8 @@ export type LaunchOptions = {
    */
   lowVram: boolean
   /**
-   *  `--cuda-device`: the only NVIDIA card ComfyUI may use, by its `nvidia-smi` index
-   *  (`GpuAdapter.cudaIndex`). `None` lets ComfyUI pick.
+   *  `--cuda-device`: the only NVIDIA card ComfyUI may use, by its index
+   *  (`GpuAdapter.cudaIndex`). `None` runs on the card the app detected as primary.
    */
   cudaDevice: number | null
   /**

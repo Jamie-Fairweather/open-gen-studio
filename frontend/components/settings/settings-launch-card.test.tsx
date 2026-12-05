@@ -71,7 +71,7 @@ describe("SettingsLaunchCard", () => {
     })
   })
 
-  it("picks a GPU by its nvidia-smi index, or lets ComfyUI pick", async () => {
+  it("picks a GPU by its nvidia-smi index", async () => {
     const user = userEvent.setup()
     const props = renderCard()
     await user.click(screen.getByRole("combobox", { name: "GPU for ComfyUI" }))
@@ -96,7 +96,11 @@ describe("SettingsLaunchCard", () => {
     const select = screen.getByRole("combobox", { name: "GPU for ComfyUI" })
     expect(select).toHaveTextContent("GPU 3 (not found)")
     await user.click(select)
-    await user.click(await screen.findByRole("option", { name: /Automatic/ }))
+    await user.click(
+      await screen.findByRole("option", {
+        name: "Automatic (the card with the most VRAM)",
+      })
+    )
     expect(props.onChange).toHaveBeenLastCalledWith(defaults)
   })
 

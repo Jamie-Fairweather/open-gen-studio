@@ -3,11 +3,11 @@
 use super::ensure::{
     check_tool_nodes_loaded, model_for_run, report_run, report_tokens, start_comfy,
 };
-use super::io::stage_input_image;
+use super::io::{stage_input_images, StagedInput};
 use super::models::PromptToolsModelId;
 use super::types::{
-    PromptFormat, PromptTarget, PromptToolsOutput, PromptToolsResult, RunImageToPromptArgs,
-    RunPromptEnhanceArgs,
+    check_image_count, ImageInput, ImageSetMode, PromptFormat, PromptTarget, PromptToolsOutput,
+    PromptToolsResult, RunImageToPromptArgs, RunPromptEnhanceArgs,
 };
 use super::workflows::{
     build_enhance_workflow, build_image_workflow, random_seed, Sampling, TextGraph,
@@ -181,6 +181,36 @@ fn running_message(running: &'static str, thinking: bool) -> &'static str {
     }
 }
 
+/// The progress line while Image to Prompt runs on `input`.
+fn image_running_label(input: ImageInput) -> &'static str {
+    match input {
+        ImageInput::One => "Running image→prompt…",
+        ImageInput::Set { .. } => "Reading the images…",
+    }
+}
+
+/// The text to show from Image to Prompt's cleaned `answer`. A single prompt in prose
+/// (General or Graphic design, for one image or the style a set shares) loses anything the
+/// model wrote after it. "Describe each" holds one part per image and "What's different" is
+/// a list, so neither is cut down to its first paragraph.
+fn image_answer(answer: &str, format: PromptFormat, input: ImageInput) -> String {
+    let one_prompt = matches!(input.mode(), None | Some(ImageSetMode::Common));
+    if one_prompt && matches!(format, PromptFormat::General | PromptFormat::GraphicDesign) {
+        super::chatter::keep_first_prompt(answer)
+    } else {
+        answer.trim().to_string()
+    }
+}
+
+/// The suggested negative prompt for an Image to Prompt result; none for a list of
+/// differences, which is not a prompt.
+fn image_negative(target: PromptTarget, format: PromptFormat, input: ImageInput) -> Option<String> {
+    if input.mode() == Some(ImageSetMode::Difference) {
+        return None;
+    }
+    suggest_negative(target, format)
+}
+
 fn suggest_negative(target: PromptTarget, _format: PromptFormat) -> Option<String> {
     if matches!(target, PromptTarget::StableDiffusion) {
         Some("blurry, low quality, distorted, watermark, text artifacts, extra limbs".into())
@@ -274,6 +304,8 @@ pub fn run_image_to_prompt(
 ) -> Result<PromptToolsOutput, String> {
     let format = PromptFormat::from_str(&args.format)?;
     let target = PromptTarget::from_str(&args.target)?.resolve(args.arch.as_deref());
+    check_image_count(args.image_paths.len())?;
+    let input = ImageInput::new(args.image_paths.len(), args.mode);
 
     let (model, port) = prepare_comfy(
         app,
@@ -285,28 +317,24 @@ pub fn run_image_to_prompt(
         "Preparing Prompt Tools…",
     )?;
     // Deleted from ComfyUI's input folder when this run ends, however it ends.
-    let staged = stage_input_image(app, &args.image_path)?;
+    let staged = stage_input_images(app, &args.image_paths)?;
+    let filenames: Vec<String> = staged.iter().map(StagedInput::filename).collect();
     let sampling = Sampling {
         thinking: args.thinking,
         seed: random_seed(),
     };
-    let graph = build_image_workflow(model, format, target, &staged.filename(), sampling);
+    let graph = build_image_workflow(model, format, target, &filenames, args.mode, sampling);
     let ModelText { answer, reasoning } = run_text_workflow(
         app,
         job_id,
         port,
         cancel,
         &graph,
-        running_message("Running image→prompt…", args.thinking),
+        running_message(image_running_label(input), args.thinking),
         args.thinking,
         TEXT_IDLE_TIMEOUT,
     )?;
-    // One-prompt formats: drop anything the model wrote after the prompt.
-    let text = if matches!(format, PromptFormat::General | PromptFormat::GraphicDesign) {
-        super::chatter::keep_first_prompt(&answer)
-    } else {
-        answer
-    };
+    let text = image_answer(&answer, format, input);
     if text.is_empty() {
         return Err("No prompt returned".into());
     }
@@ -314,7 +342,7 @@ pub fn run_image_to_prompt(
     Ok(PromptToolsOutput {
         result: PromptToolsResult {
             prompt: text,
-            negative: suggest_negative(target, format),
+            negative: image_negative(target, format, input),
             provider: model.as_str().into(),
             format: format.as_str().into(),
             target: target.as_str().into(),
@@ -389,11 +417,12 @@ pub fn run_prompt_enhance(
 #[cfg(test)]
 mod tests {
     use super::{
-        clean_model_text, model_text, running_message, strip_meta_tail, strip_thinking, ModelText,
+        clean_model_text, image_answer, image_negative, image_running_label, model_text,
+        running_message, strip_meta_tail, strip_thinking, ModelText,
     };
     use crate::generate::TextOutputs;
     use crate::prompt_tools::models::PromptToolsModelId;
-    use crate::prompt_tools::types::PromptTarget;
+    use crate::prompt_tools::types::{ImageInput, ImageSetMode, PromptFormat, PromptTarget};
     use crate::prompt_tools::workflows::{build_enhance_workflow, Sampling};
     use serde_json::json;
 
@@ -612,6 +641,56 @@ mod tests {
         assert_eq!(
             clean_model_text("", false).unwrap_err(),
             "No prompt returned"
+        );
+    }
+
+    #[test]
+    fn only_a_single_prompt_is_cut_after_its_first_paragraph() {
+        let two = "A red fox in snow.\n\nAlternatively: a fox at dusk.";
+        let one = ImageInput::One;
+        let set = |mode| ImageInput::new(3, mode);
+        // One image, or the style a set shares: a single prompt, chatter after it dropped.
+        assert_eq!(
+            image_answer(two, PromptFormat::General, one),
+            "A red fox in snow."
+        );
+        assert_eq!(
+            image_answer(two, PromptFormat::GraphicDesign, set(ImageSetMode::Common)),
+            "A red fox in snow."
+        );
+        // "Describe each" keeps every image's part; "What's different" its whole list.
+        let parts = "Image 1:\nA red fox.\n\nImage 2:\nA grey wolf.\n\nImage 3:\nA hare.";
+        assert_eq!(
+            image_answer(parts, PromptFormat::General, set(ImageSetMode::Each)),
+            parts
+        );
+        let list = "- Image 1 is a photo; Image 2 is a painting.\n\n- Image 3 is at night.";
+        assert_eq!(
+            image_answer(list, PromptFormat::General, set(ImageSetMode::Difference)),
+            list
+        );
+        // Structured and JSON were never cut.
+        assert_eq!(image_answer(two, PromptFormat::Json, one), two);
+    }
+
+    #[test]
+    fn a_list_of_differences_gets_no_negative_prompt() {
+        let sd = PromptTarget::StableDiffusion;
+        let fmt = PromptFormat::General;
+        assert!(image_negative(sd, fmt, ImageInput::One).is_some());
+        assert!(image_negative(sd, fmt, ImageInput::new(2, ImageSetMode::Common)).is_some());
+        assert!(image_negative(sd, fmt, ImageInput::new(2, ImageSetMode::Each)).is_some());
+        assert_eq!(
+            image_negative(sd, fmt, ImageInput::new(2, ImageSetMode::Difference)),
+            None
+        );
+        assert_eq!(
+            image_running_label(ImageInput::One),
+            "Running image→prompt…"
+        );
+        assert_eq!(
+            image_running_label(ImageInput::new(2, ImageSetMode::Common)),
+            "Reading the images…"
         );
     }
 

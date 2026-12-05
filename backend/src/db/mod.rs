@@ -226,7 +226,7 @@ mod tests {
         .unwrap();
         let session = serde_json::json!({
             "v": 1,
-            "imageToPrompt": { "imagePath": at(r"gallery\2026-01-01\a.png") },
+            "imageToPrompt": { "imagePaths": [at(r"gallery\2026-01-01\a.png")] },
             "startImage": {
                 "path": at(r"prompt-tools\upload_start.png"),
                 "maskPath": at(r"prompt-tools\upload_mask.png"),
@@ -280,8 +280,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            session["imageToPrompt"]["imagePath"],
-            at(r"gallery\2026-01-01\a.png")
+            session["imageToPrompt"]["imagePaths"],
+            serde_json::json!([at(r"gallery\2026-01-01\a.png")])
         );
         // The Vary start image and its mask follow too, and the upload sweep keeps them.
         assert_eq!(

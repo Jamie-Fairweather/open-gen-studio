@@ -7,12 +7,14 @@ import { useStudioSelector, useStudioStore } from "@/components/studio/store"
 import type { DownloadSpec } from "@/lib/host"
 import { isToolUpload } from "@/lib/prompt-tools"
 
-/** Storage deleted Image to Prompt uploads: stop showing one that is gone. */
+/** Storage deleted Image to Prompt uploads: stop showing the ones that are gone. */
 function dropDeletedToolUpload() {
   const { imageToPrompt, patchImageToPrompt } = useStudioStore.getState()
-  // A queued job still reads its upload, so the host kept that one.
-  if (!imageToPrompt.busy && isToolUpload(imageToPrompt.imagePath)) {
-    patchImageToPrompt({ imagePath: null, previewUrl: null })
+  // A queued job still reads its uploads, so the host kept those.
+  if (imageToPrompt.busy) return
+  const kept = imageToPrompt.imagePaths.filter((p) => !isToolUpload(p))
+  if (kept.length !== imageToPrompt.imagePaths.length) {
+    patchImageToPrompt({ imagePaths: kept })
   }
 }
 

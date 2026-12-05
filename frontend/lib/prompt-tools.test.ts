@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest"
 import {
+  addImagePaths,
   emptyStructuredFields,
   enhanceModePayload,
   flattenStructuredFields,
+  IMAGE_SET_MODES,
+  IMAGE_TO_PROMPT_MAX_IMAGES,
   IMAGE_TO_PROMPT_SECTIONS,
   imageToPromptFields,
   isToolUpload,
+  parseImageSetMode,
   parseStructuredPrompt,
   PROMPT_TARGETS,
   promptTargetOptions,
@@ -199,5 +203,56 @@ describe("structured fields", () => {
       subject: "cat",
       lighting: "golden hour",
     })
+  })
+})
+
+describe("Image to Prompt image sets", () => {
+  it("adds images in order, skips repeats and leaves out what is past the cap", () => {
+    expect(IMAGE_TO_PROMPT_MAX_IMAGES).toBe(6)
+    expect(addImagePaths(["/a"], ["/b", "/a", "/c"])).toEqual({
+      paths: ["/a", "/b", "/c"],
+      added: ["/b", "/c"],
+      overflow: [],
+    })
+    const five = ["/1", "/2", "/3", "/4", "/5"]
+    expect(addImagePaths(five, ["/6", "/7", "/1", "/8"])).toEqual({
+      paths: [...five, "/6"],
+      added: ["/6"],
+      overflow: ["/7", "/8"],
+    })
+    // The list it was given is never changed.
+    const current = ["/a"]
+    addImagePaths(current, ["/b"])
+    expect(current).toEqual(["/a"])
+  })
+
+  it("names the three modes, Common style first, and reads unknown ones as it", () => {
+    expect(IMAGE_SET_MODES.map((m) => m.id)).toEqual([
+      "common",
+      "each",
+      "difference",
+    ])
+    expect(IMAGE_SET_MODES.map((m) => m.label)).toEqual([
+      "Common style",
+      "Describe each",
+      "What's different",
+    ])
+    expect(parseImageSetMode("each")).toBe("each")
+    expect(parseImageSetMode("difference")).toBe("difference")
+    for (const junk of ["", "Each", 3, null, undefined]) {
+      expect(parseImageSetMode(junk)).toBe("common")
+    }
+  })
+
+  it("splits a set's result into sections only for Common style", () => {
+    const text = "Subject: varies\nLighting: hard flash"
+    expect(
+      imageToPromptFields(text, "structured", 1, "difference")
+    ).toMatchObject({ Lighting: "hard flash" })
+    expect(imageToPromptFields(text, "structured", 3, "common")).toMatchObject({
+      Lighting: "hard flash",
+    })
+    expect(imageToPromptFields(text, "structured", 3, "each")).toBeNull()
+    expect(imageToPromptFields(text, "json", 3, "difference")).toBeNull()
   })
 })

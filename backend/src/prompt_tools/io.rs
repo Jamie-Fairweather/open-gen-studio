@@ -30,8 +30,11 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
-/// Longest edge for Image→Prompt inputs. Larger frames can lock up QwenVL.
+/// Longest edge for a single Image→Prompt input. Larger frames can lock up QwenVL.
 const PROMPT_INPUT_MAX_EDGE: u32 = 1920;
+/// Longest edge for each input when Image→Prompt reads several: every image adds its own
+/// tokens to the one context, so six at full size would crowd it (and VRAM).
+const PROMPT_SET_INPUT_MAX_EDGE: u32 = 1024;
 
 /// Folder under the library holding uploads.
 const UPLOADS_DIR: &str = "prompt-tools";
@@ -118,18 +121,50 @@ impl Drop for StagedInput {
     }
 }
 
-/// Copy `image_path` into ComfyUI's input folder for one run, shrunk when too large.
+/// Copy each of `image_paths` into ComfyUI's input folder for one Image to Prompt run, in
+/// order, each shrunk when too large ([`prompt_input_max_edge`]). All or nothing: when one
+/// image fails its checks, the copies already made are deleted and the error names it.
 ///
 /// # Errors
-/// When the image is missing, isn't a PNG, JPEG or WebP image, or can't be written.
-pub(crate) fn stage_input_image(app: &AppHandle, image_path: &str) -> Result<StagedInput, String> {
+/// When an image is missing, isn't a PNG, JPEG or WebP image, or can't be written.
+pub(crate) fn stage_input_images(
+    app: &AppHandle,
+    image_paths: &[String],
+) -> Result<Vec<StagedInput>, String> {
     let input_dir = comfy_input_dir(app)?;
-    stage_into(
-        Path::new(image_path),
-        &input_dir,
-        STAGED_PREFIX,
-        Some(PROMPT_INPUT_MAX_EDGE),
-    )
+    stage_prompt_inputs(image_paths, &input_dir)
+}
+
+/// Longest edge for each Image→Prompt input when a run reads `count` images. Several
+/// images share the model's context, so each is kept smaller than a single one.
+fn prompt_input_max_edge(count: usize) -> u32 {
+    if count > 1 {
+        PROMPT_SET_INPUT_MAX_EDGE
+    } else {
+        PROMPT_INPUT_MAX_EDGE
+    }
+}
+
+/// [`stage_input_images`] into `input_dir`.
+fn stage_prompt_inputs(
+    image_paths: &[String],
+    input_dir: &Path,
+) -> Result<Vec<StagedInput>, String> {
+    let max_edge = prompt_input_max_edge(image_paths.len());
+    image_paths
+        .iter()
+        .enumerate()
+        .map(|(i, path)| {
+            stage_into(Path::new(path), input_dir, STAGED_PREFIX, Some(max_edge)).map_err(|e| {
+                if image_paths.len() > 1 {
+                    format!("Image {}: {e}", i + 1)
+                } else {
+                    e
+                }
+            })
+        })
+        // Stops at the first failure; the copies collected so far are dropped (deleted).
+        .collect()
 }
 
 /// Copy `image_path` into ComfyUI's input folder for one Upscale run, at full size: the job
@@ -443,17 +478,24 @@ fn path_key(path: &Path) -> String {
     }
 }
 
-/// Image paths that jobs in the queue (waiting, running or paused) will read: a Prompt Tools
-/// or Select by name job's `imagePath`, and a generate's Vary start image
-/// (`values.img2img.path`), inpaint mask (`values.img2img.maskPath`) and ControlNet control
-/// image (`values.controlnet.path`). Upscale and Remove background read gallery images only.
+/// Image paths that jobs in the queue (waiting, running or paused) will read: each of an
+/// Image to Prompt job's `imagePaths` (`imagePath` for one an older build queued), a Select
+/// by name job's `imagePath`, and a generate's Vary start image (`values.img2img.path`),
+/// inpaint mask (`values.img2img.maskPath`) and ControlNet control image
+/// (`values.controlnet.path`). Upscale and Remove background read gallery images only.
 fn paths_in_use(jobs: &[Job]) -> HashSet<String> {
     jobs.iter()
         .filter_map(|job| {
             let params = serde_json::from_str::<serde_json::Value>(&job.params_json).ok()?;
             Some(match job.kind {
                 JobKind::PromptTools | JobKind::SelectMask => {
-                    vec![params.get("imagePath").cloned()]
+                    let list = params.get("imagePaths").and_then(|v| v.as_array());
+                    list.into_iter()
+                        .flatten()
+                        .cloned()
+                        .map(Some)
+                        .chain([params.get("imagePath").cloned()])
+                        .collect()
                 }
                 JobKind::Generate => GENERATE_IMAGE_FIELDS
                     .iter()
@@ -794,6 +836,76 @@ mod tests {
         let elsewhere = dir.join("sub").join(old.file_name().unwrap());
         assert!(!is_upload(&dir, &elsewhere));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_queued_image_to_prompt_job_keeps_every_image_it_reads() {
+        let dir = tmp("set-in-use");
+        let uploads: Vec<PathBuf> = (0..4)
+            .map(|_| save_upload(&dir, &encoded(ImageFormat::Png, 2, 2)).unwrap())
+            .collect();
+        let path = |i: usize| uploads[i].display().to_string();
+        let set = Job {
+            params_json: serde_json::json!({
+                "imagePaths": [path(0), path(1), path(2)],
+                "format": "general",
+                "target": "auto",
+                "mode": "common"
+            })
+            .to_string(),
+            ..job(JobKind::PromptTools, "")
+        };
+        // Only the fourth upload is free to delete.
+        assert_eq!(
+            unused_uploads(&dir, &paths_in_use(&[set])),
+            vec![uploads[3].clone()]
+        );
+        // A job an older build queued names one `imagePath`.
+        let old = job(JobKind::PromptTools, &path(3));
+        assert!(paths_in_use(&[old]).contains(&path_key(&uploads[3])));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_image_of_a_set_is_staged_checked_and_cleaned_up() {
+        let base = tmp("stage-set");
+        let input = base.join("input");
+        let png = base.join("a.png");
+        fs::write(&png, encoded(ImageFormat::Png, 4, 4)).unwrap();
+        let big = base.join("big.webp");
+        fs::write(&big, encoded(ImageFormat::WebP, 1500, 10)).unwrap();
+        let paths = vec![png.display().to_string(), big.display().to_string()];
+
+        let staged = stage_prompt_inputs(&paths, &input).unwrap();
+        assert_eq!(staged.len(), 2);
+        assert_eq!(staged_inputs(&input).len(), 2);
+        // Kept in order; in a set, each image is shrunk to the smaller edge.
+        assert!(staged[0].filename().ends_with(".png"));
+        let shrunk = image::open(input.join(staged[1].filename())).unwrap();
+        assert_eq!(shrunk.width(), PROMPT_SET_INPUT_MAX_EDGE);
+        drop(staged);
+        assert!(staged_inputs(&input).is_empty());
+
+        // On its own the same image keeps its size: under the single-image edge.
+        let one = stage_prompt_inputs(&paths[1..], &input).unwrap();
+        assert!(one[0].filename().ends_with(".webp"));
+        drop(one);
+
+        // One bad image refuses the whole run, says which one, and leaves nothing behind.
+        let text = base.join("notes.png");
+        fs::write(&text, b"just text").unwrap();
+        let bad = vec![
+            png.display().to_string(),
+            text.display().to_string(),
+            big.display().to_string(),
+        ];
+        let err = stage_prompt_inputs(&bad, &input).unwrap_err();
+        assert!(err.starts_with("Image 2: "), "{err}");
+        assert!(staged_inputs(&input).is_empty());
+        let missing = vec![base.join("gone.png").display().to_string()];
+        let err = stage_prompt_inputs(&missing, &input).unwrap_err();
+        assert!(err.starts_with("image not found"), "{err}");
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

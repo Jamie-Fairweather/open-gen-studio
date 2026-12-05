@@ -1,6 +1,8 @@
 import {
+  IMAGE_TO_PROMPT_MAX_IMAGES,
   imageToPromptFields,
   isToolUpload,
+  parseImageSetMode,
   type PromptFormatId,
   type PromptTargetId,
 } from "@/lib/prompt-tools"
@@ -67,28 +69,42 @@ function parseTarget(v: unknown): PromptTargetId {
   return "auto"
 }
 
+/**
+ * Saved Image to Prompt images, in order: the `imagePaths` list, or the one `imagePath`
+ * an older build saved. Uploads are left out (they are deleted at launch, and older builds
+ * saved them), as are blanks, repeats and anything past the cap.
+ */
+function parseImagePaths(o: Record<string, unknown>): string[] {
+  const raw: unknown[] = Array.isArray(o.imagePaths)
+    ? o.imagePaths
+    : [o.imagePath]
+  const paths: string[] = []
+  for (const p of raw) {
+    if (typeof p !== "string" || !p.trim() || isToolUpload(p)) continue
+    if (!paths.includes(p)) paths.push(p)
+  }
+  return paths.slice(0, IMAGE_TO_PROMPT_MAX_IMAGES)
+}
+
 function parseImageToPrompt(raw: unknown): PersistedImageToPrompt {
   const o = isRecord(raw) ? raw : {}
   const format = parseFormat(o.format)
   const result = asString(o.result)
-  // Uploads are deleted at launch (older builds saved them): don't point at a gone file.
-  const imagePath =
-    typeof o.imagePath === "string" && !isToolUpload(o.imagePath)
-      ? o.imagePath
-      : null
+  const imagePaths = parseImagePaths(o)
+  const imageMode = parseImageSetMode(o.imageMode)
   // A saved `previewUrl` (older builds) is ignored: it is an asset URL holding the image's
-  // full path, so it would go stale when the data folder moves. The host stores
-  // `imagePath` relative to the data folder and hands it back whole; the preview is made
-  // from it on restore.
+  // full path, so it would go stale when the data folder moves. The host stores the paths
+  // relative to the data folder and hands them back whole; previews are made from them.
   return {
-    imagePath,
+    imagePaths,
+    imageMode,
     format,
     target: parseTarget(o.target),
     result,
     negative: typeof o.negative === "string" ? o.negative : null,
     // `result` is the source of truth; stored `fields` from older builds could
     // disagree with it (edits never reached the text, missing sections).
-    fields: imageToPromptFields(result, format),
+    fields: imageToPromptFields(result, format, imagePaths.length, imageMode),
     galleryOpen: asBool(o.galleryOpen),
     thinking: asBool(o.thinking),
     jobId: asJobId(o.jobId),
@@ -117,9 +133,10 @@ export function serializeToolsSession(
     toolsPath: currentToolsPath(),
     imageToPrompt: {
       // An upload is a temporary copy (possibly a personal photo): never saved.
-      imagePath: isToolUpload(state.imageToPrompt.imagePath)
-        ? null
-        : state.imageToPrompt.imagePath,
+      imagePaths: state.imageToPrompt.imagePaths.filter(
+        (p) => !isToolUpload(p)
+      ),
+      imageMode: state.imageToPrompt.imageMode,
       format: state.imageToPrompt.format,
       target: state.imageToPrompt.target,
       result: state.imageToPrompt.result,

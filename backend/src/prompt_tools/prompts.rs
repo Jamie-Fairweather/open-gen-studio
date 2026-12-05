@@ -1,7 +1,7 @@
 //! Target dialect hints and custom/enhance prompt strings.
 
 use super::sections::{json_key_list, structured_section_lines};
-use super::types::{PromptFormat, PromptTarget};
+use super::types::{ImageInput, ImageSetMode, PromptFormat, PromptTarget};
 
 pub(crate) fn target_dialect_hint(target: PromptTarget) -> &'static str {
     match target {
@@ -156,27 +156,181 @@ a movie frame rather than a casual snapshot."
     }
 }
 
-/// Image to Prompt's system prompt for output `format`: the rules the model follows, sent
-/// as `TextGenerateV2`'s `system_prompt` so they read as standing instructions rather than
-/// as part of the user's message.
-pub(crate) fn image_instructions(format: PromptFormat) -> String {
-    match format {
-        PromptFormat::General => general_custom_prompt(),
-        PromptFormat::Structured => structured_custom_prompt(),
-        PromptFormat::Json => json_custom_prompt(),
-        PromptFormat::GraphicDesign => graphic_custom_prompt(),
+/// How a system prompt for several images opens: the role, and that `count` images come in
+/// order, so the model can name them.
+fn set_intro(count: usize) -> String {
+    format!("{IMAGE_ROLE} You are given {count} images, in order (Image 1 is the first).")
+}
+
+/// [`output_only_rules`] for a run on several images, whose answer is `what` (one prompt,
+/// one part per image, or a list) rather than always a single prompt.
+fn set_output_rules(what: &str) -> String {
+    format!(
+        "Avoid meta phrases like \"These images show\" or \"You are looking at\". Never append \
+Notes, disclaimers, compliance commentary, explanations, or markdown headers. No alternatives, \
+no second draft, no separators (---) and no end markers like [End]. Output ONLY the {what}."
+    )
+}
+
+/// Image to Prompt's rules for "Common style": one prompt in `format` for the look `count`
+/// images share, not for any one of them.
+fn common_style_prompt(format: PromptFormat, count: usize) -> String {
+    let shape = match format {
+        PromptFormat::General => "Write a single dense text-to-image prompt for that shared \
+style, in flowing generation-ready language (not a list). Prefer concrete visual facts over mood \
+words."
+            .to_string(),
+        PromptFormat::Structured => format!(
+            "Output ONLY these labeled sections, one per line, using exactly these labels:\n\
+{}Fill each with what the images have in common; write \"varies\" where they share nothing.",
+            structured_section_lines()
+        ),
+        PromptFormat::Json => format!(
+            "Respond with ONLY a valid JSON object (no markdown) using keys: {}, \
+negative_suggestions (array of strings for things that would break the shared style). Fill \
+each key with what the images have in common; use \"varies\" where they share nothing.",
+            json_key_list()
+        ),
+        PromptFormat::GraphicDesign => "Write a single cohesive graphic-design brief for the \
+design language they share: medium, layout grid, typography (font feel, weight, size \
+hierarchy), brand feel, color palette, composition hierarchy and negative space."
+            .to_string(),
+    };
+    let what = if format == PromptFormat::Json {
+        "JSON object"
+    } else {
+        "prompt text"
+    };
+    format!(
+        "{} Find the visual style they share: medium and capture character (photo look, era, \
+grain), color palette and grade, lighting, texture, composition and camera habits, and mood. \
+Describe that shared look so new images in the same style could be made from it. Mention a \
+subject, setting or prop only when every image has it; leave out what only some of them show.\n\
+{shape} {}",
+        set_intro(count),
+        set_output_rules(what),
+    )
+}
+
+/// Image to Prompt's rules for "Describe each": one recreation prompt in `format` per
+/// image, in order, each under its `Image N:` label (a JSON array holds them instead).
+fn each_image_prompt(format: PromptFormat, count: usize) -> String {
+    let shape = match format {
+        PromptFormat::General => "For each image, write a single dense text-to-image prompt \
+that could recreate it almost 1:1, weaving the checklist below into flowing generation-ready \
+language (not a numbered list)."
+            .to_string(),
+        PromptFormat::Structured => format!(
+            "For each image, output these labeled sections, one per line, using exactly these \
+labels:\n{}",
+            structured_section_lines()
+        ),
+        PromptFormat::Json => format!(
+            "Respond with ONLY a valid JSON array (no markdown) holding one object per image, in \
+order, each using keys: {}, negative_suggestions (array of strings for things that would break \
+the recreation).",
+            json_key_list()
+        ),
+        PromptFormat::GraphicDesign => "For each image, write a graphic-design brief that could \
+recreate its layout almost 1:1: medium, layout grid, typography (font feel, weight, size \
+hierarchy), brand feel, exact color palette, composition hierarchy, negative space, and any \
+visible text (quote exactly)."
+            .to_string(),
+    };
+    let (labels, what) = if format == PromptFormat::Json {
+        ("", "JSON array")
+    } else {
+        (
+            "Start each image's part with its own label line - `Image 1:`, `Image 2:` and so on - \
+and leave a blank line between parts. Cover every image, in order.\n",
+            "labeled parts",
+        )
+    };
+    format!(
+        "{} {shape}\n{labels}{}\n{}",
+        set_intro(count),
+        recreation_detail_instruction(),
+        set_output_rules(what),
+    )
+}
+
+/// Image to Prompt's rules for "What's different": a list of how `count` images differ.
+/// The output format doesn't apply: the answer is always a plain list.
+fn difference_prompt(count: usize) -> String {
+    format!(
+        "{} Compare them and list what is different between them: subject and count, pose and \
+facing, clothing, setting, spatial layout, camera and framing, lighting, color, medium and \
+capture feel, and any visible text. Leave out what they share. Write one difference per line, \
+starting with \"- \", and say which image has what (Image 1, Image 2, …). Use concrete visual \
+words a text-to-image prompt could reuse. {}",
+        set_intro(count),
+        set_output_rules("list"),
+    )
+}
+
+/// Image to Prompt's system prompt for output `format` and the images it reads (`input`):
+/// the rules the model follows, sent as `TextGenerateV2`'s `system_prompt` so they read as
+/// standing instructions rather than as part of the user's message. Each mode for several
+/// images has its own rules; one image gets the format's recreation rules.
+pub(crate) fn image_instructions(format: PromptFormat, input: ImageInput) -> String {
+    let count = input.count();
+    match input.mode() {
+        None => match format {
+            PromptFormat::General => general_custom_prompt(),
+            PromptFormat::Structured => structured_custom_prompt(),
+            PromptFormat::Json => json_custom_prompt(),
+            PromptFormat::GraphicDesign => graphic_custom_prompt(),
+        },
+        Some(ImageSetMode::Common) => common_style_prompt(format, count),
+        Some(ImageSetMode::Each) => each_image_prompt(format, count),
+        Some(ImageSetMode::Difference) => difference_prompt(count),
     }
 }
 
-/// Image to Prompt's user turn, sent beside the image as `TextGenerateV2`'s `prompt`: a
-/// short ask for `format`'s shape, then the hint for `target`. The full rules are in
-/// [`image_instructions`].
-pub(crate) fn image_request(format: PromptFormat, target: PromptTarget) -> String {
-    let ask = match format {
-        PromptFormat::General => "Write the prompt for this image.",
-        PromptFormat::Structured => "Write the labeled sections for this image.",
-        PromptFormat::Json => "Write the JSON object for this image.",
-        PromptFormat::GraphicDesign => "Write the graphic-design brief for this image.",
+/// Image to Prompt's user turn, sent beside the images as `TextGenerateV2`'s `prompt`: a
+/// short ask for `format`'s shape (and, for several images, the mode), then the hint for
+/// `target`. "What's different" asks for a list, so it takes no target hint. The full
+/// rules are in [`image_instructions`].
+pub(crate) fn image_request(
+    format: PromptFormat,
+    target: PromptTarget,
+    input: ImageInput,
+) -> String {
+    let count = input.count();
+    let ask = match (input.mode(), format) {
+        (None, PromptFormat::General) => "Write the prompt for this image.".to_string(),
+        (None, PromptFormat::Structured) => "Write the labeled sections for this image.".into(),
+        (None, PromptFormat::Json) => "Write the JSON object for this image.".into(),
+        (None, PromptFormat::GraphicDesign) => {
+            "Write the graphic-design brief for this image.".into()
+        }
+        (Some(ImageSetMode::Common), PromptFormat::General) => {
+            format!("Write the prompt for the style these {count} images share.")
+        }
+        (Some(ImageSetMode::Common), PromptFormat::Structured) => {
+            format!("Write the labeled sections for the style these {count} images share.")
+        }
+        (Some(ImageSetMode::Common), PromptFormat::Json) => {
+            format!("Write the JSON object for the style these {count} images share.")
+        }
+        (Some(ImageSetMode::Common), PromptFormat::GraphicDesign) => {
+            format!("Write the graphic-design brief for the design these {count} images share.")
+        }
+        (Some(ImageSetMode::Each), PromptFormat::General) => {
+            format!("Write one prompt for each of these {count} images.")
+        }
+        (Some(ImageSetMode::Each), PromptFormat::Structured) => {
+            format!("Write the labeled sections for each of these {count} images.")
+        }
+        (Some(ImageSetMode::Each), PromptFormat::Json) => {
+            format!("Write the JSON array with one object for each of these {count} images.")
+        }
+        (Some(ImageSetMode::Each), PromptFormat::GraphicDesign) => {
+            format!("Write a graphic-design brief for each of these {count} images.")
+        }
+        (Some(ImageSetMode::Difference), _) => {
+            return format!("List what is different between these {count} images.");
+        }
     };
     format!("{ask}{}", target_dialect_hint(target))
 }
@@ -253,6 +407,7 @@ mod tests {
         enhance_request, enhance_system_prompt, image_instructions, image_request,
         target_dialect_hint,
     };
+    use crate::prompt_tools::types::{ImageInput, ImageSetMode};
     use crate::prompt_tools::{PromptFormat, PromptTarget};
 
     const FORMATS: [PromptFormat; 4] = [
@@ -299,26 +454,130 @@ mod tests {
 
     #[test]
     fn each_format_asks_for_its_own_shape() {
-        assert!(image_instructions(PromptFormat::Json).contains("valid JSON object"));
-        assert!(image_instructions(PromptFormat::Structured).contains("labeled sections"));
-        assert!(image_instructions(PromptFormat::General).contains("single dense"));
-        assert!(image_instructions(PromptFormat::GraphicDesign).contains("graphic-design"));
+        let one = |format| image_instructions(format, ImageInput::One);
+        assert!(one(PromptFormat::Json).contains("valid JSON object"));
+        assert!(one(PromptFormat::Structured).contains("labeled sections"));
+        assert!(one(PromptFormat::General).contains("single dense"));
+        assert!(one(PromptFormat::GraphicDesign).contains("graphic-design"));
     }
 
     #[test]
     fn image_rules_are_the_system_prompt_and_the_request_carries_format_and_target() {
         for format in FORMATS {
-            let rules = image_instructions(format);
+            let rules = image_instructions(format, ImageInput::One);
             assert!(rules.starts_with("You turn images into text-to-image prompts."));
             assert!(!rules.contains("Optimize for"), "{format:?}");
 
-            let request = image_request(format, PromptTarget::StableDiffusion);
+            let request = image_request(format, PromptTarget::StableDiffusion, ImageInput::One);
             assert!(request.starts_with("Write the "), "{format:?}");
             assert!(request.ends_with(target_dialect_hint(PromptTarget::StableDiffusion)));
             // Short: the checklist stays in the system prompt.
             assert!(!request.contains("Spatial layout"), "{format:?}");
-            assert!(image_request(format, PromptTarget::Auto).ends_with("this image."));
+            assert!(
+                image_request(format, PromptTarget::Auto, ImageInput::One).ends_with("this image.")
+            );
         }
-        assert!(image_request(PromptFormat::Json, PromptTarget::Flux).contains("JSON object"));
+        assert!(
+            image_request(PromptFormat::Json, PromptTarget::Flux, ImageInput::One)
+                .contains("JSON object")
+        );
+    }
+
+    const MODES: [ImageSetMode; 3] = [
+        ImageSetMode::Common,
+        ImageSetMode::Each,
+        ImageSetMode::Difference,
+    ];
+
+    #[test]
+    fn a_single_image_ignores_the_mode() {
+        // A list of one is today's captioning, whatever mode the panel last had.
+        for mode in MODES {
+            assert_eq!(ImageInput::new(1, mode), ImageInput::One);
+            for format in FORMATS {
+                assert_eq!(
+                    image_instructions(format, ImageInput::new(1, mode)),
+                    image_instructions(format, ImageInput::One)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn each_mode_for_several_images_has_its_own_system_instructions() {
+        for format in FORMATS {
+            let set = |mode| image_instructions(format, ImageInput::new(3, mode));
+            let (common, each, difference) = (
+                set(ImageSetMode::Common),
+                set(ImageSetMode::Each),
+                set(ImageSetMode::Difference),
+            );
+            for rules in [&common, &each, &difference] {
+                assert!(rules.starts_with("You turn images into text-to-image prompts."));
+                assert!(
+                    rules.contains("You are given 3 images, in order"),
+                    "{rules}"
+                );
+                assert!(!rules.contains("Optimize for"), "{format:?}");
+                assert_ne!(*rules, image_instructions(format, ImageInput::One));
+            }
+            assert_ne!(common, each, "{format:?}");
+            assert_ne!(common, difference, "{format:?}");
+            assert_ne!(each, difference, "{format:?}");
+
+            assert!(common.contains("style they share"), "{format:?}");
+            assert!(
+                common.contains("only when every image has it"),
+                "{format:?}"
+            );
+            assert!(difference.contains("what is different between them"));
+            assert!(difference.contains("one difference per line"));
+            // Each image is recreated, so the recreation checklist comes along.
+            assert!(each.contains("Spatial layout (critical)"), "{format:?}");
+        }
+        // "Describe each" labels every part, except in JSON where an array holds them.
+        let each = |format| image_instructions(format, ImageInput::new(2, ImageSetMode::Each));
+        assert!(each(PromptFormat::General).contains("`Image 1:`, `Image 2:`"));
+        assert!(each(PromptFormat::Structured).contains("`Image 1:`, `Image 2:`"));
+        assert!(each(PromptFormat::Json).contains("valid JSON array"));
+        assert!(!each(PromptFormat::Json).contains("`Image 1:`"));
+        // The shared-style sections use the labels the section editor reads.
+        let common = image_instructions(
+            PromptFormat::Structured,
+            ImageInput::new(2, ImageSetMode::Common),
+        );
+        assert!(common.contains("Medium: …\n") && common.contains("Lighting: …"));
+        // "What's different" is always a list: the format doesn't change it.
+        let difference =
+            |format| image_instructions(format, ImageInput::new(4, ImageSetMode::Difference));
+        for format in FORMATS {
+            assert_eq!(difference(format), difference(PromptFormat::General));
+        }
+    }
+
+    #[test]
+    fn the_request_for_several_images_names_the_count_and_the_mode() {
+        let ask =
+            |format, mode| image_request(format, PromptTarget::Flux, ImageInput::new(3, mode));
+        assert!(ask(PromptFormat::General, ImageSetMode::Common)
+            .starts_with("Write the prompt for the style these 3 images share."));
+        assert!(ask(PromptFormat::Json, ImageSetMode::Each)
+            .starts_with("Write the JSON array with one object for each of these 3 images."));
+        assert!(ask(PromptFormat::Structured, ImageSetMode::Each)
+            .starts_with("Write the labeled sections for each of these 3 images."));
+        for mode in [ImageSetMode::Common, ImageSetMode::Each] {
+            for format in FORMATS {
+                let request = ask(format, mode);
+                assert!(request.ends_with(target_dialect_hint(PromptTarget::Flux)));
+                assert!(!request.contains("Spatial layout"), "{format:?} {mode:?}");
+            }
+        }
+        // A list of differences takes no target hint.
+        for format in FORMATS {
+            assert_eq!(
+                ask(format, ImageSetMode::Difference),
+                "List what is different between these 3 images."
+            );
+        }
     }
 }

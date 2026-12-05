@@ -17,7 +17,7 @@ describe("tools-session job ids", () => {
     expect(parseToolsSessionFields({}).imageToPrompt.jobId).toBeNull()
 
     const ser = serializeToolsSession({
-      imageToPrompt: { ...parsed.imageToPrompt, previewUrl: null },
+      imageToPrompt: parsed.imageToPrompt,
       promptEnhance: { ...parsed.promptEnhance, jobId: "pe-2" },
     })
     expect(ser.imageToPrompt.jobId).toBe("tip-1")
@@ -35,7 +35,7 @@ describe("tools-session Think first", () => {
     expect(old.promptEnhance.thinking).toBe(false)
 
     const ser = serializeToolsSession({
-      imageToPrompt: { ...old.imageToPrompt, previewUrl: null, thinking: true },
+      imageToPrompt: { ...old.imageToPrompt, thinking: true },
       promptEnhance: { ...old.promptEnhance, thinking: false },
     })
     expect(ser.imageToPrompt.thinking).toBe(true)
@@ -56,7 +56,7 @@ describe("tools-session reasoning", () => {
       progress: { step: 12, max: 4096 },
     }
     const ser = serializeToolsSession({
-      imageToPrompt: { ...base.imageToPrompt, previewUrl: null, ...live },
+      imageToPrompt: { ...base.imageToPrompt, ...live },
       promptEnhance: { ...base.promptEnhance, ...live },
     })
     const saved = JSON.stringify(ser)
@@ -72,38 +72,126 @@ describe("tools-session uploads", () => {
     const parsed = parseToolsSessionFields({
       imageToPrompt: { imagePath: upload, previewUrl: "asset://x" },
     })
-    expect(parsed.imageToPrompt.imagePath).toBeNull()
+    expect(parsed.imageToPrompt.imagePaths).toEqual([])
 
     const fromGallery = parseToolsSessionFields({
       imageToPrompt: { imagePath: "C:/Lib/gallery/a.png", previewUrl: "p" },
     }).imageToPrompt
-    expect(fromGallery.imagePath).toBe("C:/Lib/gallery/a.png")
+    expect(fromGallery.imagePaths).toEqual(["C:/Lib/gallery/a.png"])
 
+    // A set keeps its gallery images and drops its uploads.
     const ser = serializeToolsSession({
-      imageToPrompt: { ...fromGallery, imagePath: upload, previewUrl: "p" },
+      imageToPrompt: {
+        ...fromGallery,
+        imagePaths: [
+          upload,
+          "C:/Lib/gallery/a.png",
+          upload.replace("abc", "d"),
+        ],
+      },
       promptEnhance: parseToolsSessionFields({}).promptEnhance,
     })
-    expect(ser.imageToPrompt.imagePath).toBeNull()
+    expect(ser.imageToPrompt.imagePaths).toEqual(["C:/Lib/gallery/a.png"])
     expect(
       serializeToolsSession({
-        imageToPrompt: { ...fromGallery, previewUrl: "p" },
+        imageToPrompt: { ...fromGallery, imagePaths: [upload] },
         promptEnhance: parseToolsSessionFields({}).promptEnhance,
-      }).imageToPrompt.imagePath
-    ).toBe("C:/Lib/gallery/a.png")
+      }).imageToPrompt.imagePaths
+    ).toEqual([])
+  })
+})
+
+describe("tools-session image sets", () => {
+  it("saves and restores every image in order, with the mode", () => {
+    const paths = [
+      "C:/Lib/gallery/a.png",
+      "D:/Photos/b.jpg",
+      "C:/Lib/gallery/c.webp",
+    ]
+    const ser = serializeToolsSession({
+      imageToPrompt: {
+        ...parseToolsSessionFields({}).imageToPrompt,
+        imagePaths: paths,
+        imageMode: "difference",
+      },
+      promptEnhance: parseToolsSessionFields({}).promptEnhance,
+    })
+    expect(ser.imageToPrompt.imagePaths).toEqual(paths)
+    expect(ser.imageToPrompt.imageMode).toBe("difference")
+    expect(ser.imageToPrompt).not.toHaveProperty("imagePath")
+
+    const back = parseToolsSessionFields(
+      JSON.parse(JSON.stringify(ser))
+    ).imageToPrompt
+    expect(back.imagePaths).toEqual(paths)
+    expect(back.imageMode).toBe("difference")
+  })
+
+  it("reads a session from an older build as one image in Common style", () => {
+    const old = parseToolsSessionFields({
+      imageToPrompt: { imagePath: "C:/Lib/gallery/a.png", format: "general" },
+    }).imageToPrompt
+    expect(old.imagePaths).toEqual(["C:/Lib/gallery/a.png"])
+    expect(old.imageMode).toBe("common")
+    expect(parseToolsSessionFields({}).imageToPrompt.imagePaths).toEqual([])
+  })
+
+  it("drops junk, repeats and anything past the cap from a saved list", () => {
+    const parsed = parseToolsSessionFields({
+      imageToPrompt: {
+        imagePaths: [
+          "/a.png",
+          7,
+          "",
+          "/a.png",
+          "/b.png",
+          "/c.png",
+          "/d.png",
+          "/e.png",
+          "/f.png",
+          "/g.png",
+        ],
+        imageMode: "sideways",
+      },
+    }).imageToPrompt
+    expect(parsed.imagePaths).toEqual([
+      "/a.png",
+      "/b.png",
+      "/c.png",
+      "/d.png",
+      "/e.png",
+      "/f.png",
+    ])
+    expect(parsed.imageMode).toBe("common")
+  })
+
+  it("has section editors for a set only in Common style", () => {
+    const result = "Subject: varies\nLighting: hard flash"
+    const set = (imageMode: string) =>
+      parseToolsSessionFields({
+        imageToPrompt: {
+          format: "structured",
+          result,
+          imagePaths: ["/a.png", "/b.png"],
+          imageMode,
+        },
+      }).imageToPrompt.fields
+    expect(set("common")).toMatchObject({ Lighting: "hard flash" })
+    expect(set("each")).toBeNull()
+    expect(set("difference")).toBeNull()
   })
 })
 
 describe("tools-session paths", () => {
-  it("saves the image path but never a preview URL, which names the data folder", () => {
+  it("saves the image paths but never a preview URL, which names the data folder", () => {
     const ser = serializeToolsSession({
       imageToPrompt: {
         ...parseToolsSessionFields({}).imageToPrompt,
-        imagePath: "C:\\Lib\\gallery\\a.png",
-        previewUrl: "http://asset.localhost/C%3A%5CLib%5Cgallery%5Ca.png",
+        imagePaths: ["C:\\Lib\\gallery\\a.png"],
       },
       promptEnhance: parseToolsSessionFields({}).promptEnhance,
     })
-    expect(ser.imageToPrompt.imagePath).toBe("C:\\Lib\\gallery\\a.png")
+    expect(ser.imageToPrompt.imagePaths).toEqual(["C:\\Lib\\gallery\\a.png"])
     expect(JSON.stringify(ser)).not.toContain("asset.localhost")
     expect(ser.imageToPrompt).not.toHaveProperty("previewUrl")
   })
@@ -115,7 +203,7 @@ describe("tools-session paths", () => {
         previewUrl: "http://asset.localhost/C%3A%5COld%5Cgallery%5Ca.png",
       },
     }).imageToPrompt
-    expect(parsed.imagePath).toBe("D:\\Moved\\gallery\\a.png")
+    expect(parsed.imagePaths).toEqual(["D:\\Moved\\gallery\\a.png"])
     expect(parsed).not.toHaveProperty("previewUrl")
   })
 })
@@ -176,7 +264,7 @@ describe("tools-session", () => {
     expect(parsed).toMatchObject({
       toolsPath: "/tools",
       imageToPrompt: {
-        imagePath: "/img.png",
+        imagePaths: ["/img.png"],
         negative: "bad",
         format: "general",
         target: "auto",
@@ -202,7 +290,7 @@ describe("tools-session", () => {
     ).toMatchObject({
       toolsPath: null,
       imageToPrompt: {
-        imagePath: null,
+        imagePaths: [],
         negative: null,
       },
       promptEnhance: { negative: null },
@@ -232,8 +320,8 @@ describe("tools-session", () => {
 
     const ser = serializeToolsSession({
       imageToPrompt: {
-        imagePath: null,
-        previewUrl: null,
+        imagePaths: [],
+        imageMode: "common",
         format: "general",
         target: "auto",
         result: "",

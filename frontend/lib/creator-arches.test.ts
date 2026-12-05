@@ -142,7 +142,12 @@ describe("creator-arches", () => {
       arch.slots.find((s) => s.role === role)?.defaultUrl
     expect(url(klein, "clip")).toBe(url(zImage, "text_encoder"))
     expect(url(klein, "clip")).not.toBe(url(flux2, "clip"))
-    expect(url(klein, "vae")).toBe(url(flux2, "vae"))
+    // The full Flux.2 VAE Ideogram 4 shares; Flux.2 Dev decodes with the small decoder.
+    const ideogram = ARCHES.find((a) => a.key === "ideogram4")!
+    expect(url(klein, "vae")).toBe(url(ideogram, "vae"))
+    expect(url(flux2, "vae")).toMatch(
+      /full_encoder_small_decoder\.safetensors$/
+    )
     expect(flux2.capabilities.loras).toBe(true)
     expect(archDefFor("flux2", { flux2Variant: "klein" })?.key).toBe(
       "flux2:klein"

@@ -21,3 +21,10 @@ export const SETTING_NOTIFY_WHEN_DONE = "notify_when_done" satisfies SettingKey
  */
 export const SETTING_EXPORT_PARAMETERS =
   "export_parameters" satisfies SettingKey
+/**
+ * `0` makes Blueprints always use their standard model files; on by default, so a Blueprint
+ * that offers a smaller copy (int8 on NVIDIA RTX 20-series and newer, nvfp4 on RTX 50)
+ * downloads and runs it on a card that handles it well.
+ */
+export const SETTING_SMALLER_MODEL_FILES =
+  "smaller_model_files" satisfies SettingKey

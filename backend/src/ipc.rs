@@ -187,7 +187,8 @@ pub struct UpscaleUpdated(pub String);
 #[tauri_specta(event_name = "custom-nodes://updated")]
 pub struct CustomNodesUpdated(pub String);
 
-/// `blueprints://updated` payload: the id of a Blueprint that was installed, saved or removed.
+/// `blueprints://updated` payload: the id of a Blueprint that was installed, saved or removed,
+/// or empty when a setting changed which model files every Blueprint picks.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 #[tauri_specta(event_name = "blueprints://updated")]
 pub struct BlueprintsUpdated(pub String);

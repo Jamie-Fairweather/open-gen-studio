@@ -263,6 +263,7 @@ mod tests {
             gated: false,
             role: "unet".into(),
             acceptance: None,
+            alternatives: Vec::new(),
         }
     }
 

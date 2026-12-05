@@ -119,14 +119,21 @@ export function revisionPinned(url) {
 }
 
 /**
- * The downloadable entries of one manifest: Blueprint `models` and LoRA `variants`.
- * Entries with no URL are placed by hand and have nothing to pin.
+ * The downloadable entries of one manifest: Blueprint `models` (each model's smaller
+ * `alternatives` too, in the model's `path`) and LoRA `variants`. Entries with no URL are
+ * placed by hand and have nothing to pin.
  * @param {Record<string, unknown>} manifest
  * @returns {Array<Record<string, unknown>>}
  */
 export function downloadEntries(manifest) {
+  const models = Array.isArray(manifest.models) ? manifest.models : []
   const list = [
-    ...(Array.isArray(manifest.models) ? manifest.models : []),
+    ...models.flatMap((model) => [
+      model,
+      ...(Array.isArray(model?.alternatives) ? model.alternatives : []).map(
+        (alt) => ({ ...alt, path: model.path })
+      ),
+    ]),
     ...(Array.isArray(manifest.variants) ? manifest.variants : []),
   ]
   return list.filter((e) => typeof e?.url === "string" && e.url.trim() !== "")
@@ -160,7 +167,8 @@ function withPin(entry, pinned) {
  */
 
 /**
- * Pin each downloadable entry of `manifest` with `lookup`.
+ * Pin each downloadable entry of `manifest` with `lookup` (a Blueprint model's smaller
+ * `alternatives` included).
  *
  * - By default only entries that need it are looked up: no `sha256` yet, or a Hugging Face
  *   branch link. A branch link moves to the commit it points at now, and keeps its pinned
@@ -197,11 +205,21 @@ export async function pinManifest(
     changed.push(entry.url)
     return withPin(entry, pinned)
   }
+  /** `entry` pinned, and each of its smaller `alternatives` (Blueprint models). */
+  const pinWithAlternatives = async (entry) => {
+    const pinned = await pin(entry)
+    if (!Array.isArray(pinned?.alternatives)) return pinned
+    const alternatives = []
+    for (const alt of pinned.alternatives) alternatives.push(await pin(alt))
+    return { ...pinned, alternatives }
+  }
   const out = { ...manifest }
   for (const key of ["models", "variants"]) {
     if (!Array.isArray(manifest[key])) continue
     out[key] = []
-    for (const entry of manifest[key]) out[key].push(await pin(entry))
+    for (const entry of manifest[key]) {
+      out[key].push(await pinWithAlternatives(entry))
+    }
   }
   return { manifest: out, changed }
 }

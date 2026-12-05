@@ -14,6 +14,7 @@ use crate::providers::{self, ProviderKind};
 use super::cache::{
     cached_remote_size, probe_remote_size, remote_size_due, save_probe_caches, size_probe_wanted,
 };
+use super::choice;
 use super::crud::read_manifest;
 use super::install::{model_is_ready, model_rel_path};
 use super::paths::{official_dir, official_ref, path_for_asset_protocol, user_dir};
@@ -31,10 +32,7 @@ static SIZE_PROBE_PENDING: AtomicBool = AtomicBool::new(false);
 /// the plain id and the Official one is listed as `official@<id>` (see `paths::official_ref`).
 pub fn list_blueprints(app: &AppHandle, probe_remote: bool) -> Result<Vec<Blueprint>, String> {
     let installed = InstalledModels::load(app)?;
-    let official = official_dir(app).map(|d| scan_root(&d)).unwrap_or_default();
-    let user = user_dir(app).map(|d| scan_root(&d)).unwrap_or_default();
-
-    let mut merged: Vec<Blueprint> = list_entries(official, user)
+    let mut merged: Vec<Blueprint> = listed(app, Some(&installed))
         .into_iter()
         .map(|entry| read_blueprint(entry, &installed, probe_remote))
         .collect();
@@ -50,8 +48,19 @@ pub fn list_blueprints(app: &AppHandle, probe_remote: bool) -> Result<Vec<Bluepr
     Ok(merged)
 }
 
-/// Every downloadable model file an Official or Mine Blueprint names, for the install
-/// ledger's one-time back-fill. Entries with an unsafe path are left out.
+/// Every listed pack from both sides, each model pointed at the file this machine uses
+/// (as [`super::crud::locate`] does), `installed` telling which files are installed.
+fn listed(app: &AppHandle, installed: Option<&InstalledModels>) -> Vec<ListEntry> {
+    let official = official_dir(app).map(|d| scan_root(&d)).unwrap_or_default();
+    let user = user_dir(app).map(|d| scan_root(&d)).unwrap_or_default();
+    let mut entries = list_entries(official, user);
+    choice::choose_for_machine(app, entries.iter_mut().map(|e| &mut e.manifest), installed);
+    entries
+}
+
+/// Every downloadable model file an Official or Mine Blueprint names (each model's smaller
+/// alternatives included), for the install ledger's one-time back-fill. Entries with an
+/// unsafe path are left out.
 pub(crate) fn download_files(app: &AppHandle) -> Vec<KnownFile> {
     let official = official_dir(app).map(|d| scan_root(&d)).unwrap_or_default();
     let user = user_dir(app).map(|d| scan_root(&d)).unwrap_or_default();
@@ -59,6 +68,7 @@ pub(crate) fn download_files(app: &AppHandle) -> Vec<KnownFile> {
         .into_iter()
         .chain(user)
         .flat_map(|(_, manifest)| manifest.models)
+        .flat_map(|m| m.every_file().collect::<Vec<_>>())
         .filter(|m| !m.url.trim().is_empty())
         .filter_map(|m| {
             Some(KnownFile {
@@ -72,18 +82,28 @@ pub(crate) fn download_files(app: &AppHandle) -> Vec<KnownFile> {
 /// Every listed Blueprint (by its list id) with all its model files, for the uninstall
 /// protect set. A pack with an entry that could point outside the library is left out: it
 /// can never be installed, so it protects nothing.
+///
+/// Each model counts with the file this machine uses (the pack is installed when those
+/// are), so an alternative no pack picks reads as unused.
 pub(crate) fn pack_files(app: &AppHandle) -> Vec<PackFiles> {
-    let official = official_dir(app).ok();
-    let user = user_dir(app).ok();
-    pack_files_in(official.as_deref(), user.as_deref())
+    let installed = InstalledModels::load(app)
+        .inspect_err(|e| log::warn!("uninstall: couldn't read the install ledger: {e}"))
+        .ok();
+    packs_of(listed(app, installed.as_ref()))
 }
 
 /// [`pack_files`] for the Blueprints in the `official` and `user` folders (either may be
-/// missing).
+/// missing). No machine pick is made, so each model counts with its standard file.
+#[cfg(test)]
 pub(crate) fn pack_files_in(official: Option<&Path>, user: Option<&Path>) -> Vec<PackFiles> {
     let official = official.map(scan_root).unwrap_or_default();
     let user = user.map(scan_root).unwrap_or_default();
-    list_entries(official, user)
+    packs_of(list_entries(official, user))
+}
+
+/// The protect-set row for each of `entries`, leaving out a pack with an unsafe path.
+fn packs_of(entries: Vec<ListEntry>) -> Vec<PackFiles> {
+    entries
         .into_iter()
         .filter_map(|entry| {
             let files = entry
@@ -260,14 +280,13 @@ fn run_size_probe(app: &AppHandle) {
     }
 }
 
-/// True when any listed Blueprint has a model [`needs_remote_probe`] picks.
+/// True when any listed Blueprint has a model [`needs_remote_probe`] picks. Only the files
+/// the list shows count: an alternative this machine doesn't use is never probed.
 fn remote_probe_needed(app: &AppHandle) -> bool {
-    let official = official_dir(app).map(|d| scan_root(&d)).unwrap_or_default();
-    let user = user_dir(app).map(|d| scan_root(&d)).unwrap_or_default();
-    official
+    let installed = InstalledModels::load(app).ok();
+    listed(app, installed.as_ref())
         .iter()
-        .chain(&user)
-        .flat_map(|(_, manifest)| &manifest.models)
+        .flat_map(|entry| &entry.manifest.models)
         .any(needs_remote_probe)
 }
 
@@ -408,6 +427,7 @@ mod tests {
             gated,
             role: String::new(),
             acceptance: None,
+            alternatives: Vec::new(),
         }
     }
 

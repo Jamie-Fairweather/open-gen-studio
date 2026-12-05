@@ -47,6 +47,11 @@ pub enum SettingKey {
     /// in a JPEG or WebP); anything else (or no row) writes them.
     #[serde(rename = "export_parameters")]
     ExportParameters,
+    /// `0` makes Blueprints always use their standard model files; anything else (or no
+    /// row) lets them pick a smaller file the GPU runs well (int8 on NVIDIA RTX 20-series and
+    /// newer, nvfp4 on RTX 50) where the manifest offers one.
+    #[serde(rename = "smaller_model_files")]
+    SmallerModelFiles,
 }
 
 impl SettingKey {
@@ -64,6 +69,7 @@ impl SettingKey {
         Self::HfTermsAccepted,
         Self::NotifyWhenDone,
         Self::ExportParameters,
+        Self::SmallerModelFiles,
     ];
 
     /// The `settings.key` this setting is stored under (the same text the screens send).
@@ -80,6 +86,7 @@ impl SettingKey {
             Self::HfTermsAccepted => "hf_gated_terms_accepted",
             Self::NotifyWhenDone => "notify_when_done",
             Self::ExportParameters => "export_parameters",
+            Self::SmallerModelFiles => "smaller_model_files",
         }
     }
 }

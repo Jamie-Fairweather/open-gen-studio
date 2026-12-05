@@ -237,6 +237,12 @@ function defaultImpls() {
     startGalleryDrag: async () => {},
     revealGalleryItem: async () => "",
     copyGalleryImageToClipboard: async () => {},
+    findReuseImages: async () => ({
+      startImage: null,
+      maskPath: null,
+      controlImage: null,
+      styleImage: null,
+    }),
     listPrompts: async () => [],
     savePrompt: async (prompt: string, negative = "") => ({
       id: "saved-prompt",

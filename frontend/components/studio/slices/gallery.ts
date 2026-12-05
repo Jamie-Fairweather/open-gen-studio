@@ -5,6 +5,7 @@ import {
   copyGalleryImageToClipboard,
   deleteGalleryItems,
   exportGalleryItems,
+  findReuseImages,
   listGallery,
   parseGalleryRecipe,
   rescanGalleryFolder,
@@ -16,6 +17,7 @@ import {
   type GalleryItem,
   type MediaCategory,
   type PageCursor,
+  type ReuseImages,
   type UpscaleRequest,
 } from "@/lib/host"
 import {
@@ -48,6 +50,11 @@ import {
   upscaleFromRecipe,
 } from "@/lib/blueprint-helpers"
 import { goneLorasNote } from "@/lib/retired-loras"
+import {
+  NO_REUSE_IMAGES,
+  namesReusePictures,
+  planReusePictures,
+} from "@/lib/reuse-pictures"
 import { normalizeControlValues } from "@/lib/control-values"
 import { aspectIdFromSize, syncSizeControls } from "@/lib/image-size"
 import { layoutBoxesOf } from "@/lib/layout"
@@ -87,6 +94,12 @@ function galleryDeleteKey(id: string) {
 
 /** Each bulk delete gets its own Undo toast. */
 let bulkDeleteSeq = 0
+
+/**
+ * Goes up with each Reuse all settings (and each start from a gallery image),
+ * so the pictures a reuse looks up land only while it is still the latest.
+ */
+let reuseSeq = 0
 
 function plural(n: number, one: string) {
   return n === 1 ? `1 ${one}` : `${n} ${one}s`
@@ -224,7 +237,16 @@ export type GallerySlice = {
    */
   handleShowGallerySource: (id: string) => Promise<void>
   handleCopyGalleryImage: (id: string) => Promise<void>
+  /** Put a gallery image's prompt in the prompt bar, and nothing else. */
   handleReuseGalleryPrompt: (item: GalleryItem) => void
+  /**
+   * Reuse every setting a gallery image was made with: its Blueprint, prompt,
+   * controls, LoRAs, Refine, size and layout boxes, and the pictures it was
+   * made from with how it used them (the start image in Edit, Vary, inpaint or
+   * outpaint mode, the control image, the style reference). A picture that is
+   * gone, or a mode the Blueprint can't run, is said in the toast; an image made
+   * without them clears the current ones.
+   */
   handleReuseGallerySettings: (item: GalleryItem) => void
   /** Send a gallery image to Image to Prompt (a stable callback for every tile). */
   handleGalleryImageToPrompt: (item: GalleryItem) => void
@@ -401,6 +423,8 @@ function startFromGalleryImage(
   const width = Number(recipe?.values.width)
   const height = Number(recipe?.values.height)
   const known = width > 0 && height > 0
+  // A Reuse all settings still looking up its pictures must not land on this.
+  reuseSeq++
   state.setStartImage({ path: item.path, sourceId: item.id, fitted: known })
   if (known) state.applySize(aspectIdFromSize(width, height), state.sideLength)
   if (recipe?.prompt && !keepPrompt) state.setPrompt(recipe.prompt)
@@ -857,12 +881,71 @@ export const createGallerySlice: StateCreator<
     // A LoRA the image used that the library no longer lists (an update retired it, or
     // the user deleted it) is left out of the stack: say so, never drop it silently.
     const gone = goneLorasNote(goneRecipeLoras(recipe, state.loraPacks))
-    notifySuccess(
-      "Settings loaded",
-      [from, seed === null ? "" : seedLockedNote(seed), gone]
-        .filter(Boolean)
-        .join(" "),
-      REUSE_TOAST_ID
+    const lines = [from, seed === null ? "" : seedLockedNote(seed), gone]
+    const say = (notes: string[]) => {
+      const description = [...lines, ...notes].filter(Boolean).join(" ")
+      if (notes.length > 0) {
+        notifyInfo("Settings loaded", description, REUSE_TOAST_ID)
+      } else {
+        notifySuccess("Settings loaded", description, REUSE_TOAST_ID)
+      }
+    }
+
+    // The pictures it was made from, and how it used them. The Blueprint it
+    // lands on says which modes can run; its row is enough before its detail.
+    const targetId = recipe.blueprintId || activeSelectedId
+    const target =
+      (activeDetail?.id === targetId ? activeDetail : null) ??
+      state.blueprints.find((bp) => bp.id === targetId) ??
+      activeDetail
+    const reuse = ++reuseSeq
+    const restore = (found: ReuseImages): string[] => {
+      const plan = planReusePictures({
+        values: recipe.values,
+        found,
+        target,
+        fitted: width > 0 && height > 0,
+      })
+      const s = get()
+      s.setStartImage(plan.startImage)
+      s.setEditMode(plan.editMode)
+      if (plan.varyStrength !== null) s.setVaryStrength(plan.varyStrength)
+      s.setControlImage(plan.controlImage)
+      if (plan.control) {
+        s.setControlType(plan.control.controlType)
+        s.setControlStrength(plan.control.strength)
+        s.setControlPreprocess(plan.control.preprocess)
+      }
+      s.setStyleImage(plan.styleImage)
+      if (plan.style) {
+        s.setStyleStrength(plan.style.strength)
+        s.setStyleMethod(plan.style.method)
+      }
+      return plan.notes
+    }
+
+    say([])
+    // Made from noise alone: clear any start image, mode, control image and
+    // style reference now, so it is reproduced whole.
+    if (!namesReusePictures(recipe.values)) {
+      restore(NO_REUSE_IMAGES)
+      return
+    }
+    findReuseImages(item.id).then(
+      (found) => {
+        // A later reuse wins.
+        if (reuse !== reuseSeq) return
+        const notes = restore(found)
+        if (notes.length > 0) say(notes)
+      },
+      (e: unknown) => {
+        if (reuse !== reuseSeq) return
+        // Never leave the last image's pictures under this image's mode.
+        restore(NO_REUSE_IMAGES)
+        notifyHostError(e, "Couldn't find the pictures it was made from", {
+          id: REUSE_TOAST_ID,
+        })
+      }
     )
   },
 

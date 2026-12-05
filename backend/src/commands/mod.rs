@@ -69,6 +69,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             gallery::start_gallery_drag,
             gallery::reveal_gallery_item,
             gallery::copy_gallery_image_to_clipboard,
+            gallery::find_reuse_images,
             util::detect_gpu,
             util::get_system_specs,
             util::spellcheck_suggestions,

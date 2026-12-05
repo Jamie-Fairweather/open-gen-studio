@@ -3928,7 +3928,7 @@ export const RECIPE_ARCH_PROFILES = {
     ],
     capabilities: { negative: true, loras: true },
     loraFamily: "sd3.5",
-    controlnet: { family: "sd3.5", method: "applyAdvanced" },
+    controlnet: null,
     styleReferences: [],
     inpaint: true,
     edit: null,

@@ -31,7 +31,7 @@ Shipped vs candidate arches: [`docs/contributing/architecture-catalog.md`](../..
 | `ernie-image-turbo`    | `ernie-image`    | 8-step, CFG 1; 24 GB, Flux.2 VAE             |
 | `qwen-image-2-1`       | `qwen-image-2.1` | Research only (non-commercial license)       |
 
-Retired: `qwen-image-distill`, `sd15`, `sd35-large`, `sd35-large-turbo`, `flux-schnell` and `noobai-vpred` (its license bans commercial use of the model and of its images; Animagine XL 4.0 replaced it). Their arches (and Flux.1's `fluxVariant: "schnell"`) still work for Blueprints made in the Creator (`illustrious` for users' own Illustrious and NoobAI v-pred checkpoints) and for the SD 1.5 / SD 3.5 ControlNets. Their downloads show in Settings → Storage as unused model files, except files another Blueprint still uses, and gallery images made with them keep their settings.
+Retired: `qwen-image-distill`, `sd15`, `sd35-large`, `sd35-large-turbo`, `flux-schnell` and `noobai-vpred` (its license bans commercial use of the model and of its images; Animagine XL 4.0 replaced it). Their arches (and Flux.1's `fluxVariant: "schnell"`) still work for Blueprints made in the Creator (`illustrious` for users' own Illustrious and NoobAI v-pred checkpoints) and for the SD 1.5 ControlNets. The SD 3.5 ControlNets left the catalog with the SD 3.5 Blueprints, so `sd3.5` takes no ControlNet. Their downloads show in Settings → Storage as unused model files, except files another Blueprint still uses, and gallery images made with them keep their settings.
 
 ## Layout
 
@@ -92,7 +92,7 @@ No `workflow.api.json`. No `controls[]`. At generate time the app compiles a Com
 
 `flowType` is `txt2img` (the default), `img2img` or `inpaint`. Every `txt2img` Blueprint can also start from an image (Vary in the Studio), and repaint only part of it (Inpaint and outpaint, with a painted mask or a grown canvas); an `img2img` one always needs a start image, and an `inpaint` one (an inpaint checkpoint, say) a start image with a mask or an outpaint.
 
-ControlNet needs no manifest field: a Blueprint takes a control image when its arch does (SD 1.5, SDXL, Pony, Illustrious, SD 3.5, Flux.1, Qwen Image, Z-Image). An old `capabilities.controlnet` flag is ignored. A style reference is the same: SD 1.5, SDXL, Pony and Illustrious take one through IP-Adapter, Flux.1 through Flux Redux or USO, Krea 2 through its style reference LoRA.
+ControlNet needs no manifest field: a Blueprint takes a control image when its arch does (SD 1.5, SDXL, Pony, Illustrious, Flux.1, Qwen Image, Z-Image). An old `capabilities.controlnet` flag is ignored. A style reference is the same: SD 1.5, SDXL, Pony and Illustrious take one through IP-Adapter, Flux.1 through Flux Redux or USO, Krea 2 through its style reference LoRA.
 
 ### `license` (required, Official only)
 
@@ -105,7 +105,7 @@ Every Official Blueprint states its model's license, and `cargo test` (`every_sh
 
 The Blueprint picker shows the name (a link to `url`) and `terms` on each card, plus a badge for anything but `yes` ("Non-commercial", "Revenue cap", "Check license"); first-run shows the badge. A license that asks for a notice in the app (Krea 2's) gets one in `MODEL_LICENSE_NOTICES` (`frontend/lib/legal.ts`), shown in Settings → About.
 
-The other Official rows carry the same license with the same badge: each Official LoRA variant (`content/loras/README.md`), and the catalogs built into the app, in `backend/src/catalog_license.rs` constants: the upscalers (`upscale/catalog.rs`, shown under Refine's and Upscale's model picker), the ControlNet and style reference models and the Select by name model (`control_models/catalog.rs`, shown on their Download rows and under the picked model), the Prompt Tools models (`prompt_tools/models.rs`, on the install screen) and the image safety check's classifier (`safety/image_check.rs`, in Settings → About). A ControlNet catalog file whose maker gates it on Hugging Face has an `acceptance` there too, and downloads from the maker's repo: Flux Redux (`black-forest-labs/FLUX.1-Redux-dev`) and the SD 3.5 Large ControlNets (`stabilityai/stable-diffusion-3.5-controlnets`). Their install asks for a token and the license first, and the download job checks it before any file downloads, as for a Blueprint.
+The other Official rows carry the same license with the same badge: each Official LoRA variant (`content/loras/README.md`), and the catalogs built into the app, in `backend/src/catalog_license.rs` constants: the upscalers (`upscale/catalog.rs`, shown under Refine's and Upscale's model picker), the ControlNet and style reference models and the Select by name model (`control_models/catalog.rs`, shown on their Download rows and under the picked model), the Prompt Tools models (`prompt_tools/models.rs`, on the install screen) and the image safety check's classifier (`safety/image_check.rs`, in Settings → About). A ControlNet catalog file whose maker gates it on Hugging Face has an `acceptance` there too, and downloads from the maker's repo: Flux Redux (`black-forest-labs/FLUX.1-Redux-dev`). Its install asks for a token and the license first, and the download job checks it before any file downloads, as for a Blueprint.
 
 ### `models[].acceptance` (Official only)
 

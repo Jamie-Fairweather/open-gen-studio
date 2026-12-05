@@ -168,7 +168,7 @@ Every shipped Official Blueprint is compiled in Rust tests (`backend/src/recipe/
 
 Supported arches: `z-image`, `krea2`, `flux`, `flux2`, `ideogram4`, `sdxl`, `sd15`, `pony`, `qwen-image`, `illustrious`, `sd3.5`, `chroma` - see [`architecture-catalog.md`](./contributing/architecture-catalog.md), [`content/blueprints/README.md`](../content/blueprints/README.md), and [`adding-model-architectures.md`](./contributing/adding-model-architectures.md).
 
-Official packs today: `z-image-turbo`, `z-image-base`, `krea2-turbo`, `krea2-raw`, `ideogram4`, `pony-v6`, `flux-dev`, `flux-schnell`, `flux2-dev`, `flux2-klein-4b`, `sdxl-base`, `sd15`, `qwen-image`, `qwen-image-distill`, `noobai-vpred`, `sd35-large`, `sd35-large-turbo`, `chroma`.
+Official packs today: `z-image-turbo`, `z-image-base`, `krea2-turbo`, `krea2-raw`, `ideogram4`, `pony-v6`, `flux-dev`, `flux2-dev`, `flux2-klein-4b`, `sdxl-base`, `qwen-image`, `qwen-image-2512-fast`, `noobai-vpred`, `chroma`.
 
 ### Models (download)
 

@@ -1,8 +1,8 @@
 {
-  "id": "qwen-image-distill",
-  "name": "Qwen Image Distill",
+  "id": "qwen-image-2512-fast",
+  "name": "Qwen Image 2512 Fast",
   "category": "image",
-  "description": "Faster take on Qwen Image - similar look with fewer steps. Great when you want text-in-image without the wait.",
+  "description": "Qwen Image 2512 in just 4 steps. The same readable text in images and many languages, many times faster, with a little less fine detail.",
   "license": {
     "name": "Apache-2.0",
     "url": "https://www.apache.org/licenses/LICENSE-2.0",
@@ -16,26 +16,26 @@
   "sampler": "euler",
   "scheduler": "simple",
   "capabilities": {
-    "negative": true,
+    "negative": false,
     "loras": true
   },
   "defaults": {
-    "width": 1024,
-    "height": 1024,
-    "steps": 15,
+    "width": 1328,
+    "height": 1328,
+    "steps": 4,
     "cfg": 1,
     "seed": 0,
     "clipType": "qwen_image",
     "weightDtype": "default",
-    "auraShift": 3.1
+    "auraShift": 3
   },
   "models": [
     {
       "role": "unet",
-      "filename": "qwen_image_distill_full_fp8_e4m3fn.safetensors",
+      "filename": "qwen_image_2512_fp8_e4m3fn_scaled_comfyui_4steps_v1.0.safetensors",
       "path": "diffusion_models",
-      "url": "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/non_official/diffusion_models/qwen_image_distill_full_fp8_e4m3fn.safetensors",
-      "sha256": "a1d50aa60140f156fc2fae6b4b370c95fde65d5d3485dbbd7a1b387fd7ae8612"
+      "url": "https://huggingface.co/lightx2v/Qwen-Image-2512-Lightning/resolve/4609161e308ce82018a42c2a0c9b107e865bb751/qwen_image_2512_fp8_e4m3fn_scaled_comfyui_4steps_v1.0.safetensors",
+      "sha256": "3e10fc0fecdafc7ba0f60cf804f816d1403accdfa67eea0a15e692d8b6c37fe9"
     },
     {
       "role": "text_encoder",

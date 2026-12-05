@@ -683,28 +683,21 @@ mod tests {
         InstalledModels::new(root.to_path_buf(), rows.collect::<Vec<_>>())
     }
 
-    const ENCODERS: [&str; 3] = [
-        "vae/ae.safetensors",
-        "text_encoders/clip_l.safetensors",
-        "text_encoders/t5xxl.safetensors",
-    ];
+    const ENCODERS: [&str; 2] = ["vae/ae.safetensors", "text_encoders/t5xxl.safetensors"];
 
-    /// Flux Dev and Flux Schnell share the VAE and text encoders.
+    /// Flux Dev and Chroma share the VAE and the T5 text encoder.
     fn flux_packs() -> Vec<PackFiles> {
         let dev: Vec<&str> = ENCODERS
             .iter()
             .copied()
             .chain(["unet/dev.safetensors"])
             .collect();
-        let schnell: Vec<&str> = ENCODERS
+        let chroma: Vec<&str> = ENCODERS
             .iter()
             .copied()
-            .chain(["unet/schnell.safetensors"])
+            .chain(["unet/chroma.safetensors"])
             .collect();
-        vec![
-            blueprint("flux-dev", &dev),
-            blueprint("flux-schnell", &schnell),
-        ]
+        vec![blueprint("flux-dev", &dev), blueprint("chroma", &chroma)]
     }
 
     fn dev_candidates() -> Vec<PathBuf> {
@@ -733,14 +726,14 @@ mod tests {
         let all: Vec<&str> = ENCODERS
             .iter()
             .copied()
-            .chain(["unet/dev.safetensors", "unet/schnell.safetensors"])
+            .chain(["unet/dev.safetensors", "unet/chroma.safetensors"])
             .collect();
         for r in &all {
             put(&root, r, b"weights");
         }
         let summary = uninstall_dev(&root, &ledger(&root, &all), &[]);
         assert_eq!(summary.removed, 1);
-        assert_eq!(summary.kept, 3);
+        assert_eq!(summary.kept, 2);
         assert!(!root.join(rel("unet/dev.safetensors")).exists());
         for r in ENCODERS {
             assert!(root.join(rel(r)).is_file(), "{r} kept");
@@ -750,7 +743,7 @@ mod tests {
 
     #[test]
     fn shared_encoders_stay_while_another_blueprint_is_still_downloading() {
-        // E2E-17: Flux Schnell is mid-install (its unet not there yet), so it is not
+        // E2E-17: Chroma is mid-install (its unet not there yet), so it is not
         // installed, but its queued download still needs the encoders.
         let root = temp_root("uninstall-shared-installing");
         let present: Vec<&str> = ENCODERS
@@ -764,11 +757,11 @@ mod tests {
         let installed = ledger(&root, &present);
         let downloading: Vec<PathBuf> = ENCODERS
             .iter()
-            .chain(&["unet/schnell.safetensors"])
+            .chain(&["unet/chroma.safetensors"])
             .map(|r| root.join(rel(r)))
             .collect();
         let summary = uninstall_dev(&root, &installed, &downloading);
-        assert_eq!((summary.removed, summary.kept), (1, 3));
+        assert_eq!((summary.removed, summary.kept), (1, 2));
         for r in ENCODERS {
             assert!(root.join(rel(r)).is_file(), "{r} kept");
         }
@@ -776,7 +769,7 @@ mod tests {
         // Once nothing needs them any more they go.
         put(&root, "unet/dev.safetensors", b"weights");
         let summary = uninstall_dev(&root, &ledger(&root, &present), &[]);
-        assert_eq!((summary.removed, summary.kept), (4, 0));
+        assert_eq!((summary.removed, summary.kept), (3, 0));
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1012,6 +1005,47 @@ mod tests {
     }
 
     #[test]
+    fn retired_official_blueprints_leave_only_their_own_files_unused() {
+        // T10: an update dropped Qwen Image Distill, SD 1.5, SD 3.5 Large (and Turbo) and
+        // Flux.1 Schnell. Their downloads show in Storage as unused, so the user can delete
+        // them, except the files a shipped Blueprint still lists.
+        let root = temp_root("uninstall-retired-official");
+        let unused = [
+            "diffusion_models/qwen_image_distill_full_fp8_e4m3fn.safetensors",
+            "checkpoints/v1-5-pruned-emaonly.safetensors",
+            "checkpoints/sd3.5_large.safetensors",
+            "checkpoints/sd3.5_large_turbo.safetensors",
+            "text_encoders/clip_g.safetensors",
+            "diffusion_models/flux1-schnell.safetensors",
+        ];
+        let still_listed = [
+            // Qwen Image 2512 (and Fast).
+            "text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
+            "vae/qwen_image_vae.safetensors",
+            // Flux.1 Dev and Chroma.
+            "text_encoders/clip_l.safetensors",
+            "text_encoders/t5xxl_fp8_e4m3fn_scaled.safetensors",
+            "vae/ae.safetensors",
+        ];
+        let all: Vec<&str> = unused.iter().chain(&still_listed).copied().collect();
+        for f in &all {
+            put(&root, f, b"weights");
+        }
+        let installed = ledger(&root, &all);
+        let official = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content/blueprints");
+        let packs = blueprints::pack_files_in(Some(&official), None);
+        assert!(packs.len() > 10, "read {}", official.display());
+
+        let plan = plan_orphans(&installed, &packs, &[]);
+        let mut doomed: Vec<&str> = plan.doomed.iter().map(|d| d.rel.as_str()).collect();
+        doomed.sort_unstable();
+        let mut want = unused.to_vec();
+        want.sort_unstable();
+        assert_eq!(doomed, want);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn orphans_are_not_worked_out_while_a_pack_is_unreadable() {
         assert!(refuse_unreadable_packs(&[]).is_ok());
         let err = refuse_unreadable_packs(&["C:/lib/blueprints/user/broken".into()]).unwrap_err();
@@ -1080,7 +1114,7 @@ mod tests {
         );
         assert!(bp.used_by(&generate));
         assert!(one.used_by(&generate));
-        assert!(!Target::Blueprint("flux-schnell").used_by(&generate));
+        assert!(!Target::Blueprint("chroma").used_by(&generate));
         assert!(!Target::Lora {
             id: "other",
             arch: None

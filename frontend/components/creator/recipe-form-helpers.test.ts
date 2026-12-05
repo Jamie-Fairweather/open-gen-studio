@@ -192,6 +192,12 @@ describe("defaultsForSave", () => {
     expect(defaultsForSave(zImage, { auraShift: 6 }, edited).auraShift).toBe(6)
   })
 
+  it("saves a zero arch setting as 0, not missing (Ideogram 4 mu)", () => {
+    const ideogram = ARCHES.find((a) => a.key === "ideogram4")!
+    expect(defaultsForSave(ideogram, null, edited)).toMatchObject({ mu: 0 })
+    expect(defaultsForSave(ideogram, { mu: 0 }, edited).mu).toBe(0)
+  })
+
   it("marks Flux.1 Schnell and clears the marker for Flux.1", () => {
     const flux = ARCHES.find((a) => a.key === "flux")!
     const schnell = ARCHES.find((a) => a.key === "flux:schnell")!

@@ -528,7 +528,10 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
             named_scheduler: false,
             tuning: ArchTuning {
                 weight_dtype: Some("default"),
-                mu: Some(0.5),
+                // The template's "Default" preset (20 steps): mu 0.0, std 1.75. The
+                // scheduler node's own widget says 0.5, but the template feeds it from
+                // the preset, so that widget value is never used.
+                mu: Some(0.0),
                 std: Some(1.75),
                 cfg_override: Some(3.0),
                 cfg_override_start: Some(0.7),
@@ -1225,11 +1228,42 @@ mod tests {
             if let Some(shift) = t.aura_shift.or(t.sd3_shift) {
                 assert!(has_input("shift", json!(shift)), "{arch}: shift");
             }
+            if let Some(mu) = t.mu {
+                assert!(has_input("mu", json!(mu)), "{arch}: mu");
+            }
             let class = |c: &str| nodes.iter().any(|n| n["class_type"] == c);
             let p = arch_profile(*arch);
             assert_eq!(class("CLIPSetLastLayer"), p.clip_skip, "{arch}");
             assert_eq!(class("ModelSamplingDiscrete"), p.v_prediction, "{arch}");
         }
+    }
+
+    #[test]
+    fn a_zero_tuning_value_is_kept_not_replaced_by_the_stock_one() {
+        // A Blueprint's own 0 wins over a non-zero stock value.
+        let mut bp = creator_blueprint(RecipeArch::Ideogram4);
+        bp.defaults.insert("mu".into(), json!(0.0));
+        assert_eq!(tuned_number(&bp, "mu", Some(0.5)), Ok(0.0));
+        bp.defaults.insert("mu".into(), json!(0));
+        assert_eq!(tuned_number(&bp, "mu", Some(0.5)), Ok(0.0));
+        // A stock 0 is used when the Blueprint sets none, not reported as missing.
+        let bare = creator_blueprint(RecipeArch::Ideogram4);
+        assert_eq!(tuned_number(&bare, "mu", Some(0.0)), Ok(0.0));
+    }
+
+    #[test]
+    fn ideogram4_schedules_with_mu_zero_by_default() {
+        assert_eq!(arch_profile(RecipeArch::Ideogram4).tuning.mu, Some(0.0));
+        let values = std::collections::HashMap::from([("prompt".to_string(), json!("a cat"))]);
+        let graph =
+            crate::recipe::compile(&creator_blueprint(RecipeArch::Ideogram4), &values).unwrap();
+        let sched = graph
+            .as_object()
+            .unwrap()
+            .values()
+            .find(|n| n["class_type"] == "Ideogram4Scheduler")
+            .expect("Ideogram4Scheduler");
+        assert_eq!(sched["inputs"]["mu"].as_f64(), Some(0.0));
     }
 
     #[test]

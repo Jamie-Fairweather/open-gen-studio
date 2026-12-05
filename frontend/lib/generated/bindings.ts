@@ -633,7 +633,7 @@ export type ArchProfile = {
   vPrediction: boolean
   /**  Arch-specific graph settings. */
   tuning: ArchTuning
-  /**  Variants picked by a manifest `defaults` entry (Flux.1 Schnell). */
+  /**  Variants picked by a manifest `defaults` entry (Flux.1 Schnell, Flux.2 [klein]). */
   variants: ArchVariant[]
 }
 
@@ -670,8 +670,8 @@ export type ArchTuning = {
 
 /**
  *  A model of the same arch that samples differently, picked by one manifest
- *  `defaults` entry (`{ "fluxVariant": "schnell" }`). Everything not set here comes
- *  from its arch's profile and stock settings.
+ *  `defaults` entry (`{ "fluxVariant": "schnell" }`, `{ "flux2Variant": "klein" }`).
+ *  Everything not set here comes from its arch's profile and stock settings.
  */
 export type ArchVariant = {
   /**  Manifest `defaults` key that marks the variant. */
@@ -689,6 +689,17 @@ export type ArchVariant = {
    *  (and the shift node that goes with it), as Flux.1 Schnell's template does.
    */
   guidance: boolean
+  /**
+   *  Models a Blueprint of this variant has, in place of the arch's, with the same
+   *  roles; `None` keeps the arch's. Flux.2 [klein] reads the smaller Qwen 3 4B text
+   *  encoder instead of Flux.2 Dev's Mistral.
+   */
+  slots: ArchModelSlot[] | null
+  /**
+   *  What new Blueprints of this variant can do, in place of the arch's; `None` keeps
+   *  the arch's. Flux.2 Dev's LoRAs don't fit Flux.2 [klein], so it takes none.
+   */
+  capabilities: ArchCapabilities | null
 }
 
 export type Blueprint = {
@@ -3082,6 +3093,8 @@ export const RECIPE_ARCH_PROFILES = {
         hint: "The fast, freely licensed Flux: about 4 steps and no guidance. For Dev-style models, pick Flux.1.",
         steps: 4,
         guidance: false,
+        slots: null,
+        capabilities: null,
       },
     ],
   },
@@ -3137,7 +3150,42 @@ export const RECIPE_ARCH_PROFILES = {
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
     },
-    variants: [],
+    variants: [
+      {
+        key: "flux2Variant",
+        value: "klein",
+        label: "Flux.2 [klein]",
+        hint: "The small, fast Flux.2 that allows commercial use: 4 steps, no guidance, and Z-Image's text encoder. Flux.2 Dev LoRAs don't work on it. For Flux.2 Dev, pick Flux.2.",
+        steps: 4,
+        guidance: false,
+        slots: [
+          {
+            role: "unet",
+            path: "diffusion_models",
+            label: "Diffusion model",
+            required: true,
+            defaultUrl: null,
+          },
+          {
+            role: "clip",
+            path: "text_encoders",
+            label: "Text encoder (shared with Z-Image)",
+            required: true,
+            defaultUrl:
+              "https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/text_encoders/qwen_3_4b.safetensors",
+          },
+          {
+            role: "vae",
+            path: "vae",
+            label: "VAE (shared with Flux.2 Dev)",
+            required: true,
+            defaultUrl:
+              "https://huggingface.co/Comfy-Org/Flux-2-Dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/vae/flux2-vae.safetensors",
+          },
+        ],
+        capabilities: { negative: false, loras: false },
+      },
+    ],
   },
   ideogram4: {
     label: "Ideogram 4",

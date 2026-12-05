@@ -481,16 +481,28 @@ fn every_shipped_license_gate_is_well_formed() {
 
 #[test]
 fn files_under_a_license_to_accept_name_the_makers_repo() {
-    // Downloads from the makers' own gated repos are checked there.
+    // Downloads from the makers' own gated repos are checked there. Black Forest Labs also
+    // publishes open repos: FLUX.2 [klein] 4B is Apache-2.0 and downloads without a
+    // token, so it has no license to accept.
+    let open_maker_repos = ["black-forest-labs/FLUX.2-klein-4b-fp8/"];
     for id in shipped_ids() {
         for model in &load(&id).models {
+            let from = |p: &str| {
+                model
+                    .url
+                    .starts_with(&format!("https://huggingface.co/{p}"))
+            };
+            if open_maker_repos.iter().any(|p| from(p)) {
+                assert!(
+                    model.acceptance.is_none(),
+                    "{id}: {} needs no license to accept",
+                    model.filename
+                );
+                continue;
+            }
             let gated_maker = ["black-forest-labs/", "stabilityai/stable-diffusion-3.5"]
                 .iter()
-                .any(|p| {
-                    model
-                        .url
-                        .starts_with(&format!("https://huggingface.co/{p}"))
-                });
+                .any(|p| from(p));
             if gated_maker {
                 let gate = model
                     .acceptance
@@ -2919,6 +2931,160 @@ fn a_flux2_edit_works_with_loras_and_each_upscaler() {
 }
 
 #[test]
+fn flux2_klein_samples_like_the_official_distilled_template() {
+    // Comfy-Org/workflow_templates `templates/image_flux2_klein_text_to_image.json`, the
+    // "FLUX.2 Klein 4B Distilled" subgraph: CLIPLoader qwen_3_4b type flux2, the prompt
+    // and its ConditioningZeroOut into CFGGuider 1, KSamplerSelect euler, Flux2Scheduler 4
+    // steps at 1024 x 1024, EmptyFlux2LatentImage. No FluxGuidance: klein has no guidance
+    // input, so the Studio shows neither Guidance nor CFG.
+    let manifest = load("flux2-klein-4b");
+    let controls: Vec<String> = synthetic_controls(&manifest)
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
+    assert!(!controls.contains(&"guidance".to_string()), "{controls:?}");
+    assert!(!controls.contains(&"cfg".to_string()), "{controls:?}");
+    assert!(
+        !manifest.capabilities.loras,
+        "Flux.2 Dev LoRAs don't fit klein"
+    );
+
+    let graph = compile_ok("flux2-klein-4b", &manifest, &ui_values(&manifest));
+    assert!(nodes_of_class(&graph, "FluxGuidance").is_empty());
+    assert!(nodes_of_class(&graph, "BasicGuider").is_empty());
+    assert_eq!(graph["2"]["inputs"]["clip_name"], "qwen_3_4b.safetensors");
+    assert_eq!(graph["2"]["inputs"]["type"], "flux2");
+    let guider = nodes_of_class(&graph, "CFGGuider");
+    assert_eq!(guider, ["8"]);
+    assert_eq!(graph["8"]["inputs"]["cfg"].as_f64(), Some(1.0));
+    assert_eq!(link_of(&graph, "8", "model"), Some(("1", 0)));
+    assert_eq!(link_of(&graph, "8", "positive"), Some(("4", 0)));
+    assert_eq!(graph["4"]["inputs"]["text"], PROMPT);
+    let (negative, _) = link_of(&graph, "8", "negative").unwrap();
+    assert_eq!(class_of(&graph, negative), "ConditioningZeroOut");
+    assert_eq!(link_of(&graph, negative, "conditioning"), Some(("4", 0)));
+    assert_eq!(link_of(&graph, "11", "guider"), Some(("8", 0)));
+    assert_eq!(graph["9"]["inputs"]["sampler_name"], "euler");
+    assert_eq!(class_of(&graph, "10"), "Flux2Scheduler");
+    assert_eq!(graph["10"]["inputs"]["steps"].as_i64(), Some(4));
+    assert_eq!(class_of(&graph, "6"), "EmptyFlux2LatentImage");
+    for sized in ["6", "10"] {
+        assert_eq!(graph[sized]["inputs"]["width"].as_i64(), Some(1024));
+        assert_eq!(graph[sized]["inputs"]["height"].as_i64(), Some(1024));
+    }
+}
+
+#[test]
+fn a_flux2_klein_edit_compiles_to_the_official_template_graph() {
+    // `templates/image_flux2_klein_image_edit_4b_distilled.json`: the picture scaled to a
+    // megapixel, VAE-encoded and added with ReferenceLatent to the prompt the CFGGuider
+    // (CFG 1) reads, GetImageSize of it sizing the latent and the schedule. It is the
+    // Flux.2 edit branch: only the guider differs from Flux.2 Dev's.
+    let manifest = load("flux2-klein-4b");
+    let txt2img = compile_ok("flux2-klein-4b", &manifest, &ui_values(&manifest));
+    let graph = compile_ok(
+        "flux2-klein-4b edit",
+        &manifest,
+        &with_edit(ui_values(&manifest)),
+    );
+
+    let mut want = txt2img.clone();
+    want["600"] = json!({ "class_type": "LoadImage", "inputs": { "image": START_IMAGE } });
+    want["601"] = json!({
+        "class_type": "ImageScaleToTotalPixels",
+        "inputs": {
+            "upscale_method": "lanczos",
+            "megapixels": 1.0,
+            "resolution_steps": 1,
+            "image": ["600", 0]
+        }
+    });
+    want["602"] = json!({ "class_type": "GetImageSize", "inputs": { "image": ["601", 0] } });
+    want["603"] = json!({
+        "class_type": "VAEEncode",
+        "inputs": { "pixels": ["601", 0], "vae": ["3", 0] }
+    });
+    want["604"] = json!({
+        "class_type": "ReferenceLatent",
+        "inputs": { "conditioning": ["4", 0], "latent": ["603", 0] }
+    });
+    want["8"]["inputs"]["positive"] = json!(["604", 0]);
+    for sized in ["6", "10"] {
+        want[sized]["inputs"]["width"] = json!(["602", 0]);
+        want[sized]["inputs"]["height"] = json!(["602", 1]);
+    }
+    assert_eq!(graph, want);
+
+    // CFG 1 never samples the negative, so it stays the plain zeroed prompt.
+    assert_eq!(class_of(&graph, "8"), "CFGGuider");
+    assert_eq!(graph["8"]["inputs"]["cfg"].as_f64(), Some(1.0));
+    assert_eq!(link_of(&graph, "8", "negative"), Some(("5", 0)));
+    assert_eq!(graph["10"]["inputs"]["steps"].as_i64(), Some(4));
+    assert!(nodes_of_class(&graph, "FluxGuidance").is_empty());
+}
+
+#[test]
+fn a_flux2_klein_edit_works_with_each_upscaler() {
+    let manifest = load("flux2-klein-4b");
+    for (name, upscale) in upscale_options() {
+        let label = format!("flux2-klein-4b edit + {name}");
+        let mut values = with_edit(ui_values(&manifest));
+        values.insert("upscale".into(), upscale);
+        let graph = compile_ok(&label, &manifest, &values);
+
+        let (guider, _) = link_of(&graph, "11", "guider").expect("sampler guider");
+        assert_eq!(class_of(&graph, guider), "CFGGuider", "{label}");
+        let (reference, _) = link_of(&graph, guider, "positive").expect("positive");
+        assert_eq!(class_of(&graph, reference), "ReferenceLatent", "{label}");
+        assert_eq!(link_of(&graph, reference, "conditioning"), Some(("4", 0)));
+        assert_eq!(link_of(&graph, guider, "negative"), Some(("5", 0)));
+
+        // Ultimate SD Upscale refines each tile with the plain prompt.
+        for usdu in nodes_of_class(&graph, "UltimateSDUpscaleGuider") {
+            let (tiles, _) = link_of(&graph, usdu, "guider").expect("usdu guider");
+            assert_ne!(tiles, guider, "{label}");
+            assert_eq!(class_of(&graph, tiles), "CFGGuider", "{label}");
+            assert_eq!(link_of(&graph, tiles, "positive"), Some(("4", 0)));
+        }
+    }
+}
+
+#[test]
+fn flux2_klein_shares_z_images_text_encoder_and_flux2_devs_vae() {
+    // One file on disk each: installing klein next to Z-Image and Flux.2 Dev downloads
+    // only its own diffusion model.
+    let klein = load("flux2-klein-4b");
+    let file = |id: &str, role: &str| {
+        let manifest = load(id);
+        let model = manifest
+            .models
+            .iter()
+            .find(|m| m.role == role)
+            .unwrap_or_else(|| panic!("{id} has no {role}"));
+        (
+            model.path.clone(),
+            model.filename.clone(),
+            model.url.clone(),
+            model.sha256.clone(),
+        )
+    };
+    assert_eq!(
+        file("flux2-klein-4b", "clip"),
+        file("z-image-turbo", "text_encoder")
+    );
+    assert_eq!(file("flux2-klein-4b", "vae"), file("flux2-dev", "vae"));
+    let unet = klein.models.iter().find(|m| m.role == "unet").unwrap();
+    assert!(
+        unet.url
+            .starts_with("https://huggingface.co/black-forest-labs/FLUX.2-klein-4b-fp8/"),
+        "{}",
+        unet.url
+    );
+    // Apache-2.0 and not gated: no license to accept on Hugging Face.
+    assert!(klein.models.iter().all(|m| m.acceptance.is_none()));
+}
+
+#[test]
 fn an_edit_needs_an_arch_that_edits_and_a_staged_picture() {
     // Every other shipped arch refuses an edit, saying which models can't.
     for id in shipped_ids() {
@@ -3047,6 +3213,8 @@ fn shipped_defaults_follow_the_official_templates() {
         ("flux-schnell", "euler", "simple", 4, ("cfg", 1.0)),
         // image_flux2_text_to_image.json: Flux2Scheduler 20 steps, FluxGuidance 4.
         ("flux2-dev", "euler", "simple", 20, ("guidance", 4.0)),
+        // image_flux2_klein_text_to_image.json, distilled: Flux2Scheduler 4 steps, CFGGuider 1.
+        ("flux2-klein-4b", "euler", "simple", 4, ("cfg", 1.0)),
         // image_chroma_text_to_image.json: BasicScheduler beta 26 steps, CFGGuider 3.5.
         ("chroma", "euler", "beta", 26, ("cfg", 3.5)),
         // sd3.5_simple_example.json: 20 steps, CFG 4.01, sgm_uniform.
@@ -3070,6 +3238,7 @@ fn shipped_defaults_follow_the_official_templates() {
         let (class, input) = match strength_key {
             "guidance" => ("FluxGuidance", "guidance"),
             _ if !nodes_of_class(&graph, "KSampler").is_empty() => ("KSampler", "cfg"),
+            _ if !nodes_of_class(&graph, "CFGGuider").is_empty() => ("CFGGuider", "cfg"),
             _ => ("DualModelGuider", "cfg"),
         };
         let node = nodes_of_class(&graph, class)[0];

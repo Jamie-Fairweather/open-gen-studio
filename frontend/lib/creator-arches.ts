@@ -6,7 +6,10 @@
  * disagree about a model family.
  */
 
-import type { RecipeCapabilities } from "@/lib/generated/bindings"
+import type {
+  ArchModelSlot,
+  RecipeCapabilities,
+} from "@/lib/generated/bindings"
 import {
   archLabel as profileLabel,
   isRecipeArch,
@@ -89,6 +92,17 @@ function tuningDefaults(id: ArchId): Record<string, string | number> {
   return out
 }
 
+/** Creator slot rows for a profile's (or a variant's) model slots. */
+function slotDefs(slots: readonly ArchModelSlot[]): ModelSlotDef[] {
+  return slots.map((s) => ({
+    role: s.role,
+    path: s.path,
+    label: s.label,
+    required: s.required,
+    ...(s.defaultUrl ? { defaultUrl: s.defaultUrl } : {}),
+  }))
+}
+
 /** The arch's own picker row. */
 function baseDef(id: ArchId): ArchDef {
   const profile = RECIPE_ARCH_PROFILES[id]
@@ -100,13 +114,7 @@ function baseDef(id: ArchId): ArchDef {
     label: profile.label,
     ...(profile.hint ? { hint: profile.hint } : {}),
     ...(profile.modelsHint ? { modelsHint: profile.modelsHint } : {}),
-    slots: profile.slots.map((s) => ({
-      role: s.role,
-      path: s.path,
-      label: s.label,
-      required: s.required,
-      ...(s.defaultUrl ? { defaultUrl: s.defaultUrl } : {}),
-    })),
+    slots: slotDefs(profile.slots),
     sampler: stock.sampler,
     scheduler: stock.scheduler,
     capabilities: { ...profile.capabilities },
@@ -126,7 +134,10 @@ function baseDef(id: ArchId): ArchDef {
   }
 }
 
-/** The arch row, then one row per variant (its steps, and guidance only if it keeps it). */
+/**
+ * The arch row, then one row per variant: its steps, guidance only if it keeps it, and its
+ * own models and capabilities when it has them (Flux.2 [klein]'s text encoder, no LoRAs).
+ */
 function archDefs(id: ArchId): ArchDef[] {
   const base = baseDef(id)
   const variants = RECIPE_ARCH_PROFILES[id].variants.map((v): ArchDef => {
@@ -137,6 +148,10 @@ function archDefs(id: ArchId): ArchDef[] {
       key: `${id}:${v.value}`,
       label: v.label,
       hint: v.hint ?? undefined,
+      slots: v.slots ? slotDefs(v.slots) : base.slots,
+      capabilities: v.capabilities
+        ? { ...v.capabilities }
+        : { ...base.capabilities },
       usesGuidance,
       defaults: {
         ...defaults,
@@ -165,6 +180,24 @@ export function isArchId(value: string): value is ArchId {
 /** Display name for an arch id ("Flux.1" for `flux`); an unknown id is shown as-is. */
 export function archLabel(arch: string): string {
   return profileLabel(arch)
+}
+
+/**
+ * Whether switching the picker from `from` to `to` keeps the entered models: only between
+ * rows of one arch with the same slots and stock downloads (Flux.1 and Flux.1 Schnell).
+ * Flux.2 [klein] downloads another text encoder than Flux.2, so its models are redrafted.
+ */
+export function keepsModels(from: ArchDef, to: ArchDef): boolean {
+  if (from.id !== to.id || from.slots.length !== to.slots.length) return false
+  return from.slots.every((slot, i) => {
+    const other = to.slots[i]
+    return (
+      slot.role === other.role &&
+      slot.path === other.path &&
+      slot.required === other.required &&
+      slot.defaultUrl === other.defaultUrl
+    )
+  })
 }
 
 /**

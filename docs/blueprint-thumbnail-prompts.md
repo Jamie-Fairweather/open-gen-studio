@@ -143,6 +143,22 @@ cinematic portrait photograph, extreme close-up of a young woman with medium-len
 
 ---
 
+## `flux2-klein-4b` — Flux.2 [klein] 4B
+
+**Showcase:** small and fast but still Flux.2 — a crisp, playful character shot in four steps.
+
+**Positive**
+
+```
+A hedgehog wearing a tiny knitted scarf and round glasses, sitting on a stack of old books in a sunlit library, holding a steaming acorn-cap teacup, warm window light from the side, dust motes in the air, shallow depth of field, rich detail in the quills and wool, cozy storybook photograph.
+```
+
+**Negative:** _(not used)_
+
+**Notes:** Same descriptive Flux.2 style as Dev; keep the default 4 steps.
+
+---
+
 ## `ideogram4` — Ideogram 4
 
 **Showcase:** dramatic scene — person holding a sign to their chest with crisp readable text (JSON layout).

@@ -169,6 +169,14 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
             &[GUIDER],
             &[("model", MODEL), ("conditioning", CONDITIONING)],
         ),
+        "CFGGuider" => spec(
+            &[GUIDER],
+            &[
+                ("model", MODEL),
+                ("positive", CONDITIONING),
+                ("negative", CONDITIONING),
+            ],
+        ),
         "DualModelGuider" => spec(
             &[GUIDER],
             &[

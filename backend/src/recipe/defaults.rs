@@ -135,6 +135,31 @@ pub const fn arch_defaults(arch: RecipeArch) -> ArchDefaults {
             scheduler: "beta",
             ..base
         },
+        // image_moss_image_t2i: KSampler 25 steps, CFG 2.5, er_sde / simple.
+        RecipeArch::MossImage => ArchDefaults {
+            steps: 25,
+            cfg: 2.5,
+            sampler: "er_sde",
+            scheduler: "simple",
+            ..base
+        },
+        // image_ernie_image_turbo: KSampler 8 steps, CFG 1, euler / simple. ERNIE-Image
+        // overrides steps / CFG (20, 4: image_ernie_image) in its manifest.
+        RecipeArch::ErnieImage => ArchDefaults {
+            steps: 8,
+            cfg: 1.0,
+            scheduler: "simple",
+            usdu_steps: 8,
+            usdu_denoise: 0.15,
+            ..base
+        },
+        // image_qwen_image_2_1_t2i: KSampler 25 steps, CFG 1, euler / simple.
+        RecipeArch::QwenImage21 => ArchDefaults {
+            steps: 25,
+            cfg: 1.0,
+            scheduler: "simple",
+            ..base
+        },
     }
 }
 
@@ -288,6 +313,22 @@ mod tests {
             (16, 1.0, "euler", "simple", None)
         );
         assert_eq!(arch_defaults(RecipeArch::QwenImage).cfg, 2.5);
+        let stock = |arch| {
+            let d = arch_defaults(arch);
+            (d.steps, d.cfg, d.sampler, d.scheduler, d.guidance)
+        };
+        assert_eq!(
+            stock(RecipeArch::MossImage),
+            (25, 2.5, "er_sde", "simple", None)
+        );
+        assert_eq!(
+            stock(RecipeArch::ErnieImage),
+            (8, 1.0, "euler", "simple", None)
+        );
+        assert_eq!(
+            stock(RecipeArch::QwenImage21),
+            (25, 1.0, "euler", "simple", None)
+        );
         assert_eq!(arch_defaults(RecipeArch::Sd15).size, 512);
     }
 

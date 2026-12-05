@@ -80,6 +80,8 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         | "CFGOverride"
         | "CFGNorm"
         | "DifferentialDiffusion"
+        | "SkipLayerGuidanceDiTSimple"
+        | "QwenImage21Cache"
         | "LoraLoaderModelOnly" => spec(&[MODEL], &[("model", MODEL)]),
         // `image_negative` and `attn_mask` are optional; the compiler wires neither.
         "IPAdapterAdvanced" => spec(
@@ -126,6 +128,14 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
             outputs: &[CONDITIONING],
             links: &[("clip", CLIP), ("vae", VAE), ("image1", IMAGE)],
             optional_links: &[("image2", IMAGE), ("image3", IMAGE)],
+        }),
+        // Qwen-Image 2.1's prompt and negative in one node: positive, negative, and an empty
+        // latent at the first picture's size. `vae` and the `images.image_1`… pictures are
+        // optional (an edit's); a text-to-image graph wires neither.
+        "TextEncodeQwenImage21" => Some(NodeSpec {
+            outputs: &[CONDITIONING, CONDITIONING, LATENT],
+            links: &[("clip", CLIP)],
+            optional_links: &[("vae", VAE), ("images.image_1", IMAGE)],
         }),
         // `latent` is optional in ComfyUI (without it the node passes the conditioning
         // through); an edit always wires it.

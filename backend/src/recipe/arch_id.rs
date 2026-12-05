@@ -34,6 +34,12 @@ pub enum RecipeArch {
     Sd35,
     #[serde(rename = "chroma")]
     Chroma,
+    #[serde(rename = "moss-image")]
+    MossImage,
+    #[serde(rename = "ernie-image")]
+    ErnieImage,
+    #[serde(rename = "qwen-image-2.1")]
+    QwenImage21,
 }
 
 impl RecipeArch {
@@ -51,6 +57,9 @@ impl RecipeArch {
         Self::Illustrious,
         Self::Sd35,
         Self::Chroma,
+        Self::MossImage,
+        Self::ErnieImage,
+        Self::QwenImage21,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -68,6 +77,9 @@ impl RecipeArch {
             Self::Illustrious => "illustrious",
             Self::Sd35 => "sd3.5",
             Self::Chroma => "chroma",
+            Self::MossImage => "moss-image",
+            Self::ErnieImage => "ernie-image",
+            Self::QwenImage21 => "qwen-image-2.1",
         }
     }
 
@@ -86,6 +98,9 @@ impl RecipeArch {
             "illustrious" => Some(Self::Illustrious),
             "sd3.5" | "sd3" => Some(Self::Sd35),
             "chroma" => Some(Self::Chroma),
+            "moss-image" => Some(Self::MossImage),
+            "ernie-image" => Some(Self::ErnieImage),
+            "qwen-image-2.1" => Some(Self::QwenImage21),
             _ => None,
         }
     }

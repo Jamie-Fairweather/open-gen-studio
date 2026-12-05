@@ -364,6 +364,9 @@ export const commands = {
       | "illustrious"
       | "sd3.5"
       | "chroma"
+      | "moss-image"
+      | "ernie-image"
+      | "qwen-image-2.1"
       | null
   ) => __TAURI_INVOKE<ResolvedModelUrl>("resolve_model_url", { url, arch }),
   /**
@@ -699,6 +702,19 @@ export type ArchTuning = {
   cfgOverrideStart: number | null
   /**  Where the late-step CFG ends (fraction of the schedule). */
   cfgOverrideEnd: number | null
+  /**
+   *  `SkipLayerGuidanceDiTSimple` layers left out of the negative pass (MOSS-Image's
+   *  "22").
+   */
+  skipLayers: string | null
+  /**  Where the skipped layers start (fraction of the schedule). */
+  skipLayersStart: number | null
+  /**  Where the skipped layers end (fraction of the schedule). */
+  skipLayersEnd: number | null
+  /**  `QwenImage21Cache` device: where Qwen-Image 2.1 keeps its prompt cache. */
+  cacheDevice: string | null
+  /**  `QwenImage21Cache` dtype: the precision that cache is kept at. */
+  cacheDtype: string | null
 }
 
 /**
@@ -2298,6 +2314,9 @@ export type RecipeArch =
   | "illustrious"
   | "sd3.5"
   | "chroma"
+  | "moss-image"
+  | "ernie-image"
+  | "qwen-image-2.1"
 
 /**
  *  What a recipe Blueprint can take beyond a prompt. Only flags the compilers read live here:
@@ -2877,6 +2896,9 @@ export const RECIPE_ARCHES = [
   "illustrious",
   "sd3.5",
   "chroma",
+  "moss-image",
+  "ernie-image",
+  "qwen-image-2.1",
 ] as const satisfies readonly RecipeArch[]
 
 /** Stock generate settings per recipe arch - generated from `recipe::arch_defaults`. */
@@ -3011,6 +3033,36 @@ export const RECIPE_ARCH_DEFAULTS = {
     usduSteps: 12,
     usduDenoise: 0.25,
   },
+  "moss-image": {
+    size: 1024,
+    steps: 25,
+    cfg: 2.5,
+    guidance: null,
+    sampler: "er_sde",
+    scheduler: "simple",
+    usduSteps: 12,
+    usduDenoise: 0.25,
+  },
+  "ernie-image": {
+    size: 1024,
+    steps: 8,
+    cfg: 1.0,
+    guidance: null,
+    sampler: "euler",
+    scheduler: "simple",
+    usduSteps: 8,
+    usduDenoise: 0.15,
+  },
+  "qwen-image-2.1": {
+    size: 1024,
+    steps: 25,
+    cfg: 1.0,
+    guidance: null,
+    sampler: "euler",
+    scheduler: "simple",
+    usduSteps: 12,
+    usduDenoise: 0.25,
+  },
 } as const satisfies Record<RecipeArch, ArchDefaults>
 
 /** Settings for an unknown arch - generated from `FALLBACK_ARCH_DEFAULTS`. */
@@ -3085,6 +3137,11 @@ export const RECIPE_ARCH_PROFILES = {
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
+      skipLayers: null,
+      skipLayersStart: null,
+      skipLayersEnd: null,
+      cacheDevice: null,
+      cacheDtype: null,
     },
     variants: [],
   },
@@ -3143,6 +3200,11 @@ export const RECIPE_ARCH_PROFILES = {
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
+      skipLayers: null,
+      skipLayersStart: null,
+      skipLayersEnd: null,
+      cacheDevice: null,
+      cacheDtype: null,
     },
     variants: [],
   },
@@ -3210,6 +3272,11 @@ export const RECIPE_ARCH_PROFILES = {
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
+      skipLayers: null,
+      skipLayersStart: null,
+      skipLayersEnd: null,
+      cacheDevice: null,
+      cacheDtype: null,
     },
     variants: [
       {
@@ -3279,6 +3346,11 @@ export const RECIPE_ARCH_PROFILES = {
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
+      skipLayers: null,
+      skipLayersStart: null,
+      skipLayersEnd: null,
+      cacheDevice: null,
+      cacheDtype: null,
     },
     variants: [
       {
@@ -3376,6 +3448,11 @@ export const RECIPE_ARCH_PROFILES = {
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
+      skipLayers: null,
+      skipLayersStart: null,
+      skipLayersEnd: null,
+      cacheDevice: null,
+      cacheDtype: null,
     },
     variants: [],
   },
@@ -3444,6 +3521,11 @@ export const RECIPE_ARCH_PROFILES = {
       cfgOverride: 3.0,
       cfgOverrideStart: 0.7,
       cfgOverrideEnd: 1.0,
+      skipLayers: null,
+      skipLayersStart: null,
+      skipLayersEnd: null,
+      cacheDevice: null,
+      cacheDtype: null,
     },
     variants: [],
   },
@@ -3492,6 +3574,11 @@ export const RECIPE_ARCH_PROFILES = {
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
+      skipLayers: null,
+      skipLayersStart: null,
+      skipLayersEnd: null,
+      cacheDevice: null,
+      cacheDtype: null,
     },
     variants: [],
   },
@@ -3540,6 +3627,11 @@ export const RECIPE_ARCH_PROFILES = {
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
+      skipLayers: null,
+      skipLayersStart: null,
+      skipLayersEnd: null,
+      cacheDevice: null,
+      cacheDtype: null,
     },
     variants: [],
   },
@@ -3590,6 +3682,11 @@ export const RECIPE_ARCH_PROFILES = {
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
+      skipLayers: null,
+      skipLayersStart: null,
+      skipLayersEnd: null,
+      cacheDevice: null,
+      cacheDtype: null,
     },
     variants: [],
   },
@@ -3649,6 +3746,11 @@ export const RECIPE_ARCH_PROFILES = {
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
+      skipLayers: null,
+      skipLayersStart: null,
+      skipLayersEnd: null,
+      cacheDevice: null,
+      cacheDtype: null,
     },
     variants: [],
   },
@@ -3697,6 +3799,11 @@ export const RECIPE_ARCH_PROFILES = {
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
+      skipLayers: null,
+      skipLayersStart: null,
+      skipLayersEnd: null,
+      cacheDevice: null,
+      cacheDtype: null,
     },
     variants: [],
   },
@@ -3766,6 +3873,11 @@ export const RECIPE_ARCH_PROFILES = {
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
+      skipLayers: null,
+      skipLayersStart: null,
+      skipLayersEnd: null,
+      cacheDevice: null,
+      cacheDtype: null,
     },
     variants: [],
   },
@@ -3824,6 +3936,201 @@ export const RECIPE_ARCH_PROFILES = {
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
+      skipLayers: null,
+      skipLayersStart: null,
+      skipLayersEnd: null,
+      cacheDevice: null,
+      cacheDtype: null,
+    },
+    variants: [],
+  },
+  "moss-image": {
+    label: "MOSS-Image",
+    hint: "OpenMOSS's MOSS-Image: about 25 steps at CFG 2.5, with a negative prompt. Its text encoder is Qwen3.5 9B, the Prompt Tools 9B model.",
+    modelsHint: null,
+    slots: [
+      {
+        role: "unet",
+        path: "diffusion_models",
+        label: "Diffusion model",
+        required: true,
+        defaultUrl: null,
+        defaultFilename: null,
+      },
+      {
+        role: "text_encoder",
+        path: "text_encoders",
+        label: "Text encoder (Qwen3.5 9B)",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/Comfy-Org/Qwen3.5/resolve/a3f61d217d07c6936174625ce5d06e6079e9393e/text_encoders/qwen3.5_9b_bf16.safetensors",
+        defaultFilename: null,
+      },
+      {
+        role: "vae",
+        path: "vae",
+        label: "VAE",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/2929efe3cdd506c0a430bcfca70a9a8d805cc095/vae/flux2-vae_small.safetensors",
+        defaultFilename: null,
+      },
+    ],
+    capabilities: { negative: true, loras: true },
+    loraFamily: "moss-image",
+    controlnet: null,
+    styleReferences: [],
+    inpaint: true,
+    edit: null,
+    editNeedsEditFlow: false,
+    promptTarget: "flux",
+    namedScheduler: true,
+    clipSkip: false,
+    vPrediction: false,
+    tuning: {
+      clipType: "moss_image",
+      weightDtype: "default",
+      auraShift: null,
+      sd3Shift: null,
+      maxShift: null,
+      baseShift: null,
+      mu: null,
+      std: null,
+      cfgOverride: null,
+      cfgOverrideStart: null,
+      cfgOverrideEnd: null,
+      skipLayers: "22",
+      skipLayersStart: 0.0,
+      skipLayersEnd: 0.5,
+      cacheDevice: null,
+      cacheDtype: null,
+    },
+    variants: [],
+  },
+  "ernie-image": {
+    label: "ERNIE-Image",
+    hint: "Baidu's ERNIE-Image. Turbo takes 8 steps at CFG 1; the full model about 20 steps at CFG 4, with a negative prompt. Needs about 24 GB of VRAM.",
+    modelsHint: null,
+    slots: [
+      {
+        role: "unet",
+        path: "diffusion_models",
+        label: "Diffusion model",
+        required: true,
+        defaultUrl: null,
+        defaultFilename: null,
+      },
+      {
+        role: "text_encoder",
+        path: "text_encoders",
+        label: "Text encoder",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/Comfy-Org/ERNIE-Image/resolve/50509a88bc4fb9e89583a98605f4c81dc221eb8c/text_encoders/ministral-3-3b.safetensors",
+        defaultFilename: null,
+      },
+      {
+        role: "vae",
+        path: "vae",
+        label: "VAE (shared with Flux.2 [klein])",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/Comfy-Org/Flux-2-Dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/vae/flux2-vae.safetensors",
+        defaultFilename: null,
+      },
+    ],
+    capabilities: { negative: false, loras: true },
+    loraFamily: "ernie-image",
+    controlnet: null,
+    styleReferences: [],
+    inpaint: true,
+    edit: null,
+    editNeedsEditFlow: false,
+    promptTarget: "flux",
+    namedScheduler: true,
+    clipSkip: false,
+    vPrediction: false,
+    tuning: {
+      clipType: "flux2",
+      weightDtype: "default",
+      auraShift: null,
+      sd3Shift: null,
+      maxShift: null,
+      baseShift: null,
+      mu: null,
+      std: null,
+      cfgOverride: null,
+      cfgOverrideStart: null,
+      cfgOverrideEnd: null,
+      skipLayers: null,
+      skipLayersStart: null,
+      skipLayersEnd: null,
+      cacheDevice: null,
+      cacheDtype: null,
+    },
+    variants: [],
+  },
+  "qwen-image-2.1": {
+    label: "Qwen Image 2.1 (research only)",
+    hint: "Alibaba's Qwen-Image 2.1, for research and non-commercial use only: its license forbids commercial use. About 25 steps at CFG 1. For commercial work, pick Qwen Image (2512).",
+    modelsHint:
+      "Qwen-Image 2.1's files are under the Qwen Research License: research and non-commercial use only.",
+    slots: [
+      {
+        role: "unet",
+        path: "diffusion_models",
+        label: "Diffusion model",
+        required: true,
+        defaultUrl: null,
+        defaultFilename: null,
+      },
+      {
+        role: "text_encoder",
+        path: "text_encoders",
+        label: "Text encoder (Qwen3-VL 8B)",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/aacf31a6d48e707f352ecba714cee0680da3479b/text_encoders/qwen3vl_8b_bf16.safetensors",
+        defaultFilename: null,
+      },
+      {
+        role: "vae",
+        path: "vae",
+        label: "VAE",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/aacf31a6d48e707f352ecba714cee0680da3479b/vae/qwen_image_2.1_vae_bf16.safetensors",
+        defaultFilename: null,
+      },
+    ],
+    capabilities: { negative: false, loras: true },
+    loraFamily: "qwen-image-2.1",
+    controlnet: null,
+    styleReferences: [],
+    inpaint: true,
+    edit: null,
+    editNeedsEditFlow: false,
+    promptTarget: "qwenImage",
+    namedScheduler: true,
+    clipSkip: false,
+    vPrediction: false,
+    tuning: {
+      clipType: "qwen_image",
+      weightDtype: "default",
+      auraShift: null,
+      sd3Shift: null,
+      maxShift: null,
+      baseShift: null,
+      mu: null,
+      std: null,
+      cfgOverride: null,
+      cfgOverrideStart: null,
+      cfgOverrideEnd: null,
+      skipLayers: null,
+      skipLayersStart: null,
+      skipLayersEnd: null,
+      cacheDevice: "auto",
+      cacheDtype: "default",
     },
     variants: [],
   },

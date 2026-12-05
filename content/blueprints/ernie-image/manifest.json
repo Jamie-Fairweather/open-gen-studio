@@ -1,0 +1,54 @@
+{
+  "id": "ernie-image",
+  "name": "ERNIE-Image",
+  "category": "image",
+  "description": "Baidu's full ERNIE-Image: follows long, detailed prompts and renders text well, in about 20 steps with a negative prompt. A large model: needs a 24 GB GPU.",
+  "license": {
+    "name": "Apache-2.0",
+    "url": "https://huggingface.co/baidu/ERNIE-Image/blob/5346b31d68c9c23758ba56ef8be5e9dc174c7f99/LICENSE",
+    "commercialUse": "yes",
+    "terms": "Free for any use, including commercial."
+  },
+  "runtime": "comfyui",
+  "minimumVramGb": 24,
+  "flowType": "txt2img",
+  "arch": "ernie-image",
+  "sampler": "euler",
+  "scheduler": "simple",
+  "capabilities": {
+    "negative": true,
+    "loras": true
+  },
+  "defaults": {
+    "width": 1024,
+    "height": 1024,
+    "steps": 20,
+    "cfg": 4,
+    "seed": 0,
+    "clipType": "flux2",
+    "weightDtype": "default"
+  },
+  "models": [
+    {
+      "role": "unet",
+      "filename": "ernie-image.safetensors",
+      "path": "diffusion_models",
+      "url": "https://huggingface.co/Comfy-Org/ERNIE-Image/resolve/50509a88bc4fb9e89583a98605f4c81dc221eb8c/diffusion_models/ernie-image.safetensors",
+      "sha256": "94a35abaa0899cccc34d2e37310abf74a0a714256526117bba782c7eb4eb91c7"
+    },
+    {
+      "role": "text_encoder",
+      "filename": "ministral-3-3b.safetensors",
+      "path": "text_encoders",
+      "url": "https://huggingface.co/Comfy-Org/ERNIE-Image/resolve/50509a88bc4fb9e89583a98605f4c81dc221eb8c/text_encoders/ministral-3-3b.safetensors",
+      "sha256": "49a750a128863854eac7d85e1a277a7b44bf6ec3646405b84686dfeeca3708ca"
+    },
+    {
+      "role": "vae",
+      "filename": "flux2-vae.safetensors",
+      "path": "vae",
+      "url": "https://huggingface.co/Comfy-Org/Flux-2-Dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/vae/flux2-vae.safetensors",
+      "sha256": "d64f3a68e1cc4f9f4e29b6e0da38a0204fe9a49f2d4053f0ec1fa1ca02f9c4b5"
+    }
+  ]
+}

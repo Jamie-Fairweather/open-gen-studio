@@ -19,6 +19,8 @@
 
 # production
 /build
+# signed release assets from `scripts/release-manifest.mjs --assemble`
+/release-assets/
 
 # misc
 .DS_Store

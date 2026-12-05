@@ -13,6 +13,7 @@ import type {
   OfficialBlueprint,
   RuntimeInstall,
   RuntimeProgress,
+  UpdateProgress,
 } from "./types"
 
 // Every channel below is a typed Rust event (`events` in the generated bindings): its name
@@ -163,6 +164,13 @@ export function onDataDirProgress(
   handler: (progress: DataDirProgress) => void
 ): Promise<UnlistenFn> {
   return events.dataDirProgress.listen((e) => handler(e.payload))
+}
+
+/** Fired on `updater://progress` while an app update downloads. */
+export function onUpdateProgress(
+  handler: (progress: UpdateProgress) => void
+): Promise<UnlistenFn> {
+  return events.updaterProgress.listen((e) => handler(e.payload))
 }
 
 /** Fired on `data-dir://close-blocked` when quit is refused mid-move. */

@@ -28,3 +28,9 @@ export const SETTING_EXPORT_PARAMETERS =
  */
 export const SETTING_SMALLER_MODEL_FILES =
   "smaller_model_files" satisfies SettingKey
+/**
+ * The version "Skip this version" turned down: the launch update check stays quiet about it
+ * (Check for updates in Settings still offers it).
+ */
+export const SETTING_UPDATE_SKIPPED_VERSION =
+  "update_skipped_version" satisfies SettingKey

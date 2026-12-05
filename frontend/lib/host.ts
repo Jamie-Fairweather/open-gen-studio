@@ -1,4 +1,8 @@
 export type {
+  AvailableUpdate,
+  UpdateBlocker,
+  UpdateChannel,
+  UpdateProgress,
   Blueprint,
   BlueprintControl,
   BlueprintDetail,
@@ -129,7 +133,16 @@ export {
   onRuntimeProgress,
   onDataDirProgress,
   onDataDirCloseBlocked,
+  onUpdateProgress,
 } from "./host/events"
+
+export {
+  getUpdateChannel,
+  getUpdateBlocker,
+  checkForUpdate,
+  downloadUpdate,
+  installUpdate,
+} from "./host/updater"
 
 export {
   isTauri,

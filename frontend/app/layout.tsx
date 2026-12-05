@@ -4,6 +4,7 @@ import { NativeChrome } from "@/components/shell"
 import { DataDirMoveOverlay } from "@/components/shell/data-dir-move-overlay"
 import { FirstRunOverlay } from "@/components/shell/first-run-overlay"
 import { StartupOverlay } from "@/components/shell/startup-overlay"
+import { UpdateDialog } from "@/components/shell/update-dialog"
 import { AnchoredToastProvider, ToastProvider } from "@/components/ui/toast"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
@@ -25,6 +26,7 @@ export default function RootLayout({
         <StartupOverlay />
         <FirstRunOverlay />
         <DataDirMoveOverlay />
+        <UpdateDialog />
       </body>
     </html>
   )

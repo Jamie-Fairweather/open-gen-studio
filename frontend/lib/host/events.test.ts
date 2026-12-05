@@ -30,6 +30,7 @@ import {
   onCustomNodesUpdated,
   onDataDirProgress,
   onDataDirCloseBlocked,
+  onUpdateProgress,
 } from "./events"
 
 beforeEach(() => {
@@ -110,6 +111,11 @@ describe("host event listeners", () => {
       {
         fn: onDataDirCloseBlocked,
         event: "data-dir://close-blocked",
+        withPayload: true,
+      },
+      {
+        fn: onUpdateProgress,
+        event: "updater://progress",
         withPayload: true,
       },
     ]

@@ -1,0 +1,71 @@
+# The same gates as `bun run check:full` + `bun run ipc:check` (see
+# docs/contributing/README.md#quality-gates), on Windows, the platform the app
+# ships for. No release or publish jobs: releases are still cut by hand.
+name: CI
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+
+# A new push to a PR cancels the run it replaces. Pushes to dev and main are
+# never cancelled, so every merged commit gets its own result.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check and test (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: always
+      # Incremental builds only help a warm local target dir; in CI they make the
+      # cache bigger and the build slower.
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - name: Cache Bun packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend -> target
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # typecheck, ESLint, clippy with -D warnings (`lint:rust`), Prettier +
+      # cargo fmt check, and the app version check.
+      - name: bun run check
+        run: bun run check
+
+      - name: Vitest
+        run: bun run test
+
+      - name: Rust tests
+        run: bun run test:rust
+
+      # Regenerates the TypeScript bindings from Rust and fails if they differ
+      # from what is committed.
+      - name: IPC bindings are up to date
+        run: bun run ipc:check

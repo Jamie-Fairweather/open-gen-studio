@@ -102,4 +102,4 @@ Do this once, with the secrets in place:
 
 ## Quality gates
 
-GitHub Actions only runs the release workflow (on a `v*` tag or by hand), never on pushes or PRs. Use the [local quality gates](./README.md#local-quality-gates) (`bun run check`, `bun run test`, `bun run check:full`, `bun run ipc:check`) before merging.
+The [CI workflow](../../.github/workflows/ci.yml) runs the [quality gates](./README.md#quality-gates) on every push and PR to `dev` and `main`, so before cutting a release check that the latest CI run on the release commit is green. CI never builds, packs or publishes anything; only the release workflow above does. Issue/PR templates are still deferred.

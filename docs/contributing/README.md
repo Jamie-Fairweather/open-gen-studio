@@ -15,9 +15,11 @@ Practical how-tos for extending Open Gen Studio. Product words: [`CONTEXT.md`](.
 | [GPU support plan](../gpu-support-plan.md)                       | NVIDIA (modern + cu126), AMD, Intel — detection, portable selection, phased rollout                |
 | [Dev notes: Specta → stable v2](./dev-notes-specta-v2.md)        | On **rc.25** + tauri-specta; bump to Specta **2.0 stable** when it ships                           |
 
-## Local quality gates
+## Quality gates
 
-No remote CI. Before a large change (or anytime you want a full local gate):
+CI ([`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)) runs on `windows-latest` for every push and pull request to `dev` and `main`: `bun run check`, `bun run test`, `bun run test:rust` and `bun run ipc:check`. It builds and publishes nothing (releases come from the separate [release workflow](../../.github/workflows/release.yml), see [Releases and version bumps](./release-version.md)). Merge a PR only when its run is green.
+
+Run the same gates locally before a large change (or anytime you want a full local gate):
 
 ```bash
 bun run check          # tsc + ESLint + Rust clippy + format check + app version check
@@ -26,7 +28,9 @@ bun run check:full     # check + all Rust tests + Vitest with the coverage floor
 bun run ipc:check      # regenerate bindings; fail if frontend/lib/generated/ drifts
 ```
 
-Pre-commit (husky) runs `lint:fix` (ESLint on `frontend`) + `typecheck` + lint-staged (Prettier, `cargo fmt`).
+Pre-commit (husky) runs `typecheck`, then lint-staged on staged files only: ESLint `--fix` on staged `frontend` JS/TS files, Prettier, and `cargo fmt` on staged Rust. lint-staged adds their fixes to the commit. The whole-tree lint runs in CI.
+
+Dependabot ([`.github/dependabot.yml`](../../.github/dependabot.yml)) opens weekly update PRs against `dev` for npm packages (`bun.lock`), Rust crates and GitHub Actions. Minor and patch bumps come as one grouped PR per ecosystem; major bumps come one PR each. Keep `@tauri-apps/api` (npm) and the `tauri` crate on the same minor version when merging them.
 
 `bun run test:rust` runs every backend Rust test (`cargo test`) on every OS, including Windows. `backend/build.rs` embeds the Windows app manifest into test binaries too, so they no longer crash with `STATUS_ENTRYPOINT_NOT_FOUND`. Pass a filter after `--` to run a subset, e.g. `bun run test:rust -- recipe::`.
 

@@ -110,6 +110,19 @@ describe("deriveRefineState", () => {
     expect(ideogram.turboArch).toBe(true)
     expect(ideogram.effectiveScale).toBe(4)
 
+    // FLUX 3 Image Klein is distilled too: a strong refine redraws it hard.
+    const flux3 = deriveRefineState({
+      models,
+      modelId: "sr4",
+      usduEnabled: true,
+      usduScale: 2,
+      arch: "flux3",
+      installingId: null,
+      queuedIds: [],
+      pendingIds: [],
+    })
+    expect(flux3.turboArch).toBe(true)
+
     const missing = deriveRefineState({
       models: [],
       modelId: "missing",

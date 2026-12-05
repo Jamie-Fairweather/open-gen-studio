@@ -20,6 +20,7 @@ Legend: ✅ supported · ☐ candidate · — covered by an existing arch (no se
 | ✅  | `krea2`       | `arch/krea2.rs`                                                             | `krea2-turbo`, `krea2-raw`           |
 | ✅  | `flux`        | `arch/flux.rs` (DualCLIP, guidance; Schnell variant: no guidance)           | `flux-dev`                           |
 | ✅  | `flux2`       | `arch/flux2.rs` (custom sampling / guider USDU; klein variant: CFGGuider 1) | `flux2-dev`, `flux2-klein-4b`        |
+| ✅  | `flux3`       | `arch/flux3.rs` (KSampler; edit: ReferenceMultiLatent)                      | `flux3-image-klein`                  |
 | ✅  | `ideogram4`   | `arch/ideogram4.rs`                                                         | `ideogram4`                          |
 | ✅  | `sdxl`        | shared `arch/checkpoint.rs`                                                 | `sdxl-base`, `animagine-xl-4`        |
 | ✅  | `sd15`        | shared `arch/checkpoint.rs`                                                 | none (user checkpoints, ControlNets) |

@@ -30,14 +30,21 @@ pub enum EditMethod {
     /// an `EmptyFlux2LatentImage` at the scaled picture's size (Comfy-Org's
     /// `image_flux2` template).
     ReferenceLatent,
+    /// FLUX 3 Image Klein: core `ReferenceMultiLatent` scales the picture to about a
+    /// megapixel ("resize"), VAE-encodes it and adds it to the positive and negative
+    /// conditioning, and the sampler starts from its `empty_latent` (the picture's latent
+    /// times zero), so the new image takes the scaled picture's size (Comfy-Org's
+    /// `image_flux3_klein_distilled_image_edit` template). Needs a `KSampler` graph.
+    ReferenceMultiLatent,
 }
 
 impl EditMethod {
-    /// Pixel grid the method's empty latent rounds the new image down to:
-    /// `EmptyFlux2LatentImage` makes a latent of `width // 16` by `height // 16`.
+    /// Pixel grid the method's latent rounds the new image down to: `EmptyFlux2LatentImage`
+    /// makes a latent of `width // 16` by `height // 16`, and the Flux.2 VAE that
+    /// `ReferenceMultiLatent` encodes with crops a picture to whole 16-pixel cells.
     fn latent_grid(self) -> u32 {
         match self {
-            EditMethod::ReferenceLatent => 16,
+            EditMethod::ReferenceLatent | EditMethod::ReferenceMultiLatent => 16,
         }
     }
 }
@@ -47,8 +54,11 @@ const EDIT_SCALE_METHOD: &str = "lanczos";
 /// Size a reference picture is scaled to, in megapixels (the template's 1).
 const EDIT_REFERENCE_MEGAPIXELS: f64 = 1.0;
 /// `ImageScaleToTotalPixels` `resolution_steps`: the template rounds each side to whole
-/// pixels.
+/// pixels. `ReferenceMultiLatent`'s "resize" rounds the same way.
 const EDIT_RESOLUTION_STEPS: u32 = 1;
+/// `ReferenceMultiLatent`'s `resolution` choice that scales each picture to
+/// [`EDIT_REFERENCE_MEGAPIXELS`] (the FLUX 3 template's).
+const MULTI_LATENT_RESOLUTION: &str = "resize";
 
 /// First node id an edit adds (style references start at 500).
 const EDIT_FIRST_NODE: u64 = 600;
@@ -107,8 +117,67 @@ pub(crate) fn finish_with_edit(
         .ok_or_else(|| "compile graph is not an object".to_string())?;
     match method {
         EditMethod::ReferenceLatent => reference_latent_edit(obj, wiring, &references)?,
+        EditMethod::ReferenceMultiLatent => reference_multi_latent_edit(obj, wiring, &references)?,
     }
     Ok(graph)
+}
+
+/// Load each picture in `references` (files in ComfyUI's input folder) into one
+/// `ReferenceMultiLatent`, which scales and encodes them onto the `KSampler`'s positive and
+/// negative conditioning, and start the sampler from its `empty_latent` in place of the
+/// empty latent, which nothing reads any more and is dropped.
+fn reference_multi_latent_edit(
+    obj: &mut Map<String, Value>,
+    wiring: &RecipeWiring,
+    references: &[String],
+) -> Result<(), String> {
+    if !matches!(wiring.sampling, UsduSampling::KSampler { .. }) {
+        return Err("ReferenceMultiLatent edits need a KSampler graph".into());
+    }
+    if references.is_empty() {
+        return Err("an edit needs a picture".into());
+    }
+    let sampler = wiring.sampler_id;
+    let (positive, positive_slot) = link_from_input(obj, sampler, "positive")?;
+    let (negative, negative_slot) = link_from_input(obj, sampler, "negative")?;
+    let mut inputs = Map::new();
+    inputs.insert("positive".into(), json!([positive, positive_slot]));
+    inputs.insert("negative".into(), json!([negative, negative_slot]));
+    inputs.insert("vae".into(), json!([wiring.vae.0, wiring.vae.1]));
+    inputs.insert("resolution".into(), json!(MULTI_LATENT_RESOLUTION));
+    inputs.insert(
+        "resolution.megapixels".into(),
+        json!(EDIT_REFERENCE_MEGAPIXELS),
+    );
+    for (i, image) in references.iter().enumerate() {
+        let load = insert_node(
+            obj,
+            EDIT_FIRST_NODE,
+            json!({ "class_type": "LoadImage", "inputs": { "image": image } }),
+        );
+        inputs.insert(format!("images.image{i}"), json!([load, 0]));
+    }
+    let reference = insert_node(
+        obj,
+        EDIT_FIRST_NODE,
+        json!({ "class_type": "ReferenceMultiLatent", "inputs": inputs }),
+    );
+    let sampler_inputs = node_inputs(obj, sampler)?;
+    sampler_inputs.insert("positive".into(), json!([reference, 0]));
+    sampler_inputs.insert("negative".into(), json!([reference, 1]));
+    sampler_inputs.insert("latent_image".into(), json!([reference, 2]));
+    if !is_linked(obj, wiring.latent_id) {
+        obj.remove(wiring.latent_id);
+    }
+    Ok(())
+}
+
+/// Whether any node in `obj` links to node `id`.
+fn is_linked(obj: &Map<String, Value>, id: &str) -> bool {
+    obj.values()
+        .filter_map(|node| node.get("inputs").and_then(Value::as_object))
+        .flat_map(|inputs| inputs.values())
+        .any(|v| v.as_array().and_then(|a| a.first()?.as_str()) == Some(id))
 }
 
 /// Chain one `ReferenceLatent` per picture in `references` (files in ComfyUI's input folder)
@@ -323,6 +392,12 @@ mod tests {
         set_img2img_image(&mut values, "oga_img2img_1.png", (4000, 3000)).unwrap();
         // 1182 x 887 on Flux.2's 16-pixel latent grid.
         assert_eq!(edit_output_size(&flux2, &values), Some((1168, 880)));
+        // FLUX 3's ReferenceMultiLatent "resize" rounds alike, and its Flux.2 VAE crops the
+        // picture it encodes to whole 16-pixel cells.
+        assert_eq!(
+            edit_output_size(&arch_profile(RecipeArch::Flux3), &values),
+            Some((1168, 880))
+        );
         // Another arch can't edit; a Vary keeps the job's size.
         assert_eq!(
             edit_output_size(&arch_profile(RecipeArch::Sdxl), &values),

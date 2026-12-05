@@ -214,7 +214,8 @@ describe("creator-arches", () => {
     for (const arch of ARCHES) {
       for (const slot of arch.slots) {
         if (!slot.defaultUrl) continue
-        const filename = slot.defaultUrl.split("/").pop()
+        const filename =
+          slot.defaultFilename ?? slot.defaultUrl.split("/").pop()
         const officialUrl = official.get(`${slot.path}/${filename}`)
         if (officialUrl === undefined) continue
         shared++
@@ -222,6 +223,33 @@ describe("creator-arches", () => {
       }
     }
     expect(shared).toBeGreaterThan(5)
+  })
+
+  it("offers FLUX 3 with its own VAE name, 16 steps at CFG 1 and Edit", () => {
+    const flux3 = ARCHES.find((a) => a.key === "flux3")!
+    expect(flux3).toMatchObject({
+      id: "flux3",
+      label: "FLUX 3",
+      usesGuidance: false,
+      cfgFixed: false,
+      sampler: "euler",
+      scheduler: "simple",
+      capabilities: { negative: false, loras: true },
+      tuning: { clipType: "flux3", weightDtype: "default" },
+      variant: null,
+    })
+    expect(flux3.defaults).toMatchObject({ steps: 16, cfg: 1 })
+    expect(flux3.modelsHint).toMatch(/Hugging Face token/)
+    expect(RECIPE_ARCH_PROFILES.flux3.edit).toBe("referenceMultiLatent")
+    // Upstream names FLUX 3's VAE `flux2-vae.safetensors`; saved under that name it would
+    // overwrite the Flux.2 VAE Flux.2 [klein] and Ideogram 4 use.
+    const vae = flux3.slots.find((s) => s.role === "vae")!
+    expect(vae.defaultUrl).toMatch(/\/vae\/flux2-vae\.safetensors$/)
+    expect(vae.defaultFilename).toBe("flux3-vae.safetensors")
+    const klein = ARCHES.find((a) => a.key === "flux2:klein")!
+    expect(klein.slots.find((s) => s.role === "vae")!.defaultFilename).toBe(
+      undefined
+    )
   })
 
   it("prefills Hugging Face links that name a commit, not a branch", () => {

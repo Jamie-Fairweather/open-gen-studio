@@ -610,9 +610,27 @@ mod tests {
     fn upgrade_to_v8_keeps_a_lora_job_of_every_arch_readable() {
         use crate::download_manager::DownloadSpec;
         use crate::recipe::RecipeArch;
+        // Every arch the app knew before V8: a queued job can't name one added since (FLUX 3).
+        let archs_before_v8: Vec<RecipeArch> = [
+            "z-image",
+            "krea2",
+            "flux",
+            "flux2",
+            "ideogram4",
+            "sdxl",
+            "sd15",
+            "pony",
+            "qwen-image",
+            "illustrious",
+            "sd3.5",
+            "chroma",
+        ]
+        .into_iter()
+        .map(|a| RecipeArch::parse(a).expect(a))
+        .collect();
         let conn = Connection::open_in_memory().unwrap();
         run_migrations(&conn, &MIGRATIONS[..7], &lib()).unwrap();
-        for arch in RecipeArch::ALL {
+        for arch in &archs_before_v8 {
             conn.execute(
                 "INSERT INTO download_jobs (id, job_key, title, kind, status, created_at, updated_at)
                  VALUES (?1, ?2, 't', 'lora', 'queued', 0, 0)",
@@ -623,7 +641,7 @@ mod tests {
 
         run_migrations(&conn, MIGRATIONS, &lib()).unwrap();
 
-        for arch in RecipeArch::ALL {
+        for arch in &archs_before_v8 {
             let spec: String = conn
                 .query_row(
                     "SELECT spec_json FROM download_jobs WHERE id = ?1",

@@ -3270,6 +3270,245 @@ fn flux2_klein_shares_z_images_text_encoder_and_ideogram_4s_vae() {
     assert!(klein.models.iter().all(|m| m.acceptance.is_none()));
 }
 
+#[test]
+fn flux3_samples_like_the_official_distilled_template() {
+    // Comfy-Org/workflow_templates `templates/image_flux3_klein_distilled_t2i.json`, the
+    // "Text to Image (FLUX 3 Image Klein SD)" subgraph: UNETLoader, CLIPLoader type flux3,
+    // VAELoader, the prompt into KSampler 16 steps, CFG 1, euler / simple, from
+    // EmptyFlux2LatentImage 1024 x 1024. Its prompt upsampler (TextGenerateV2) is left off:
+    // the prompt goes in as written, and Prompt Tools does that job.
+    let manifest = load("flux3-image-klein");
+    let graph = compile_ok("flux3-image-klein", &manifest, &ui_values(&manifest));
+    assert_eq!(class_of(&graph, "1"), "UNETLoader");
+    assert_eq!(
+        graph["1"]["inputs"]["unet_name"],
+        "flux3-image-klein-bf16.safetensors"
+    );
+    assert_eq!(graph["1"]["inputs"]["weight_dtype"], "default");
+    assert_eq!(class_of(&graph, "2"), "CLIPLoader");
+    assert_eq!(
+        graph["2"]["inputs"]["clip_name"],
+        "qwen3vl_4b_flux3_bf16.safetensors"
+    );
+    assert_eq!(graph["2"]["inputs"]["type"], "flux3");
+    assert_eq!(graph["3"]["inputs"]["vae_name"], "flux3-vae.safetensors");
+    assert_eq!(graph["4"]["inputs"]["text"], PROMPT);
+    assert_eq!(class_of(&graph, "6"), "EmptyFlux2LatentImage");
+    assert_eq!(graph["6"]["inputs"]["width"].as_i64(), Some(1024));
+    assert_eq!(graph["6"]["inputs"]["height"].as_i64(), Some(1024));
+    let ks = nodes_of_class(&graph, "KSampler");
+    assert_eq!(ks, ["7"]);
+    let inputs = &graph["7"]["inputs"];
+    assert_eq!(inputs["steps"].as_i64(), Some(16));
+    assert_eq!(inputs["cfg"].as_f64(), Some(1.0));
+    assert_eq!(inputs["sampler_name"], "euler");
+    assert_eq!(inputs["scheduler"], "simple");
+    assert_eq!(link_of(&graph, "7", "model"), Some(("1", 0)));
+    assert_eq!(link_of(&graph, "7", "positive"), Some(("4", 0)));
+    assert_eq!(link_of(&graph, "7", "latent_image"), Some(("6", 0)));
+    // CFG 1 never samples the negative: the zeroed prompt, as on the other distilled models.
+    assert_eq!(class_of(&graph, "5"), "ConditioningZeroOut");
+    for class in [
+        "TextGenerateV2",
+        "FluxGuidance",
+        "ModelSamplingFlux",
+        "CFGGuider",
+    ] {
+        assert!(nodes_of_class(&graph, class).is_empty(), "{class}");
+    }
+
+    // A Base-style Blueprint (CFG 3.5, negative allowed) encodes the negative text.
+    let mut base = load("flux3-image-klein");
+    base.capabilities.negative = true;
+    base.defaults.insert("cfg".into(), json!(3.5));
+    base.defaults.insert("steps".into(), json!(50));
+    let mut values = ui_values(&base);
+    values.insert("negative".into(), json!(NEGATIVE));
+    let graph = compile_ok("flux3 base", &base, &values);
+    assert_eq!(class_of(&graph, "5"), "CLIPTextEncode");
+    assert_eq!(graph["5"]["inputs"]["text"], NEGATIVE);
+    assert_eq!(graph["7"]["inputs"]["cfg"].as_f64(), Some(3.5));
+}
+
+#[test]
+fn a_flux3_edit_compiles_to_the_official_template_graph() {
+    // `templates/image_flux3_klein_distilled_image_edit.json`: LoadImage ->
+    // ReferenceMultiLatent ("resize", 1 megapixel, the VAE) on the prompt and its zeroed
+    // copy -> KSampler (16 steps, CFG 1, euler / simple), which starts from the node's
+    // `empty_latent` (the picture's latent times zero): the template's EmptyFlux2LatentImage
+    // is wired to nothing, so ours is dropped.
+    let manifest = load("flux3-image-klein");
+    let txt2img = compile_ok("flux3-image-klein", &manifest, &ui_values(&manifest));
+    let graph = compile_ok(
+        "flux3-image-klein edit",
+        &manifest,
+        &with_edit(ui_values(&manifest)),
+    );
+
+    let mut want = txt2img.clone();
+    want.as_object_mut().unwrap().remove("6");
+    want["600"] = json!({ "class_type": "LoadImage", "inputs": { "image": START_IMAGE } });
+    want["601"] = json!({
+        "class_type": "ReferenceMultiLatent",
+        "inputs": {
+            "positive": ["4", 0],
+            "negative": ["5", 0],
+            "vae": ["3", 0],
+            "resolution": "resize",
+            "resolution.megapixels": 1.0,
+            "images.image0": ["600", 0]
+        }
+    });
+    want["7"]["inputs"]["positive"] = json!(["601", 0]);
+    want["7"]["inputs"]["negative"] = json!(["601", 1]);
+    want["7"]["inputs"]["latent_image"] = json!(["601", 2]);
+    assert_eq!(graph, want);
+    assert_eq!(graph["7"]["inputs"]["steps"].as_i64(), Some(16));
+    assert_eq!(graph["7"]["inputs"]["cfg"].as_f64(), Some(1.0));
+    assert_eq!(class_of(&graph, "5"), "ConditioningZeroOut");
+
+    // The finished image is the 800 x 600 picture scaled to a megapixel (1182 x 887), on the
+    // 16-pixel grid.
+    assert_eq!(
+        super::edit_output_size(&manifest, &with_edit(ui_values(&manifest))),
+        Some((1168, 880))
+    );
+}
+
+#[test]
+fn a_flux3_edit_works_with_loras_and_each_upscaler() {
+    let manifest = load("flux3-image-klein");
+    for (name, upscale) in upscale_options() {
+        let label = format!("flux3-image-klein edit + {name}");
+        let mut values = with_loras(with_edit(ui_values(&manifest)));
+        values.insert("upscale".into(), upscale);
+        let graph = without_restore_tail(&compile_ok(&label, &manifest, &values));
+        let tip = assert_lora_chain(&label, &graph);
+
+        // The sampler reads the picture, with the LoRA'd model and CLIP.
+        let (reference, _) = link_of(&graph, "7", "positive").expect("positive");
+        assert_eq!(
+            class_of(&graph, reference),
+            "ReferenceMultiLatent",
+            "{label}"
+        );
+        assert_eq!(link_of(&graph, "7", "negative"), Some((reference, 1)));
+        assert_eq!(link_of(&graph, "7", "latent_image"), Some((reference, 2)));
+        assert_eq!(link_of(&graph, reference, "positive"), Some(("4", 0)));
+        assert_eq!(link_of(&graph, "7", "model"), Some((tip.as_str(), 0)));
+        assert_eq!(link_of(&graph, "4", "clip"), Some((tip.as_str(), 1)));
+        assert!(nodes_of_class(&graph, "EmptyFlux2LatentImage").is_empty());
+
+        // Ultimate SD Upscale refines each tile with the plain prompt, never steered toward
+        // the whole picture.
+        for usdu in nodes_of_class(&graph, "UltimateSDUpscale") {
+            assert_eq!(link_of(&graph, usdu, "positive"), Some(("4", 0)), "{label}");
+            assert_eq!(link_of(&graph, usdu, "negative"), Some(("5", 0)), "{label}");
+        }
+    }
+}
+
+#[test]
+fn flux3_saves_its_vae_under_its_own_name_next_to_flux2s() {
+    // FLUX 3's repo names its VAE `vae/flux2-vae.safetensors`, but its bytes are not the
+    // Flux.2 VAE Flux.2 [klein] and Ideogram 4 save under that name. Saved there too, each
+    // download would overwrite the other's file and break that Blueprint.
+    let flux3 = load("flux3-image-klein");
+    let vae = flux3.models.iter().find(|m| m.role == "vae").unwrap();
+    assert!(
+        vae.url.ends_with("/vae/flux2-vae.safetensors"),
+        "{}",
+        vae.url
+    );
+    assert_eq!(vae.filename, "flux3-vae.safetensors");
+    assert!(vae.sha256.as_deref().unwrap().starts_with("868fe7b3"));
+    let flux2_vae = load("flux2-klein-4b")
+        .models
+        .into_iter()
+        .find(|m| m.role == "vae")
+        .unwrap();
+    assert_eq!(
+        (flux2_vae.path.as_str(), flux2_vae.filename.as_str()),
+        ("vae", "flux2-vae.safetensors")
+    );
+    assert_ne!(flux2_vae.sha256, vae.sha256);
+
+    // No other shipped Blueprint saves a file under any of FLUX 3's names (its int8 text
+    // encoder is the one exception it may share: Krea 2's int8 copy is the same bytes).
+    let dest = |m: &ModelEntry| format!("{}/{}", m.path, m.filename);
+    let flux3_files: Vec<(String, Option<String>)> = flux3
+        .models
+        .iter()
+        .flat_map(ModelEntry::every_file)
+        .map(|m| (dest(&m), m.sha256.clone()))
+        .collect();
+    assert!(flux3_files
+        .iter()
+        .any(|(d, _)| d == "text_encoders/qwen3vl_4b_flux3_bf16.safetensors"));
+    for id in shipped_ids()
+        .into_iter()
+        .filter(|id| id != "flux3-image-klein")
+    {
+        for model in load(&id).models.iter().flat_map(ModelEntry::every_file) {
+            for (file, sha) in &flux3_files {
+                if *file == dest(&model) {
+                    assert_eq!(&model.sha256, sha, "{id} saves other bytes as {file}");
+                }
+            }
+        }
+    }
+    // A FLUX 3 Blueprint made in the Creator saves the same files under the same names.
+    for slot in arch_profile(RecipeArch::Flux3).slots {
+        let Some(url) = slot.default_url else {
+            continue;
+        };
+        let model = flux3.models.iter().find(|m| m.role == slot.role).unwrap();
+        assert_eq!(url, model.url, "{}", slot.role);
+        assert_eq!(slot.default_filename, Some(model.filename.as_str()));
+    }
+    // Every file comes from Black Forest Labs' gated repo, approved at once once accepted.
+    for model in flux3.models.iter().flat_map(ModelEntry::every_file) {
+        let gate = model.acceptance.as_ref().expect("license to accept");
+        assert_eq!(
+            gate.check_repo,
+            "black-forest-labs/flux-3-image-klein-comfy"
+        );
+    }
+}
+
+#[test]
+fn flux3_offers_int8_and_nvfp4_to_nvidia_and_keeps_bf16_elsewhere() {
+    // AMD, Intel, the CPU and older cards: bf16 model and encoder, which run everywhere.
+    let any = picked_files("flux3-image-klein", FileNeeds::Any);
+    assert_eq!(picked(&any, "unet").0, "flux3-image-klein-bf16.safetensors");
+    assert_eq!(
+        picked(&any, "text_encoder").0,
+        "qwen3vl_4b_flux3_bf16.safetensors"
+    );
+    // RTX 20 to 40-series: the int8 model (5.8 GB) and encoder (4.9 GB), the official
+    // template's files, about 11 GB with the VAE.
+    let rtx20 = picked_files("flux3-image-klein", FileNeeds::NvidiaRtx20);
+    let (file, sha) = picked(&rtx20, "unet");
+    assert_eq!(file, "flux3-image-klein-int8-convrot.safetensors");
+    assert!(sha.starts_with("847d8933"), "{sha}");
+    let (file, sha) = picked(&rtx20, "text_encoder");
+    assert_eq!(file, "qwen3vl_4b_int8_convrot.safetensors");
+    assert!(sha.starts_with("32de113c"), "{sha}");
+    // RTX 50: nvfp4 for the model; there is no fp4 encoder, so the int8 one.
+    let rtx50 = picked_files("flux3-image-klein", FileNeeds::NvidiaRtx50);
+    assert_eq!(
+        picked(&rtx50, "unet").0,
+        "flux3-image-klein-nvfp4.safetensors"
+    );
+    assert_eq!(
+        picked(&rtx50, "text_encoder").0,
+        "qwen3vl_4b_int8_convrot.safetensors"
+    );
+    for files in [&any, &rtx20, &rtx50] {
+        assert_eq!(picked(files, "vae").0, "flux3-vae.safetensors");
+    }
+}
+
 /// `id` as a machine of `tier` with nothing installed uses it: (role, file, sha256) each.
 fn picked_files(id: &str, tier: FileNeeds) -> Vec<(String, String, String)> {
     let mut manifest = load(id);
@@ -3548,6 +3787,8 @@ fn shipped_defaults_follow_the_official_templates() {
         ("flux2-dev", "euler", "simple", 20, ("guidance", 4.0)),
         // image_flux2_klein_text_to_image.json, distilled: Flux2Scheduler 4 steps, CFGGuider 1.
         ("flux2-klein-4b", "euler", "simple", 4, ("cfg", 1.0)),
+        // image_flux3_klein_distilled_t2i.json: KSampler 16 steps, CFG 1, euler / simple.
+        ("flux3-image-klein", "euler", "simple", 16, ("cfg", 1.0)),
         // image_chroma_text_to_image.json: BasicScheduler beta 26 steps, CFGGuider 3.5.
         ("chroma", "euler", "beta", 26, ("cfg", 3.5)),
         // ComfyUI Krea 2 docs: RAW "needs 52 steps and cfg 3.5".

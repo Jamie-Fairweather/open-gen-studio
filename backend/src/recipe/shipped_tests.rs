@@ -7,7 +7,8 @@
 //! The graph tests run over a corpus: the shipped Blueprints plus the user-made ones in
 //! `test_blueprints/`, which stand in for the arches and variants the app still runs but no
 //! Official Blueprint uses any more (SD 1.5 and SD 3.5 for their ControlNets and users' own
-//! checkpoints, Flux.1 Schnell's `fluxVariant`). The content checks (hashes, licenses,
+//! checkpoints, Illustrious v-pred for users' own Illustrious and NoobAI checkpoints, Flux.1
+//! Schnell's `fluxVariant`). The content checks (hashes, licenses,
 //! defaults) read the shipped Blueprints only.
 
 use super::controlnet::{ControlType, CONTROLNET_STRENGTH_DEFAULT};
@@ -282,6 +283,85 @@ fn sdxl_base_is_realvisxl_with_its_built_in_vae_and_card_settings() {
     assert!(nodes_of_class(&graph, "VAELoader").is_empty());
     let decode = nodes_of_class(&graph, "VAEDecode")[0];
     assert_eq!(link_of(&graph, decode, "vae"), Some(("1", 2)));
+}
+
+/// The recommended negative prompt on the cagliostrolab/animagine-xl-4.0 model card, copied
+/// exactly.
+const ANIMAGINE_4_NEGATIVE: &str = "lowres, bad anatomy, bad hands, text, error, missing finger, extra digits, fewer digits, cropped, worst quality, low quality, low score, bad score, average score, signature, watermark, username, blurry";
+
+#[test]
+fn animagine_xl_4_replaces_noobai_with_an_openly_licensed_sdxl_anime_model() {
+    // T11: NoobAI XL V-Pred's license bans commercial use of the model and of its images.
+    // Its arch (`illustrious`) stays for users' own checkpoints, so no shipped Blueprint
+    // may still be NoobAI.
+    let ids = shipped_ids();
+    assert!(!ids.contains(&"noobai-vpred".to_string()), "{ids:?}");
+
+    let manifest = load("animagine-xl-4");
+    assert_eq!(manifest.name, "Animagine XL 4.0");
+    assert_eq!(manifest.arch, "sdxl");
+    let license = manifest.license.as_ref().expect("license");
+    assert_eq!(license.name, "CreativeML Open RAIL++-M");
+    assert_eq!(
+        serde_json::to_value(license.commercial_use).unwrap(),
+        json!("yes")
+    );
+    let [checkpoint] = manifest.models.as_slice() else {
+        panic!("one checkpoint and no separate VAE: {:?}", manifest.models);
+    };
+    assert_eq!(checkpoint.role, "checkpoint");
+    assert_eq!(checkpoint.filename, "animagine-xl-4.0-opt.safetensors");
+    assert!(
+        checkpoint
+            .url
+            .starts_with("https://huggingface.co/cagliostrolab/animagine-xl-4.0/resolve/"),
+        "{}",
+        checkpoint.url
+    );
+    assert!(checkpoint
+        .sha256
+        .as_deref()
+        .unwrap_or_default()
+        .starts_with("6327eca9"));
+
+    // The Studio opens it with the card's negative in the box.
+    let controls = synthetic_controls(&manifest);
+    let negative = controls
+        .iter()
+        .find(|c| c.id == "negative")
+        .expect("negative box");
+    assert_eq!(negative.default, Some(json!(ANIMAGINE_4_NEGATIVE)));
+
+    // The card: Euler a, CFG 5, 28 steps, 1024x1024, and no clip skip (a plain SDXL graph,
+    // eps prediction).
+    let mut values: HashMap<String, Value> = controls
+        .into_iter()
+        .filter_map(|c| Some((c.id, c.default?)))
+        .collect();
+    values.insert("prompt".into(), json!(PROMPT));
+    let graph = compile_ok("animagine-xl-4", &manifest, &values);
+    let ks = nodes_of_class(&graph, "KSampler")[0];
+    assert_eq!(graph[ks]["inputs"]["sampler_name"], "euler_ancestral");
+    assert_eq!(graph[ks]["inputs"]["scheduler"], "normal");
+    assert_eq!(graph[ks]["inputs"]["steps"], 28);
+    assert_eq!(graph[ks]["inputs"]["cfg"].as_f64(), Some(5.0));
+    let latent = nodes_of_class(&graph, "EmptyLatentImage")[0];
+    assert_eq!(graph[latent]["inputs"]["width"], 1024);
+    assert_eq!(graph[latent]["inputs"]["height"], 1024);
+    assert!(nodes_of_class(&graph, "CLIPSetLastLayer").is_empty());
+    assert!(nodes_of_class(&graph, "ModelSamplingDiscrete").is_empty());
+    let loader = nodes_of_class(&graph, "CheckpointLoaderSimple")[0];
+    assert_eq!(graph[loader]["inputs"]["ckpt_name"], checkpoint.filename);
+    let (neg, _) = link_of(&graph, ks, "negative").expect("negative link");
+    assert_eq!(class_of(&graph, neg), "CLIPTextEncode");
+    assert_eq!(graph[neg]["inputs"]["text"], ANIMAGINE_4_NEGATIVE);
+
+    // Animagine was trained on Danbooru tags: Prompt Tools writes tag-style prompts for
+    // `sdxl`.
+    assert_eq!(
+        arch_profile(RecipeArch::Sdxl).prompt_target,
+        crate::prompt_tools::PromptTarget::StableDiffusion
+    );
 }
 
 /// The negative prompt on the Qwen/Qwen-Image-2512 model card, copied exactly.
@@ -2347,7 +2427,7 @@ fn every_shipped_blueprint_that_takes_a_controlnet_compiles_one() {
             }
         }
     }
-    // SD 1.5, SDXL, Pony, NoobAI, SD 3.5, Flux and Qwen Image each have at least one.
+    // SD 1.5, SDXL, Pony, Illustrious, SD 3.5, Flux and Qwen Image each have at least one.
     assert!(
         steered >= 7,
         "only {steered} Blueprints in the corpus take a ControlNet"
@@ -2497,7 +2577,7 @@ fn a_photo_is_preprocessed_into_the_map_its_type_reads() {
 fn a_catalog_union_controlnet_is_told_what_it_reads() {
     let union_model = "xinsir-controlnet-union-sdxl-promax.safetensors";
     assert!(crate::control_models::is_union_controlnet(union_model));
-    for id in ["sdxl-base", "pony-v6", "noobai-vpred"] {
+    for id in ["sdxl-base", "animagine-xl-4", "pony-v6", "mine-illustrious"] {
         let manifest = load(id);
         for (control_type, want) in [
             (ControlType::Canny, "canny/lineart/anime_lineart/mlsd"),
@@ -2698,7 +2778,7 @@ fn every_shipped_blueprint_that_takes_a_style_reference_compiles_one() {
             );
         }
     }
-    // SD 1.5, SDXL, Pony, NoobAI, Flux.1 Dev and Schnell.
+    // SD 1.5, SDXL, Pony, Illustrious, Flux.1 Dev and Schnell.
     assert!(
         styled >= 6,
         "only {styled} Blueprints in the corpus take a style reference"

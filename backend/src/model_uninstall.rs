@@ -1007,8 +1007,9 @@ mod tests {
     #[test]
     fn retired_official_blueprints_leave_only_their_own_files_unused() {
         // T10: an update dropped Qwen Image Distill, SD 1.5, SD 3.5 Large (and Turbo) and
-        // Flux.1 Schnell. Their downloads show in Storage as unused, so the user can delete
-        // them, except the files a shipped Blueprint still lists.
+        // Flux.1 Schnell; T11 dropped NoobAI XL V-Pred. Their downloads show in Storage as
+        // unused, so the user can delete them, except the files a shipped Blueprint still
+        // lists.
         let root = temp_root("uninstall-retired-official");
         let unused = [
             "diffusion_models/qwen_image_distill_full_fp8_e4m3fn.safetensors",
@@ -1017,6 +1018,7 @@ mod tests {
             "checkpoints/sd3.5_large_turbo.safetensors",
             "text_encoders/clip_g.safetensors",
             "diffusion_models/flux1-schnell.safetensors",
+            "checkpoints/NoobAI-XL-Vpred-v1.0.safetensors",
         ];
         let still_listed = [
             // Qwen Image 2512 (and Fast).

@@ -27,6 +27,7 @@ import {
   registerHostListeners,
 } from "@/components/studio/bootstrap/host-listeners"
 import { runStartupLoadSafe } from "@/components/studio/bootstrap/startup-hydrate"
+import { scheduleLaunchUpdateCheck } from "@/lib/updater"
 
 const subscribeNoop = () => () => {}
 
@@ -143,10 +144,21 @@ export function StudioBootstrap({ children }: { children: ReactNode }) {
     const getStore = () => useStudioStore.getState()
     const handles = registerHostListeners(getStore)
     const unlistenClose = registerCloseFlush()
+    let disposed = false
+    let stopUpdateCheck = () => {}
+    const startUpdateCheck = () => {
+      if (!disposed) stopUpdateCheck = scheduleLaunchUpdateCheck()
+    }
     // runStartupLoadSafe shows its own failure and still lets the app start.
-    runStartupLoadSafe(router, getStore).catch(() => {})
+    // Either way, the launch update check waits until startup has settled.
+    runStartupLoadSafe(router, getStore).then(
+      startUpdateCheck,
+      startUpdateCheck
+    )
 
     return () => {
+      disposed = true
+      stopUpdateCheck()
       cleanupHostListeners(handles)
       unlistenClose()
     }

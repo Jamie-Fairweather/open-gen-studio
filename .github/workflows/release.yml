@@ -1,0 +1,97 @@
+# Build the signed NSIS installer and put it, its signature and the update feed
+# (latest.json) on a draft GitHub Release. Publishing the draft is what makes
+# installed copies offer the update: the app reads
+# releases/latest/download/latest.json. See docs/contributing/release-version.md.
+#
+# Runs on a pushed v* tag (which must match the app version), or by hand from the
+# Actions tab (it then releases the version the chosen branch holds).
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check the signing secrets
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          missing=()
+          [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] || missing+=("TAURI_SIGNING_PRIVATE_KEY")
+          [ -n "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ] || missing+=("TAURI_SIGNING_PRIVATE_KEY_PASSWORD")
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error title=Missing signing secrets::Add ${missing[*]} under Settings > Secrets and variables > Actions. Without them the update can't be signed and installed copies would refuse it. See docs/contributing/release-version.md."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend -> target
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Check the tag, version and release notes
+        id: version
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          version=$(bun scripts/release-manifest.mjs --check "$TAG")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Releasing $version"
+
+      - name: Checks
+        run: bun run check
+
+      - name: Tests
+        run: bun run test
+
+      - name: Build the signed installer
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: bun run desktop:build
+
+      - name: Assemble the release assets
+        run: bun scripts/release-manifest.mjs --assemble --repo "$GITHUB_REPOSITORY" --out release-assets
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "v$VERSION" \
+            release-assets/*-setup.exe \
+            release-assets/*-setup.exe.sig \
+            release-assets/latest.json \
+            --draft \
+            --title "$VERSION" \
+            --notes-file release-assets/notes.md \
+            --target "$GITHUB_SHA"

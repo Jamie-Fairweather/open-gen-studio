@@ -1,5 +1,9 @@
 /** IPC DTOs from Rust (`bun run ipc:types`). Prefer these over importing bindings. */
 export type {
+  AvailableUpdate,
+  UpdateBlocker,
+  UpdateChannel,
+  UpdateProgress,
   CatalogOrigin,
   CatalogProgress,
   Blueprint,

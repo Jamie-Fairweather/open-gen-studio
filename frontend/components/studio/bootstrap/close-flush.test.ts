@@ -25,7 +25,11 @@ vi.mock("@/components/studio/slices/session-persist", () => persist)
 vi.mock("@/lib/undo-delete", () => undo)
 
 import { beginDataDirMove, endDataDirMove } from "@/lib/data-dir-move"
-import { CLOSE_FLUSH_TIMEOUT_MS, registerCloseFlush } from "./close-flush"
+import {
+  CLOSE_FLUSH_TIMEOUT_MS,
+  flushBeforeExit,
+  registerCloseFlush,
+} from "./close-flush"
 
 function closeEvent() {
   return { preventDefault: vi.fn() }
@@ -117,5 +121,17 @@ describe("registerCloseFlush", () => {
     const stop = registerCloseFlush()
     stop()
     await vi.waitFor(() => expect(win.unlisten).toHaveBeenCalled())
+  })
+})
+
+describe("flushBeforeExit", () => {
+  it("writes the session and pending deletes, and never rejects", async () => {
+    await flushBeforeExit()
+    expect(persist.flushPendingSessionWrites).toHaveBeenCalledTimes(1)
+    expect(undo.commitPendingDeletes).toHaveBeenCalledTimes(1)
+
+    // A failed write must not stop a close or an update's installer.
+    persist.flushPendingSessionWrites.mockRejectedValueOnce(new Error("db"))
+    await expect(flushBeforeExit()).resolves.toBeUndefined()
   })
 })

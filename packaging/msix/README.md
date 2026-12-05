@@ -29,7 +29,7 @@ Keep the Partner Center product type as **MSIX or PWA app** (not EXE/MSI).
 bun run desktop:pack:msix
 ```
 
-This runs `tauri build`, stages `open-gen-studio.exe`, the bundle resources listed in `backend/tauri.conf.json` (`blueprints/`, `loras/`) and Store logos, then `winapp pack` into:
+This runs `tauri build` (with `packaging/tauri.unsigned.conf.json`: the Store updates MSIX installs, so no signed updater files and no signing key are needed), stages `open-gen-studio.exe`, the bundle resources listed in `backend/tauri.conf.json` (`blueprints/`, `loras/`) and Store logos, then `winapp pack` into:
 
 `packaging/msix/out/OpenGenStudio_<version>_x64.msix`
 
@@ -123,4 +123,4 @@ A pre-release app version (e.g. `0.3.0-beta.2`) can be packed this way, as MSIX 
 
 ## Also available
 
-`bun run desktop:build` still produces the NSIS setup `.exe` for direct / non-Store distribution.
+`bun run desktop:build` still produces the NSIS setup `.exe` for direct / non-Store distribution, signed for the in-app updater (see [Releases and version bumps](../../docs/contributing/release-version.md)).

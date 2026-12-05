@@ -409,6 +409,9 @@ export function ImageLightbox({
 
   function onKeyDown(e: ReactKeyboardEvent<HTMLDivElement>) {
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return
+    // Keys in a portalled popup (the Edit menu) bubble here through React: Delete
+    // there must not delete the image, nor arrows step to another.
+    if (!e.currentTarget.contains(e.target as Node)) return
     const action =
       e.key === "ArrowLeft"
         ? onPrevious

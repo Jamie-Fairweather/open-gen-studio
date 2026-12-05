@@ -683,6 +683,38 @@ describe("ImageLightbox matches the gallery menu", () => {
     expect(a.onEdit).not.toHaveBeenCalled()
   })
 
+  it("keys in the Edit menu don't reach the viewer's own shortcuts", async () => {
+    const a = actions()
+    const onPrevious = vi.fn()
+    const onNext = vi.fn()
+    render(
+      <ImageLightbox
+        open
+        onOpenChange={vi.fn()}
+        src="/a.png"
+        {...a}
+        onPrevious={onPrevious}
+        onNext={onNext}
+        imageActions={{
+          canEdit: false,
+          editBlueprints: [{ id: "klein", name: "FLUX.2 klein 4B" }],
+          canInpaint: true,
+          canUseAsControl: true,
+        }}
+      />
+    )
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }))
+    const item = await screen.findByRole("menuitem", {
+      name: "FLUX.2 klein 4B",
+    })
+    item.focus()
+    // Delete in the menu must not delete the image, nor arrows step to another.
+    await userEvent.keyboard("{Delete}{Backspace}{ArrowLeft}{ArrowRight}")
+    expect(a.onDelete).not.toHaveBeenCalled()
+    expect(onPrevious).not.toHaveBeenCalled()
+    expect(onNext).not.toHaveBeenCalled()
+  })
+
   it("greys out Inpaint and Use as control image where the Blueprint can't", async () => {
     const a = actions()
     render(

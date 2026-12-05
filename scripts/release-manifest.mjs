@@ -1,14 +1,18 @@
 /**
- * Get a signed NSIS build ready for a GitHub release: the installer, its signature and the
- * update feed (`latest.json`) the app's updater reads (`plugins.updater` in
- * backend/tauri.conf.json). `.github/workflows/release.yml` runs it; it also works locally.
+ * Get an NSIS build ready for a GitHub release: the installer and, for a release, its
+ * signature and the update feed (`latest.json`) the app's updater reads (`plugins.updater` in
+ * backend/tauri.conf.json). `.github/workflows/release.yml` and `release-rc.yml` run it; it
+ * also works locally.
  *
  *   bun scripts/release-manifest.mjs --check [<tag>]
- *       print the app version. Exit 1 unless every version site agrees (release:check),
- *       <tag> (when given) is v<version>, and docs/release-notes/<version>.md exists.
- *   bun scripts/release-manifest.mjs --assemble --repo <owner/name> [--bundle-dir <dir>] [--out <dir>]
- *       copy the NSIS installer (renamed without spaces) and its .sig into <out>
- *       (default release-assets/), and write latest.json and notes.md beside them.
+ *       print the app version. Exit 1 unless every version site agrees (release:check) and
+ *       <tag> (when given) is v<version>.
+ *   bun scripts/release-manifest.mjs --assemble --repo <owner/name> [--notes <file>] [--no-updater]
+ *                                    [--bundle-dir <dir>] [--out <dir>]
+ *       copy the NSIS installer (renamed without spaces) into <out> (default release-assets/)
+ *       and write notes.md beside it, from <file> (default docs/release-notes/<version>.md).
+ *       Without --no-updater it also copies the installer's .sig and writes latest.json;
+ *       --no-updater is for an install-only release candidate built without them.
  *
  * See docs/contributing/release-version.md for the release checklist.
  */
@@ -132,23 +136,32 @@ export function buildLatestJson({ version, notes, pubDate, url, signature }) {
 }
 
 /**
- * The app version, checked for a release: every site agrees, the tag matches, the notes exist.
+ * The app version, checked for a release: every site agrees and the tag matches.
  * @param {(file: string) => string} readFile reads a repo-relative file
- * @param {(file: string) => boolean} fileExists checks a repo-relative file
- * @param {string} [tag] the pushed tag, when there is one
+ * @param {string} [tag] the release tag, when there is one
  * @returns {string} the app version
  * @throws {Error} saying what to fix
  */
-export function checkRelease(readFile, fileExists, tag) {
+export function checkRelease(readFile, tag) {
   const version = currentVersion(readFile)
   if (tag) checkTag(tag, version)
-  const notes = releaseNotesPath(version)
-  if (!fileExists(notes) || !updateNotes(readFile(notes))) {
+  return version
+}
+
+/**
+ * The release notes Markdown, refused when it says nothing.
+ * @param {string} file where it was read from, for the message
+ * @param {string | null} markdown its text, or null when it doesn't exist
+ * @returns {string} the notes file's text
+ * @throws {Error} when it is missing or empty
+ */
+export function requireNotes(file, markdown) {
+  if (markdown === null || !updateNotes(markdown)) {
     throw new Error(
-      `Write ${notes} first (see the other notes in that folder): the release and the update dialog show it.`
+      `Write ${file} first (see docs/release-notes/): the release and the update dialog show it.`
     )
   }
-  return version
+  return markdown
 }
 
 /**
@@ -163,12 +176,14 @@ function option(args, name) {
 }
 
 /**
- * Copy the signed installer from `bundleDir` into `out` and write the feed (`latest.json`)
- * and the release body (`notes.md`) beside it.
- * @param {{ version: string, productName: string, notesMarkdown: string, repo: string, bundleDir: string, out: string, now?: Date }} release
+ * Copy the installer from `bundleDir` into `out` and write the release body (`notes.md`)
+ * beside it. With `updater` (the default) also copy its signature and write the feed
+ * (`latest.json`); without it (an install-only release candidate) neither is made.
+ * @param {{ version: string, productName: string, notesMarkdown: string, repo: string, bundleDir: string, out: string, now?: Date, updater?: boolean }} release
  *   `notesMarkdown` is the release notes file; `repo` is `owner/name`
  * @returns {string[]} the files written: installer, signature, latest.json, notes.md
- * @throws {Error} when the installer or its signature isn't in `bundleDir`
+ *   (installer and notes.md only without `updater`)
+ * @throws {Error} when the installer, or its signature with `updater`, isn't in `bundleDir`
  */
 export function assembleRelease({
   version,
@@ -178,12 +193,24 @@ export function assembleRelease({
   bundleDir,
   out,
   now = new Date(),
+  updater = true,
 }) {
   const installer = join(bundleDir, installerFileName(productName, version))
   if (!existsSync(installer)) {
-    throw new Error(
-      `No installer at ${installer}. Run bun run desktop:build first.`
-    )
+    const build = updater ? "desktop:build" : "desktop:build:unsigned"
+    throw new Error(`No installer at ${installer}. Run bun run ${build} first.`)
+  }
+  const assetName = installerAssetName(productName, version)
+  const notes = updateNotes(notesMarkdown)
+  if (!updater) {
+    mkdirSync(out, { recursive: true })
+    const files = {
+      installer: join(out, assetName),
+      notes: join(out, "notes.md"),
+    }
+    copyFileSync(installer, files.installer)
+    writeFileSync(files.notes, `${notes}\n`)
+    return Object.values(files)
   }
   if (!existsSync(`${installer}.sig`)) {
     throw new Error(
@@ -192,9 +219,7 @@ export function assembleRelease({
     )
   }
   mkdirSync(out, { recursive: true })
-  const assetName = installerAssetName(productName, version)
   const signature = readFileSync(`${installer}.sig`, "utf8")
-  const notes = updateNotes(notesMarkdown)
   const latest = buildLatestJson({
     version,
     notes,
@@ -229,13 +254,22 @@ function assemble(args, readFile) {
       "Pass --repo <owner/name>, e.g. --repo Jamie-Fairweather/open-gen-studio"
     )
   }
-  const version = checkRelease(readFile, (f) => existsSync(join(REPO_ROOT, f)))
+  const version = checkRelease(readFile)
   const target =
     process.env.CARGO_TARGET_DIR || join(REPO_ROOT, "backend", "target")
+  const notesOption = option(args, "--notes")
+  const notesFile = notesOption
+    ? resolve(notesOption)
+    : join(REPO_ROOT, releaseNotesPath(version))
+  const notesMarkdown = requireNotes(
+    notesOption ?? releaseNotesPath(version),
+    existsSync(notesFile) ? readFileSync(notesFile, "utf8") : null
+  )
   return assembleRelease({
     version,
     productName: JSON.parse(readFile("backend/tauri.conf.json")).productName,
-    notesMarkdown: readFile(releaseNotesPath(version)),
+    notesMarkdown,
+    updater: !args.includes("--no-updater"),
     repo,
     bundleDir: resolve(
       option(args, "--bundle-dir") ?? join(target, "release", "bundle", "nsis")
@@ -254,9 +288,7 @@ function main(args) {
   try {
     if (args[0] === "--check") {
       const tag = args[1] || undefined
-      console.log(
-        checkRelease(readFile, (f) => existsSync(join(REPO_ROOT, f)), tag)
-      )
+      console.log(checkRelease(readFile, tag))
       return 0
     }
     if (args[0] === "--assemble") {
@@ -265,7 +297,7 @@ function main(args) {
     }
     console.error(
       "Usage: bun scripts/release-manifest.mjs --check [<tag>]\n" +
-        "       bun scripts/release-manifest.mjs --assemble --repo <owner/name> [--bundle-dir <dir>] [--out <dir>]"
+        "       bun scripts/release-manifest.mjs --assemble --repo <owner/name> [--notes <file>] [--no-updater] [--bundle-dir <dir>] [--out <dir>]"
     )
     return 2
   } catch (e) {

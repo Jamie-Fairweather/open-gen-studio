@@ -1,33 +1,50 @@
-# Build the signed NSIS installer and put it, its signature and the update feed
-# (latest.json) on a draft GitHub Release. Publishing the draft is what makes
-# installed copies offer the update: the app reads
-# releases/latest/download/latest.json. See docs/contributing/release-version.md.
+# Releases: every push to `main` that brings new work (normally `rc` merged in)
+# releases X.Y.Z, normally the base of the newest RC it merged
+# (scripts/next-version.mjs). The bot writes the version into the code, commits
+# `chore(release): X.Y.Z` and tags it, builds the signed NSIS installer with its
+# updater files and publishes it as the Latest release with latest.json, so installed
+# copies offer the update straight away. Then it merges `main` back into `dev`. See
+# docs/contributing/release-version.md.
 #
-# Runs on a pushed v* tag (which must match the app version), or by hand from the
-# Actions tab (it then releases the version the chosen branch holds).
+# Run it by hand from the Actions tab (on `main`) to re-run a failed release or to set
+# the version. Pushes made with GITHUB_TOKEN don't start workflows, so the bot's own
+# pushes don't loop.
 
 name: Release
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version instead of the one the commits and RC tags give, e.g. 1.0.0. Leave empty normally."
+        required: false
+        type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
-    runs-on: windows-latest
-    timeout-minutes: 120
-    defaults:
-      run:
-        shell: bash
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+      version: ${{ steps.plan.outputs.version }}
+      since: ${{ steps.plan.outputs.since }}
+      sha: ${{ steps.plan.outputs.sha }}
     steps:
+      - name: Only on main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error title=Wrong branch::Releases are made from the main branch only. Run this workflow on main."
+          exit 1
+
       - name: Check the signing secrets
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -41,7 +58,56 @@ jobs:
             exit 1
           fi
 
+      # The branch tip, not the pushed commit: a re-run then sees the bot's release commit.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      # Refuses (fails) when the version to release is already tagged.
+      - name: Work out the version
+        id: plan
+        env:
+          OVERRIDE: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          plan=$(bun scripts/next-version.mjs --channel stable --override "$OVERRIDE")
+          echo "$plan"
+          action=$(sed -n 's/^action=//p' <<<"$plan")
+          version=$(sed -n 's/^version=//p' <<<"$plan")
+          if [ "$action" = "resume" ] && gh release view "v$version" >/dev/null 2>&1; then
+            plan=$(printf 'action=skip\nversion=\nsince=\nreason=v%s is already released.' "$version")
+            action=skip
+          fi
+          if [ "$action" = "skip" ]; then
+            echo "::notice title=Nothing to release::$(sed -n 's/^reason=//p' <<<"$plan")"
+          fi
+          echo "$plan" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: plan
+    if: needs.plan.outputs.action != 'skip'
+    runs-on: windows-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      ACTION: ${{ needs.plan.outputs.action }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      SINCE: ${{ needs.plan.outputs.since }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 0
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -58,14 +124,20 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Check the tag, version and release notes
-        id: version
+      - name: Write the version, commit and tag
+        if: env.ACTION == 'release'
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          # The repo's commit hooks (lint, typecheck, commitlint) are for people.
+          HUSKY: "0"
         run: |
-          version=$(bun scripts/release-manifest.mjs --check "$TAG")
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Releasing $version"
+          bun run release:version "$VERSION"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --all --message "chore(release): $VERSION"
+          git tag --annotate "v$VERSION" --message "$VERSION"
+
+      - name: Check the tag and version
+        run: bun scripts/release-manifest.mjs --check "v$VERSION"
 
       - name: Checks
         run: bun run check
@@ -73,25 +145,75 @@ jobs:
       - name: Tests
         run: bun run test
 
+      - name: Rust tests
+        run: bun run test:rust
+
       - name: Build the signed installer
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: bun run desktop:build
 
-      - name: Assemble the release assets
-        run: bun scripts/release-manifest.mjs --assemble --repo "$GITHUB_REPOSITORY" --out release-assets
+      # docs/release-notes/X.Y.Z.md when it exists, else made from the commits since the last release.
+      - name: Release notes
+        run: bun scripts/release-notes.mjs "$VERSION" --since "$SINCE" --out release-notes.md
 
-      - name: Create the draft release
+      - name: Assemble the release assets
+        run: bun scripts/release-manifest.mjs --assemble --repo "$GITHUB_REPOSITORY" --notes release-notes.md --out release-assets
+
+      # Pushed only once it has built, so a failed check leaves no orphan tag. --atomic:
+      # both or neither, and it fails (nothing released) if main moved meanwhile; the run
+      # that push started releases instead.
+      - name: Push the release commit and tag
+        if: env.ACTION == 'release'
+        run: git push --atomic origin "HEAD:refs/heads/main" "refs/tags/v$VERSION"
+
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
         run: |
           gh release create "v$VERSION" \
             release-assets/*-setup.exe \
             release-assets/*-setup.exe.sig \
             release-assets/latest.json \
-            --draft \
+            --latest \
+            --verify-tag \
             --title "$VERSION" \
-            --notes-file release-assets/notes.md \
-            --target "$GITHUB_SHA"
+            --notes-file release-assets/notes.md
+
+  back-merge:
+    needs: [plan, release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+
+      # A conflict (or a dev that won't take the push) opens a main → dev PR instead and
+      # warns, rather than failing a release that is already out.
+      - name: Merge main back into dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          message="chore(release): back-merge v$VERSION into dev"
+          git fetch origin main
+          if git merge --no-ff -m "$message" origin/main && git push origin HEAD:refs/heads/dev; then
+            echo "Merged v$VERSION back into dev."
+            exit 0
+          fi
+          git merge --abort 2>/dev/null || true
+          open=$(gh pr list --base dev --head main --state open --json number --jq 'length')
+          if [ "$open" = "0" ]; then
+            gh pr create --base dev --head main --title "$message" \
+              --body "The release workflow couldn't merge main into dev by itself (a conflict, or dev changed meanwhile). Merge this PR, resolving any conflict in favour of the released version, so dev carries v$VERSION. See docs/contributing/release-version.md."
+          fi
+          echo "::warning title=Back-merge needs a hand::main couldn't be merged into dev automatically. A main → dev pull request is open; merge it by hand."

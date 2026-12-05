@@ -2919,6 +2919,12 @@ export type UpdateBlocker =
 export type UpdateChannel =
   /**  A dev build (`tauri dev`, tests): it never looks for updates. */
   | "dev"
+  /**
+   *  A release candidate (its version has a pre-release part, e.g. `0.3.0-rc.1`): an
+   *  install-only test build from a GitHub pre-release. It never looks for updates; the next
+   *  one is installed by hand.
+   */
+  | "prerelease"
   /**  An MSIX install (Microsoft Store or sideload): Windows updates it, never the app. */
   | "store"
   /**  A release build installed with the NSIS installer: the app checks the update feed. */

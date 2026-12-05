@@ -3,8 +3,9 @@
 //! The update feed is `latest.json` on the newest GitHub release (`plugins.updater` in
 //! `tauri.conf.json`). `tauri-plugin-updater` reads it, downloads the installer and checks its
 //! minisign signature against the public key in the config before anything runs. Only
-//! release NSIS installs look: dev builds have nothing to update, and the Microsoft Store
-//! updates MSIX installs itself ([`UpdateChannel`]).
+//! release NSIS installs look: dev builds have nothing to update, release candidates are
+//! install-only test builds, and the Microsoft Store updates MSIX installs itself
+//! ([`UpdateChannel`]).
 //!
 //! The screens drive it in three steps (`commands/updater.rs`): check, download (with
 //! [`UpdateProgress`] events), then install, which runs the installer and quits. The installer
@@ -31,17 +32,23 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(150);
 pub enum UpdateChannel {
     /// A dev build (`tauri dev`, tests): it never looks for updates.
     Dev,
+    /// A release candidate (its version has a pre-release part, e.g. `0.3.0-rc.1`): an
+    /// install-only test build from a GitHub pre-release. It never looks for updates; the next
+    /// one is installed by hand.
+    Prerelease,
     /// An MSIX install (Microsoft Store or sideload): Windows updates it, never the app.
     Store,
     /// A release build installed with the NSIS installer: the app checks the update feed.
     Direct,
 }
 
-/// Where a build gets its updates: dev builds never update, and an MSIX package (`msix`)
-/// leaves it to the Store.
-pub(crate) fn channel_for(debug_build: bool, msix: bool) -> UpdateChannel {
+/// Where a build gets its updates: dev builds and release candidates (`prerelease`) never
+/// update, and an MSIX package (`msix`) leaves it to the Store.
+pub(crate) fn channel_for(debug_build: bool, prerelease: bool, msix: bool) -> UpdateChannel {
     if debug_build {
         UpdateChannel::Dev
+    } else if prerelease {
+        UpdateChannel::Prerelease
     } else if msix {
         UpdateChannel::Store
     } else {
@@ -49,9 +56,19 @@ pub(crate) fn channel_for(debug_build: bool, msix: bool) -> UpdateChannel {
     }
 }
 
+/// Whether an app version is a pre-release (SemVer with a `-` part, e.g. `0.3.0-rc.1`).
+/// Build metadata (`+…`) alone doesn't make one.
+pub(crate) fn is_prerelease(version: &str) -> bool {
+    version.split('+').next().unwrap_or(version).contains('-')
+}
+
 /// This process's [`UpdateChannel`].
 pub fn update_channel() -> UpdateChannel {
-    channel_for(cfg!(debug_assertions), app_paths::is_msix_packaged())
+    channel_for(
+        cfg!(debug_assertions),
+        is_prerelease(env!("CARGO_PKG_VERSION")),
+        app_paths::is_msix_packaged(),
+    )
 }
 
 /// A newer version the update feed offers.
@@ -134,6 +151,9 @@ pub(crate) fn channel_refusal(channel: UpdateChannel) -> Option<&'static str> {
         UpdateChannel::Direct => None,
         UpdateChannel::Store => Some("The Microsoft Store keeps this copy up to date."),
         UpdateChannel::Dev => Some("Dev builds don't check for updates."),
+        UpdateChannel::Prerelease => {
+            Some("Test builds (release candidates) don't check for updates.")
+        }
     }
 }
 
@@ -316,13 +336,25 @@ mod tests {
 
     #[test]
     fn only_release_nsis_builds_check() {
-        assert_eq!(channel_for(true, false), UpdateChannel::Dev);
-        assert_eq!(channel_for(true, true), UpdateChannel::Dev);
-        assert_eq!(channel_for(false, true), UpdateChannel::Store);
-        assert_eq!(channel_for(false, false), UpdateChannel::Direct);
+        assert_eq!(channel_for(true, false, false), UpdateChannel::Dev);
+        assert_eq!(channel_for(true, true, true), UpdateChannel::Dev);
+        assert_eq!(channel_for(false, false, true), UpdateChannel::Store);
+        assert_eq!(channel_for(false, false, false), UpdateChannel::Direct);
         assert!(channel_refusal(UpdateChannel::Direct).is_none());
         assert!(channel_refusal(UpdateChannel::Store).is_some());
         assert!(channel_refusal(UpdateChannel::Dev).is_some());
+        assert!(channel_refusal(UpdateChannel::Prerelease).is_some());
+    }
+
+    #[test]
+    fn release_candidates_never_check() {
+        assert_eq!(channel_for(false, true, false), UpdateChannel::Prerelease);
+        // A sideloaded MSIX of a release candidate is still a test build.
+        assert_eq!(channel_for(false, true, true), UpdateChannel::Prerelease);
+        assert!(is_prerelease("0.3.0-rc.1"));
+        assert!(is_prerelease("1.0.0-beta.2+build.5"));
+        assert!(!is_prerelease("0.3.0"));
+        assert!(!is_prerelease("0.3.0+build-5"));
     }
 
     #[test]

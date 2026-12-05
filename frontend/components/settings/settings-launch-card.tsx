@@ -15,7 +15,8 @@ import type { ComfyLaunchState, GpuAdapter, LaunchOptions } from "@/lib/host"
 type CudaDeviceItem = { value: number | null; label: string }
 
 /**
- * NVIDIA cards ComfyUI can be pinned to, in `--cuda-device` order (their `nvidia-smi` index).
+ * NVIDIA cards ComfyUI can be pinned to, in `--cuda-device` order (PCI bus order, which is
+ * normally also their `nvidia-smi` index).
  * Cards without an index (AMD, Intel, or nvidia-smi didn't answer) can't be picked.
  */
 export function cudaCards(adapters: readonly GpuAdapter[]): GpuAdapter[] {
@@ -29,7 +30,8 @@ function cudaDeviceItems(
   saved: number | null
 ): CudaDeviceItem[] {
   const items: CudaDeviceItem[] = [
-    { value: null, label: "Automatic (ComfyUI picks)" },
+    // The host runs ComfyUI on the NVIDIA card with the most VRAM, the one its advice is about.
+    { value: null, label: "Automatic (the card with the most VRAM)" },
     ...cards.map((card) => ({
       value: card.cudaIndex,
       label: `GPU ${card.cudaIndex}: ${card.name}`,

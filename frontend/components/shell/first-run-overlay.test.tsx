@@ -1206,6 +1206,41 @@ describe("FirstRunOverlay", () => {
       expect(host.setPromptToolsModel).toHaveBeenCalledWith("qwen3.5-9b")
     })
 
+    it("saves the chat model and finishes once, even when it re-renders during the save", async () => {
+      host.listSettings.mockResolvedValue({
+        ui_first_run_v1: JSON.stringify({
+          step: "install",
+          blueprintId: "krea2-turbo",
+          chatModelId: "qwen3.5-4b",
+        }),
+      })
+      let saved!: () => void
+      host.setPromptToolsModel.mockImplementation(
+        () => new Promise<void>((resolve) => (saved = resolve))
+      )
+      store.runtimes = [readyComfy()] as never[]
+      store.blueprints = [
+        { ...store.blueprints[0]!, modelsReady: 1 },
+      ] as never[]
+      host.listPromptToolsModels.mockResolvedValue(
+        makePromptToolsModels({ installed: ["qwen3.5-4b"] })
+      )
+      const { rerender } = render(<FirstRunOverlay />)
+      await waitFor(() => {
+        expect(host.setPromptToolsModel).toHaveBeenCalledWith("qwen3.5-4b")
+      })
+
+      // A Catalog reload lands while the save is still on its way.
+      store.blueprints = [...store.blueprints] as never[]
+      rerender(<FirstRunOverlay />)
+      await act(async () => {})
+      await act(async () => saved())
+      await waitFor(() => {
+        expect(store.markFirstRunComplete).toHaveBeenCalledTimes(1)
+      })
+      expect(host.setPromptToolsModel).toHaveBeenCalledTimes(1)
+    })
+
     it("shows a chat model download that failed with Retry", async () => {
       host.listSettings.mockResolvedValue({
         ui_first_run_v1: JSON.stringify({
@@ -1289,6 +1324,59 @@ describe("FirstRunOverlay", () => {
       await waitForEnabled("Pause")
       await user.click(screen.getByRole("button", { name: "Pause" }))
       expect(store.pauseDownload).toHaveBeenCalledWith("bp-job")
+    })
+
+    it("pauses and resumes the chat model download with the Blueprint's (Chat mode on)", async () => {
+      const user = userEvent.setup()
+      chatFlag.on = true
+      host.listSettings.mockResolvedValue({
+        ui_first_run_v1: JSON.stringify({
+          step: "install",
+          blueprintId: "krea2-turbo",
+          chatModelId: "qwen3.5-9b",
+        }),
+      })
+      store.runtimes = [readyComfy()] as never[]
+      const blueprintJob = makeDownloadJob({
+        id: "bp-job",
+        kind: "blueprint",
+        spec: { kind: "blueprint", id: "krea2-turbo" },
+        status: "running",
+      })
+      const chatJob = makeDownloadJob({
+        id: "chat-job",
+        kind: "prompt-tools",
+        spec: { kind: "prompt-tools", provider: "qwen3.5-9b" },
+        status: "queued",
+      })
+      store.downloadSnapshot = {
+        active: blueprintJob,
+        paused: [],
+        queued: [chatJob],
+        history: [],
+      }
+      const { rerender } = render(<FirstRunOverlay />)
+      expect(await screen.findByText("Installing")).toBeInTheDocument()
+      await waitForEnabled("Pause")
+      await user.click(screen.getByRole("button", { name: "Pause" }))
+      expect(store.pauseDownload).toHaveBeenCalledWith("bp-job")
+      expect(store.pauseDownload).toHaveBeenCalledWith("chat-job")
+
+      store.downloadSnapshot = {
+        active: null,
+        paused: [
+          { ...blueprintJob, status: "paused" },
+          { ...chatJob, status: "paused" },
+        ],
+        queued: [],
+        history: [],
+      } as never
+      rerender(<FirstRunOverlay />)
+      expect(await screen.findByText("Installing (paused)")).toBeInTheDocument()
+      await waitForEnabled("Resume")
+      await user.click(screen.getByRole("button", { name: "Resume" }))
+      expect(store.resumeDownload).toHaveBeenCalledWith("bp-job")
+      expect(store.resumeDownload).toHaveBeenCalledWith("chat-job")
     })
 
     it("Change Blueprint cancels only the Blueprint download and goes back to the picker", async () => {

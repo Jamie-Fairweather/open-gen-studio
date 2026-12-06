@@ -49,10 +49,11 @@ export type FirstRunInstall = {
   reset: () => void
   /**
    * Pause the setup job (`status.setupJob`): ComfyUI's, else the Blueprint's, else the
-   * chat model's.
+   * chat model's. The chat model's job is paused with the Blueprint's, so it doesn't
+   * download on while setup shows as paused.
    */
   pause: () => Promise<void>
-  /** Resume the paused setup job. */
+  /** Resume the paused setup job (and the chat model's with it). */
   resume: () => Promise<void>
   /** A Pause, Resume or Change Blueprint request is in flight. */
   controlBusy: boolean
@@ -141,6 +142,8 @@ export function useFirstRunInstall({
     blueprint: false,
     chatModel: false,
   })
+  // Setup is being finished (`finishSetup` is saving the chat model choice).
+  const finishingRef = useRef(false)
   // Bumped per chat model request and on reset, like `blueprintAttemptRef`.
   const chatModelAttemptRef = useRef(0)
   // The chat model request still on its way, if any (Change Blueprint cancels its job).
@@ -239,16 +242,24 @@ export function useFirstRunInstall({
    * hold setup up: the host falls back to an installed model.
    */
   async function finishSetup(chatModel: PromptToolsModelId | null) {
-    if (chatModel) {
-      try {
-        await setPromptToolsModel(chatModel)
-      } catch (e) {
-        notifyHostError(e, "Couldn't save the chat model choice")
+    // The effect below can fire again while the chat model save is on its way (a
+    // Catalog reload re-renders): finish once.
+    if (finishingRef.current) return
+    finishingRef.current = true
+    try {
+      if (chatModel) {
+        try {
+          await setPromptToolsModel(chatModel)
+        } catch (e) {
+          notifyHostError(e, "Couldn't save the chat model choice")
+        }
+        // The store keeps the last answer when the read fails, so this never rejects.
+        refreshPromptToolsModels().catch(() => {})
       }
-      // The store keeps the last answer when the read fails, so this never rejects.
-      refreshPromptToolsModels().catch(() => {})
+      await markFirstRunComplete()
+    } finally {
+      finishingRef.current = false
     }
-    await markFirstRunComplete()
   }
 
   const finishSetupFromEffect = useEffectEvent(finishSetup)
@@ -560,9 +571,14 @@ export function useFirstRunInstall({
   ) {
     const job = status.setupJob
     if (!job || controlBusy) return
+    // The Blueprint and chat model download side by side: act on both, or the chat
+    // model would run on while the Blueprint shows as paused. The host leaves a job
+    // that is already in the asked-for state alone.
+    const jobIds = new Set([job.id])
+    if (status.pendingChatModelJob) jobIds.add(status.pendingChatModelJob.id)
     setControlBusy(true)
     try {
-      await run(job.id)
+      for (const jobId of jobIds) await run(jobId)
       await refreshSnapshot()
     } catch (e) {
       notifyHostError(e, failTitle)

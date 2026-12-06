@@ -1909,6 +1909,13 @@ export type GenerateParams = {
    *  only with `chat`.
    */
   instruction?: string | null
+  /**
+   *  How "keep untouched areas" runs on this job's pictures: a chat Edit's pass settings,
+   *  from the thread. Set only with `chat`, and only an Edit runs it. It sits here, never
+   *  in `values`: everything in `values` is copied into the gallery record, Reuse and the
+   *  prompt history, and its keys go to the Blueprint compiler.
+   */
+  keepUntouched?: KeepUntouchedParams | null
 }
 
 export type GpuAdapter = {
@@ -2328,6 +2335,66 @@ export type JobUpdated = {
 } & Job
 
 /**
+ *  How "keep untouched areas" runs for one Edit. Every field has the spec's starting value,
+ *  so a stored object with missing keys reads back with the defaults.
+ *
+ *  Distances and sizes are in pixels of the analysis copy (the picture scaled so its long
+ *  edge is [`analysis_px`](Self::analysis_px)), or a share of it where the name says so.
+ *  Colour difference scores are CIE76 ΔE (about 2.3 is the smallest difference people see).
+ */
+export type KeepUntouchedParams = {
+  /**  Whether the pass runs at all. The host reads it; [`super::keep_untouched`] doesn't. */
+  on?: boolean
+  /**  Long edge of the analysis copy, in pixels. Start: 1024. */
+  analysisPx?: number
+  /**
+   *  Largest aspect-ratio difference (a share, 0.02 = 2%) before the pass skips as "the
+   *  shape changed". Start: 2%.
+   */
+  aspectTol?: number | null
+  /**  Largest shift tried by the alignment search, each way. Start: 8. */
+  alignPx?: number
+  /**
+   *  Largest median difference score the best alignment may have. Above it, the pass skips
+   *  as "the picture moved" when a bigger shift fits, and no score above it is ever treated
+   *  as noise. Start: 8.
+   */
+  alignMax?: number | null
+  /**
+   *  Blur applied to both pictures before comparing, so fine texture and VAE noise don't
+   *  count. Start: 1.5 px.
+   */
+  blurSigma?: number | null
+  /**  Smallest difference score that can count as changed. Start: 6. */
+  minDelta?: number | null
+  /**  How many spreads above the noise median a score must be to count as changed. Start: 3. */
+  k?: number | null
+  /**
+   *  Changed specks and unchanged holes smaller than this share of the picture are dropped
+   *  or filled. Start: 0.1%.
+   */
+  minBlob?: number | null
+  /**
+   *  How far the change mask grows to catch shadows and reflections, as a share of the
+   *  short edge. Start: 1.5%.
+   */
+  grow?: number | null
+  /**  Width of the mask's soft edge, as a share of the short edge. Start: half of `grow`. */
+  feather?: number | null
+  /**  Changed share up to which the blend works at full strength. Start: 35%. */
+  softFrom?: number | null
+  /**  Changed share above which the pass skips as "most of the picture changed". Start: 60%. */
+  skipAbove?: number | null
+  /**  Changed share below which the pass skips as "couldn't find what changed". Start: 0.2%. */
+  nothingBelow?: number | null
+  /**
+   *  Also apply the colour match to the edit's kept pixels, so there's no visible seam.
+   *  Start: on.
+   */
+  matchOutput?: boolean
+}
+
+/**
  *  What the "keep untouched areas" pass did to a chat Edit's picture
  *  ([`GalleryMetadata::keep_untouched`]). A pass that skipped early has no measurements.
  */
@@ -2348,8 +2415,10 @@ export type KeepUntouchedRecord = {
   /**  How far the mask's edge was softened, in pixels at the original's size. */
   feather?: number | null
   /**
-   *  The gallery picture it compared against: the first picture of the Edit chain. `None`
-   *  when that was a dropped-in upload with no gallery row.
+   *  The gallery picture it compared against: the first picture of the Edit chain, or the
+   *  picture this Edit started from when the pass fell back to it because most of the
+   *  picture had changed since the original. `None` when that was a dropped-in upload with
+   *  no gallery row.
    */
   originalId?: string | null
 }

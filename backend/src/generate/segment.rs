@@ -418,7 +418,7 @@ pub fn run_remove_background(
     }
     // The cut-out only removes pixels from a picture already in the gallery, so like an
     // Upscale it has no picture check of its own.
-    save_run_images(&run, &comfy, &source.cutout_stem(), None, |image| {
+    save_run_images(&run, &comfy, &source.cutout_stem(), None, None, |image| {
         source.cutout_metadata(params, &comfy.prompt_id, &image.filename)
     })
 }

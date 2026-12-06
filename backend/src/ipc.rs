@@ -272,6 +272,12 @@ pub struct GenerateParams {
     /// only with `chat`.
     #[serde(default)]
     pub instruction: Option<String>,
+    /// How "keep untouched areas" runs on this job's pictures: a chat Edit's pass settings,
+    /// from the thread. Set only with `chat`, and only an Edit runs it. It sits here, never
+    /// in `values`: everything in `values` is copied into the gallery record, Reuse and the
+    /// prompt history, and its keys go to the Blueprint compiler.
+    #[serde(default)]
+    pub keep_untouched: Option<crate::chat::keep_untouched::KeepUntouchedParams>,
 }
 
 /// Where one generate job sits in its batch. A batch count of N queues N jobs that share an
@@ -521,8 +527,10 @@ pub struct KeepUntouchedRecord {
     /// How far the mask's edge was softened, in pixels at the original's size.
     #[serde(default)]
     pub feather: Option<f64>,
-    /// The gallery picture it compared against: the first picture of the Edit chain. `None`
-    /// when that was a dropped-in upload with no gallery row.
+    /// The gallery picture it compared against: the first picture of the Edit chain, or the
+    /// picture this Edit started from when the pass fell back to it because most of the
+    /// picture had changed since the original. `None` when that was a dropped-in upload with
+    /// no gallery row.
     #[serde(default)]
     pub original_id: Option<String>,
 }
@@ -1082,6 +1090,7 @@ mod wire_tests {
         // Same layout older builds stored with `json!`.
         let old = GenerateParams::parse(r#"{"blueprintId":"x","values":{"steps":4}}"#).unwrap();
         assert_eq!(old.values.0["steps"], json!(4));
+        assert_eq!(old.keep_untouched, None);
         assert!(GenerateParams::parse(r#"{"values":{}}"#).is_err());
     }
 

@@ -2,10 +2,11 @@
 //! thread's branch, switching branches and deleting.
 //!
 //! Each thread has a folder, `{library}/chat/<thread>/`, for the files it keeps outside the
-//! gallery: copies of the pictures and masks it reads (`inputs/`), and later the change masks
-//! and raw edits of "keep untouched areas". It is never under `gallery/`, so the gallery
-//! rescan (`gallery_record::find_unlisted`) never lists those files as pictures, and never
-//! under `prompt-tools/`, so the upload sweep never deletes them. Why inputs are copied
+//! gallery: copies of the pictures and masks it reads (`inputs/`), and the change masks and
+//! raw edits of "keep untouched areas" (`generate::keep_untouched`). It is never under
+//! `gallery/`, so the gallery rescan (`gallery_record::find_unlisted`) never lists those
+//! files as pictures, and never under `prompt-tools/`, so the upload sweep never deletes
+//! them. Why inputs are copied
 //! rather than kept as uploads: `docs/adr/0003-chat-input-storage.md`.
 //!
 //! The rows are in `db/chat.rs`; this module adds the files and the view the screens read.

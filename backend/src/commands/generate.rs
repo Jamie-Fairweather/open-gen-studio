@@ -50,6 +50,7 @@ fn queue_and_record(
         wildcards: true,
         chat: None,
         instruction: None,
+        keep_untouched: None,
     })?;
     let recorded = db
         .lock()
@@ -98,6 +99,7 @@ pub async fn retry_job(app: AppHandle, id: String) -> Result<Job, String> {
                     wildcards: true,
                     chat: params.chat,
                     instruction: params.instruction,
+                    keep_untouched: params.keep_untouched,
                 },
             )?
             .pop()
@@ -151,6 +153,8 @@ impl Retry {
             Self::Generate(params) => Self::Generate(GenerateParams {
                 chat: None,
                 instruction: None,
+                // Only a chat Edit runs the pass; the retry is an ordinary Edit.
+                keep_untouched: None,
                 ..params
             }),
             Self::Upscale(params) => Self::Upscale(UpscaleImageParams {
@@ -324,8 +328,13 @@ mod tests {
     fn a_retried_chat_picture_job_is_an_ordinary_image_job() {
         const CHAT: &str =
             r#""chat":{"threadId":"t1","messageId":"m1"},"instruction":"make it red""#;
-        let generate =
-            format!(r#"{{"blueprintId":"b","values":{{"prompt":"a red fox","seed":42}},{CHAT}}}"#);
+        let generate = format!(
+            r#"{{"blueprintId":"b","values":{{"prompt":"a red fox","seed":42}},"keepUntouched":{{"on":true}},{CHAT}}}"#
+        );
+        assert!(GenerateParams::parse(&generate)
+            .unwrap()
+            .keep_untouched
+            .is_some());
         let Retry::Generate(params) =
             retry_params(&job(JobKind::Generate, JobStatus::Failed, &generate)).unwrap()
         else {
@@ -333,6 +342,8 @@ mod tests {
         };
         assert_eq!(params.chat, None);
         assert_eq!(params.instruction, None);
+        // A retried chat Edit is an ordinary Edit: no "keep untouched areas" pass.
+        assert_eq!(params.keep_untouched, None);
         // Everything else is kept, so the retry makes the same picture.
         assert_eq!(params.values.0["prompt"], "a red fox");
         assert_eq!(params.values.0["seed"], 42);

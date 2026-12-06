@@ -4,6 +4,7 @@ mod comfy_error;
 mod controlnet;
 mod gallery;
 mod img2img;
+mod keep_untouched;
 mod queue;
 mod reuse;
 mod run;

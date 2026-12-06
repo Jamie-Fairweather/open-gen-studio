@@ -10,8 +10,9 @@ use crate::generate::gallery::{
     gallery_day_dir, next_gallery_dest, remove_comfy_output, write_gallery_thumbnail,
 };
 use crate::generate::img2img::{
-    check_start_image, saved_values, stage_start_image, start_image_source_id,
+    check_start_image, saved_values, set_saved_size, stage_start_image, start_image_source_id,
 };
+use crate::generate::keep_untouched::{self, KeepUntouchedRun, Kept};
 use crate::generate::style_reference::{check_style_image, stage_style_image};
 use crate::generate::types::ComfyImageRef;
 use crate::generate::wait::{connect_comfy_ws, wait_for_outputs};
@@ -248,6 +249,8 @@ impl ComfyRun {
 /// Returns `Err("cancelled")` soon after `cancel` is set, and saves no image after that.
 /// Each saved image records where the job sits in its batch (`params.batch`) and, for a job
 /// Chat queued, its chat message and the user's words (`params.chat`, `params.instruction`).
+/// A chat Edit with `params.keep_untouched` on saves the blend "keep untouched areas" makes
+/// ([`keep_untouched`]).
 pub fn run_generate(
     app: &AppHandle,
     db: &Mutex<Db>,
@@ -330,10 +333,15 @@ pub fn run_generate(
     let check = image_check
         .as_ref()
         .map(|c| c as &dyn image_check::Classifier);
-    save_run_images(&run, &comfy, blueprint_id, check, |image| GalleryMetadata {
-        prompt_id: comfy.prompt_id.clone(),
-        filename: image.filename.clone(),
-        ..record.clone()
+    // A chat Edit's pictures go through "keep untouched areas" as they are saved. The
+    // original is looked up now, so a picture deleted while the job ran counts as gone.
+    let keep = keep_untouched::plan(db, params, &values);
+    save_run_images(&run, &comfy, blueprint_id, check, keep.as_ref(), |image| {
+        GalleryMetadata {
+            prompt_id: comfy.prompt_id.clone(),
+            filename: image.filename.clone(),
+            ..record.clone()
+        }
     })
 }
 
@@ -493,22 +501,121 @@ impl From<String> for NotSaved {
     }
 }
 
-/// Save an image the image check covers: score its `bytes` with `check` first. A kept image
-/// is written to the gallery path `dest` gives; a blocked one writes nothing (no gallery
-/// number is taken) and `discard` deletes ComfyUI's copy.
-fn save_checked(
-    check: &dyn image_check::Classifier,
-    bytes: &[u8],
-    dest: impl FnOnce() -> Result<PathBuf, String>,
-    discard: impl FnOnce(),
-) -> Result<PathBuf, NotSaved> {
-    if let Err(blocked) = image_check::screen(check, bytes) {
-        discard();
-        return Err(NotSaved::Blocked(blocked));
+/// One picture ComfyUI made, as its `/view` serves it.
+trait View {
+    /// Its bytes, read into memory.
+    fn bytes(&self) -> Result<Vec<u8>, String>;
+    /// Streamed straight into the file `dest`.
+    fn save_to(&self, dest: &Path) -> Result<(), String>;
+}
+
+/// Picture `image` on the ComfyUI at `port`.
+struct ComfyView<'a> {
+    port: u16,
+    image: &'a ComfyImageRef,
+}
+
+impl View for ComfyView<'_> {
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        fetch_view(self.port, self.image)
     }
-    let dest = dest()?;
-    write_view(&dest, bytes)?;
-    Ok(dest)
+
+    fn save_to(&self, dest: &Path) -> Result<(), String> {
+        download_view(self.port, self.image, dest)
+    }
+}
+
+/// "Keep untouched areas" for one picture of a chat Edit ([`KeepUntouchedRun::keep`]).
+type KeepPass<'a> = &'a dyn Fn(&[u8]) -> Result<Kept, String>;
+
+/// What saving one picture wrote.
+#[derive(Debug, PartialEq)]
+struct Saved {
+    /// The gallery file.
+    dest: PathBuf,
+    /// How "keep untouched areas" went, for a chat Edit. Its `blend` has been moved into
+    /// the gallery file.
+    kept: Option<Kept>,
+    /// The picture as ComfyUI made it, when the gallery file is the blend instead: kept in
+    /// the thread's folder.
+    raw_edit: Option<Vec<u8>>,
+}
+
+/// Save one picture `view` serves to the gallery path `dest` gives for a file extension:
+/// every save of a run goes through here.
+///
+/// With neither `check` nor `keep`, the picture streams straight to its file. Otherwise it is
+/// read into memory first:
+/// - `check` (an Official Blueprint's job that started from a picture) scores it, and a
+///   blocked one writes nothing (no gallery number is taken) and `discard` deletes
+///   ComfyUI's copy;
+/// - `keep` (a chat Edit) blends it into the thread's original. The blend is what the user
+///   keeps, so `check` scores it again (decision 8), and a blocked blend is never written
+///   either. A pass that skipped saves the picture as it came.
+fn save_image(
+    view: &dyn View,
+    ext: &str,
+    check: Option<&dyn image_check::Classifier>,
+    keep: Option<KeepPass>,
+    dest: impl FnOnce(&str) -> Result<PathBuf, String>,
+    discard: impl FnOnce(),
+) -> Result<Saved, NotSaved> {
+    let plain = |dest: PathBuf, kept| Saved {
+        dest,
+        kept,
+        raw_edit: None,
+    };
+    if check.is_none() && keep.is_none() {
+        let dest = dest(ext)?;
+        view.save_to(&dest)?;
+        return Ok(plain(dest, None));
+    }
+    let edit = view.bytes()?;
+    let screen = |bytes: &[u8]| match check.map(|check| image_check::screen(check, bytes)) {
+        Some(Err(blocked)) => Err(NotSaved::Blocked(blocked)),
+        _ => Ok(()),
+    };
+    let mut discard = Some(discard);
+    let mut blocked = |why| {
+        if let Some(discard) = discard.take() {
+            discard();
+        }
+        why
+    };
+    screen(&edit).map_err(&mut blocked)?;
+    let Some(keep) = keep else {
+        let dest = dest(ext)?;
+        write_view(&dest, &edit)?;
+        return Ok(plain(dest, None));
+    };
+    let mut kept = keep(&edit)?;
+    let Some(blend) = kept.blend.take() else {
+        // Skipped: the gallery gets the picture as it came, already checked.
+        let dest = dest(ext)?;
+        write_view(&dest, &edit)?;
+        return Ok(plain(dest, Some(kept)));
+    };
+    screen(&blend).map_err(&mut blocked)?;
+    let dest = dest("png")?;
+    write_view(&dest, &blend)?;
+    Ok(Saved {
+        dest,
+        kept: Some(kept),
+        raw_edit: Some(edit),
+    })
+}
+
+/// `meta` with what "keep untouched areas" did (`kept`, for a chat Edit): its record, and the
+/// gallery file's real size in `values` (the blend is at the original's full size, not the
+/// size the edit was made at). Other pictures' records are left as they are.
+fn with_kept(mut meta: GalleryMetadata, kept: Option<&Kept>) -> GalleryMetadata {
+    if let Some(kept) = kept {
+        meta.keep_untouched = Some(kept.record.clone());
+        if let Some(size) = kept.size {
+            set_saved_size(&mut meta.values.0, size);
+        }
+    }
+    meta
 }
 
 /// Move every image of `comfy` into today's gallery folder (named `{file_prefix}_NNNNN_`),
@@ -516,12 +623,16 @@ fn save_checked(
 /// throws away the rest of a batch; nothing is saved once the job is cancelled.
 ///
 /// With `check` (an Official Blueprint's job that started from a picture), each image is
-/// scored before anything reaches the gallery, and a blocked one is never saved.
+/// scored before anything reaches the gallery, and a blocked one is never saved. With `keep`
+/// (a chat Edit), the gallery gets each image blended by "keep untouched areas", with the
+/// pass's record and the blend's size in its metadata and in the copy of the record in the
+/// file; the raw edit and the change mask go to the thread's folder ([`save_image`]).
 pub(super) fn save_run_images(
     run: &JobRun,
     comfy: &ComfyRun,
     file_prefix: &str,
     check: Option<&dyn image_check::Classifier>,
+    keep: Option<&KeepUntouchedRun>,
     record: impl Fn(&ComfyImageRef) -> GalleryMetadata,
 ) -> Result<GenerateOutput, String> {
     let JobRun {
@@ -539,6 +650,8 @@ pub(super) fn save_run_images(
         let db = db.lock().map_err(|e| e.to_string())?;
         comfy::LaunchOptions::load(&db).is_ok_and(|o| !o.disable_metadata)
     };
+    let pass = keep.map(|run| move |edit: &[u8]| run.keep(edit));
+    let pass = pass.as_ref().map(|pass| pass as KeepPass);
 
     let save_one = |image: &ComfyImageRef| -> Result<GalleryItem, NotSaved> {
         let ext = Path::new(&image.filename)
@@ -547,31 +660,30 @@ pub(super) fn save_run_images(
             .unwrap_or("png");
         // The number is taken in the DB before the file is written, so it is never handed
         // out again, even when this image is deleted (or its save fails).
-        let next_dest = || {
+        let next_dest = |ext: &str| {
             next_gallery_dest(&dir, file_prefix, ext, |folder, prefix, at_least| {
                 let db = db.lock().map_err(|e| e.to_string())?;
                 db.next_gallery_number(folder, prefix, at_least)
             })
         };
-        let dest = match check {
-            Some(check) => save_checked(check, &fetch_view(comfy.port, image)?, next_dest, || {
-                remove_comfy_output(runtime, image)
-            })?,
-            None => {
-                let dest = next_dest()?;
-                download_view(comfy.port, image, &dest)?;
-                dest
-            }
+        let view = ComfyView {
+            port: comfy.port,
+            image,
         };
+        let saved = save_image(&view, ext, check, pass, next_dest, || {
+            remove_comfy_output(runtime, image)
+        })?;
+        let dest = &saved.dest;
         // Only drop Comfy's copy after we have a non-empty gallery file.
-        if fs::metadata(&dest).map(|m| m.len() > 0).unwrap_or(false) {
+        if fs::metadata(dest).map(|m| m.len() > 0).unwrap_or(false) {
             remove_comfy_output(runtime, image);
         }
-        let meta = serde_json::to_string(&record(image)).map_err(|e| e.to_string())?;
+        let meta = with_kept(record(image), saved.kept.as_ref());
+        let meta = serde_json::to_string(&meta).map_err(|e| e.to_string())?;
         // The file keeps its own copy of the record, so a rescan of the gallery folder can
         // list it again with its prompt if its row is lost. Never worth losing the image over.
         if embed {
-            if let Err(e) = crate::gallery_record::embed_record(&dest, &meta) {
+            if let Err(e) = crate::gallery_record::embed_record(dest, &meta) {
                 log::warn!(
                     "job {}: could not write the record into {}: {e}",
                     job.id,
@@ -579,16 +691,30 @@ pub(super) fn save_run_images(
                 );
             }
         }
-        let thumb_path = write_gallery_thumbnail(app, &dest)
+        let thumb_path = write_gallery_thumbnail(app, dest)
             .ok()
             .map(|p| p.display().to_string());
-        let db = db.lock().map_err(|e| e.to_string())?;
-        Ok(db.add_gallery_item(
+        let item = db.lock().map_err(|e| e.to_string())?.add_gallery_item(
             Some(&job.id),
             &dest.display().to_string(),
             thumb_path.as_deref(),
             &meta,
-        )?)
+        )?;
+        // The blend is saved; its raw edit and change mask are extras for the chat, never
+        // worth losing it over.
+        let change_mask = saved.kept.as_ref().and_then(|k| k.change_mask.as_deref());
+        if let (Some(run), Some(raw), Some(mask)) = (keep, saved.raw_edit.as_deref(), change_mask) {
+            let kept = crate::app_paths::app_data_dir(app).and_then(|library| {
+                keep_untouched::keep_files(db, &library, run.chat(), &item.id, (raw, ext), mask)
+            });
+            if let Err(e) = kept {
+                log::warn!(
+                    "job {}: could not keep the raw edit and change mask: {e}",
+                    job.id
+                );
+            }
+        }
+        Ok(item)
     };
 
     let mut saved = Vec::new();
@@ -633,13 +759,23 @@ pub(super) fn save_run_images(
 
 #[cfg(test)]
 mod tests {
-    use super::{batch_outcome, check_lora_support, generate_record, save_checked, NotSaved};
+    use super::{
+        batch_outcome, check_lora_support, generate_record, save_image, with_kept, NotSaved, View,
+    };
     use crate::blueprints::ManifestFile;
+    use crate::chat::keep_untouched::KeepUntouchedParams;
+    use crate::generate::keep_untouched::tests::{
+        png_of, restyled, run_against, scene, with_patch,
+    };
     use crate::ipc::{ChatJobRef, GenerateParams};
-    use crate::safety::image_check::{tests::Fixed, IMAGE_BLOCKED};
+    use crate::safety::image_check::{tests::Fixed, Classifier, IMAGE_BLOCKED};
+    use image::imageops::{self, FilterType};
+    use image::{GenericImageView, RgbImage};
     use serde_json::json;
+    use std::cell::Cell;
     use std::collections::HashMap;
     use std::fs;
+    use std::path::Path;
 
     /// A gallery folder and a stand-in for ComfyUI's output file. Removed on drop.
     struct Folders {
@@ -671,16 +807,67 @@ mod tests {
         }
     }
 
+    /// A picture `/view` serves from memory, noting whether it was read or streamed.
+    struct FakeView {
+        bytes: Vec<u8>,
+        read: Cell<bool>,
+        streamed: Cell<bool>,
+    }
+
+    impl FakeView {
+        fn new(bytes: &[u8]) -> Self {
+            Self {
+                bytes: bytes.to_vec(),
+                read: Cell::new(false),
+                streamed: Cell::new(false),
+            }
+        }
+    }
+
+    impl View for FakeView {
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            self.read.set(true);
+            Ok(self.bytes.clone())
+        }
+
+        fn save_to(&self, dest: &Path) -> Result<(), String> {
+            self.streamed.set(true);
+            fs::write(dest, &self.bytes).map_err(|e| e.to_string())
+        }
+    }
+
+    /// An image check that blocks exactly the picture `0` and keeps every other.
+    struct Blocks(Vec<u8>);
+
+    impl Classifier for Blocks {
+        fn nsfw(&self, image: &[u8]) -> Result<f32, String> {
+            Ok(if image == self.0.as_slice() {
+                0.9
+            } else {
+                0.01
+            })
+        }
+    }
+
+    impl Folders {
+        /// The gallery path a save asks for, with extension `ext`.
+        fn dest(&self, ext: &str) -> std::path::PathBuf {
+            self.root.join("gallery").join(format!("x_00001_.{ext}"))
+        }
+    }
+
     #[test]
     fn a_blocked_image_is_never_saved_and_comfyuis_copy_is_deleted() {
         let folders = Folders::new();
         let mut numbered = false;
-        let result = save_checked(
-            &Fixed(Ok(0.9)),
-            b"png",
-            || {
+        let result = save_image(
+            &FakeView::new(b"png"),
+            "png",
+            Some(&Fixed(Ok(0.9))),
+            None,
+            |ext| {
                 numbered = true;
-                Ok(folders.root.join("gallery").join("x_00001_.png"))
+                Ok(folders.dest(ext))
             },
             || fs::remove_file(folders.comfy_copy()).unwrap(),
         );
@@ -699,10 +886,12 @@ mod tests {
     #[test]
     fn a_check_that_cannot_run_saves_nothing_either() {
         let folders = Folders::new();
-        let result = save_checked(
-            &Fixed(Err("model gone".into())),
-            b"png",
-            || Ok(folders.root.join("gallery").join("x_00001_.png")),
+        let result = save_image(
+            &FakeView::new(b"png"),
+            "png",
+            Some(&Fixed(Err("model gone".into()))),
+            None,
+            |ext| Ok(folders.dest(ext)),
             || fs::remove_file(folders.comfy_copy()).unwrap(),
         );
         assert!(matches!(result, Err(NotSaved::Blocked(_))), "{result:?}");
@@ -713,16 +902,194 @@ mod tests {
     #[test]
     fn a_clean_image_is_written_to_the_gallery() {
         let folders = Folders::new();
-        let dest = folders.root.join("gallery").join("x_00001_.png");
-        let saved = save_checked(
-            &Fixed(Ok(0.01)),
-            b"png bytes",
-            || Ok(dest.clone()),
+        let view = FakeView::new(b"png bytes");
+        let saved = save_image(
+            &view,
+            "png",
+            Some(&Fixed(Ok(0.01))),
+            None,
+            |ext| Ok(folders.dest(ext)),
             || panic!("a kept image keeps ComfyUI's copy until it is saved"),
         )
         .unwrap();
-        assert_eq!(saved, dest);
-        assert_eq!(fs::read(&dest).unwrap(), b"png bytes");
+        assert_eq!(saved.dest, folders.dest("png"));
+        assert_eq!((saved.kept, saved.raw_edit), (None, None));
+        assert_eq!(fs::read(&saved.dest).unwrap(), b"png bytes");
+        assert!(view.read.get() && !view.streamed.get());
+    }
+
+    #[test]
+    fn an_image_with_no_check_and_no_pass_streams_to_its_file() {
+        let folders = Folders::new();
+        let view = FakeView::new(b"webp bytes");
+        let saved = save_image(
+            &view,
+            "webp",
+            None,
+            None,
+            |ext| Ok(folders.dest(ext)),
+            || panic!("nothing to discard"),
+        )
+        .unwrap();
+        assert_eq!(saved.dest, folders.dest("webp"));
+        assert_eq!(fs::read(&saved.dest).unwrap(), b"webp bytes");
+        assert!(view.streamed.get() && !view.read.get());
+    }
+
+    /// An original, and a chat Edit of it that changed one patch, as ComfyUI sends it.
+    fn original_and_edit() -> (RgbImage, Vec<u8>) {
+        let original = scene(256, 192);
+        let edit = imageops::resize(&with_patch(&original), 224, 168, FilterType::Triangle);
+        (original, png_of(&edit))
+    }
+
+    #[test]
+    fn both_save_paths_run_keep_untouched_and_save_the_blend() {
+        let (original, edit) = original_and_edit();
+        let run = run_against(&original, None);
+        for check in [None, Some(&Fixed(Ok(0.01)) as &dyn Classifier)] {
+            let folders = Folders::new();
+            let calls = Cell::new(0);
+            let pass = |bytes: &[u8]| {
+                calls.set(calls.get() + 1);
+                run.keep(bytes)
+            };
+            let view = FakeView::new(&edit);
+            let saved = save_image(
+                &view,
+                "webp",
+                check,
+                Some(&pass),
+                |ext| Ok(folders.dest(ext)),
+                || panic!("a kept blend keeps ComfyUI's copy until it is saved"),
+            )
+            .unwrap();
+            assert_eq!(calls.get(), 1, "check: {}", check.is_some());
+            // Read into memory, never streamed past the pass.
+            assert!(view.read.get() && !view.streamed.get());
+            // The gallery file is the blend, a PNG at the original's full size.
+            assert_eq!(saved.dest, folders.dest("png"));
+            let file = image::open(&saved.dest).unwrap();
+            assert_eq!(file.dimensions(), original.dimensions());
+            assert_eq!(file.to_rgb8().get_pixel(5, 180), original.get_pixel(5, 180));
+            let kept = saved.kept.unwrap();
+            assert!(kept.record.applied);
+            assert!(kept.change_mask.is_some());
+            assert_eq!(kept.blend, None, "moved into the gallery file");
+            // The raw edit is handed back for the thread's folder.
+            assert_eq!(saved.raw_edit.as_deref(), Some(edit.as_slice()));
+        }
+    }
+
+    #[test]
+    fn a_skipped_pass_saves_the_edit_as_it_came() {
+        let original = scene(256, 192);
+        let edit = png_of(&restyled(&original));
+        let run = run_against(&original, None);
+        let folders = Folders::new();
+        let saved = save_image(
+            &FakeView::new(&edit),
+            "png",
+            None,
+            Some(&|bytes: &[u8]| run.keep(bytes)),
+            |ext| Ok(folders.dest(ext)),
+            || panic!("nothing to discard"),
+        )
+        .unwrap();
+        assert_eq!(fs::read(&saved.dest).unwrap(), edit);
+        let kept = saved.kept.unwrap();
+        assert!(!kept.record.applied);
+        assert_eq!(
+            kept.record.skipped_reason.as_deref(),
+            Some("most of the picture changed")
+        );
+        assert_eq!(saved.raw_edit, None);
+    }
+
+    #[test]
+    fn a_checked_chat_edit_checks_the_edit_and_the_blend_and_never_writes_a_blocked_blend() {
+        let (original, edit) = original_and_edit();
+        let run = run_against(&original, None);
+        let blend = run.keep(&edit).unwrap().blend.unwrap();
+
+        // The edit passes, the blend is blocked: nothing is written.
+        let folders = Folders::new();
+        let result = save_image(
+            &FakeView::new(&edit),
+            "png",
+            Some(&Blocks(blend)),
+            Some(&|bytes: &[u8]| run.keep(bytes)),
+            |ext| Ok(folders.dest(ext)),
+            || fs::remove_file(folders.comfy_copy()).unwrap(),
+        );
+        assert_eq!(result, Err(NotSaved::Blocked(IMAGE_BLOCKED.into())));
+        assert_eq!(folders.gallery_files(), 0);
+        assert!(!folders.comfy_copy().exists());
+
+        // A blocked edit never reaches the pass.
+        let folders = Folders::new();
+        let result = save_image(
+            &FakeView::new(&edit),
+            "png",
+            Some(&Blocks(edit.clone())),
+            Some(&|_: &[u8]| panic!("a blocked edit is never blended")),
+            |ext| Ok(folders.dest(ext)),
+            || fs::remove_file(folders.comfy_copy()).unwrap(),
+        );
+        assert_eq!(result, Err(NotSaved::Blocked(IMAGE_BLOCKED.into())));
+        assert_eq!(folders.gallery_files(), 0);
+    }
+
+    #[test]
+    fn the_record_and_the_copy_in_the_png_say_the_blends_size() {
+        let (original, edit) = original_and_edit();
+        let run = run_against(&original, None);
+        let folders = Folders::new();
+        let saved = save_image(
+            &FakeView::new(&edit),
+            "png",
+            None,
+            Some(&|bytes: &[u8]| run.keep(bytes)),
+            |ext| Ok(folders.dest(ext)),
+            || {},
+        )
+        .unwrap();
+        // The record as the run made it says the size the edit was made at.
+        let [_, (params, mut values)] = generate_and_edit();
+        values.insert("width".into(), json!(224));
+        values.insert("height".into(), json!(168));
+        let record = generate_record(&params, &blueprint(), &values, &values);
+        let meta = with_kept(record, saved.kept.as_ref());
+        crate::gallery_record::embed_record(&saved.dest, &serde_json::to_string(&meta).unwrap())
+            .unwrap();
+
+        let size = image::image_dimensions(&saved.dest).unwrap();
+        assert_eq!(size, (256, 192));
+        let embedded: serde_json::Value =
+            serde_json::from_str(&crate::gallery_record::read_record(&saved.dest).unwrap())
+                .unwrap();
+        for stored in [serde_json::to_value(&meta).unwrap(), embedded] {
+            assert_eq!(stored["values"]["width"], 256);
+            assert_eq!(stored["values"]["height"], 192);
+            assert_eq!(stored["keepUntouched"]["applied"], true);
+            assert_eq!(stored["keepUntouched"]["originalId"], "g0");
+            assert_eq!(stored["chat"]["threadId"], "t1");
+            assert_eq!(stored["instruction"], "make the raincoat red leather");
+            // The settings ride on the params only.
+            assert!(stored["values"].get("keepUntouched").is_none());
+        }
+    }
+
+    #[test]
+    fn other_pictures_records_are_left_as_they_are() {
+        let [(params, values), _] = generate_and_edit();
+        let record = generate_record(&params, &blueprint(), &values, &values);
+        let meta = with_kept(record.clone(), None);
+        assert_eq!(
+            serde_json::to_value(&meta).unwrap(),
+            serde_json::to_value(&record).unwrap()
+        );
+        assert_eq!(meta.keep_untouched, None);
     }
 
     #[test]
@@ -779,6 +1146,7 @@ mod tests {
                 batch: None,
                 chat: Some(chat_ref()),
                 instruction: Some("make the raincoat red leather".into()),
+                keep_untouched: Some(KeepUntouchedParams::default()),
             };
             (params, values)
         })
@@ -811,6 +1179,24 @@ mod tests {
         let [_, (edit, values)] = generate_and_edit();
         let meta = generate_record(&edit, &manifest, &values, &values);
         assert_eq!(meta.source_id.as_deref(), Some("g0"), "an edit links back");
+    }
+
+    #[test]
+    fn keep_untouched_settings_ride_on_the_params_never_in_values() {
+        let [_, (edit, values)] = generate_and_edit();
+        let stored: serde_json::Value = serde_json::from_str(&edit.to_json()).unwrap();
+        assert_eq!(stored["keepUntouched"]["on"], true);
+        assert_eq!(stored["keepUntouched"]["analysisPx"], 1024);
+        assert!(stored["values"].get("keepUntouched").is_none());
+        let back = GenerateParams::parse(&edit.to_json()).unwrap();
+        assert_eq!(back.keep_untouched, Some(KeepUntouchedParams::default()));
+
+        // Nor does the gallery record's `values` (or anywhere else in it) carry them: the
+        // pass's outcome goes in `keepUntouched` once a picture is saved.
+        let meta = generate_record(&edit, &blueprint(), &values, &values);
+        let stored = serde_json::to_value(&meta).unwrap();
+        assert!(stored["values"].get("keepUntouched").is_none());
+        assert_eq!(stored["keepUntouched"], json!(null));
     }
 
     #[test]

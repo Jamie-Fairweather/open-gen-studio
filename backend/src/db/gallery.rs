@@ -436,6 +436,27 @@ impl Db {
         Ok(deleted)
     }
 
+    /// Gallery row `id` and the rows it came from, nearest first: the row its `source_id`
+    /// names (the generated V18 column), that row's source, and so on, in one query. The list
+    /// stops at a row with no source, at a source no longer in the gallery, or after `limit`
+    /// rows (a guard against a loop in the links). Empty when `id` is gone.
+    pub fn gallery_lineage(&self, id: &str, limit: u32) -> Result<Vec<GalleryItem>, String> {
+        self.query_gallery(
+            &format!(
+                "WITH RECURSIVE chain(link, depth) AS (
+                     SELECT ?1, 0
+                     UNION ALL
+                     SELECT g.source_id, chain.depth + 1
+                       FROM chain JOIN gallery_items g ON g.id = chain.link
+                      WHERE g.source_id IS NOT NULL AND chain.depth + 1 < ?2
+                 )
+                 SELECT {GALLERY_COLUMNS} FROM chain JOIN gallery_items ON id = chain.link
+                 ORDER BY chain.depth"
+            ),
+            params![id, limit],
+        )
+    }
+
     pub fn list_gallery_by_job(&self, job_id: &str) -> Result<Vec<GalleryItem>, String> {
         self.query_gallery(
             &format!(

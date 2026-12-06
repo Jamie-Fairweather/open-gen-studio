@@ -8,7 +8,8 @@
 //! This module is pure: pictures in, a picture and a change mask (or a skip reason) out. It
 //! reads no files, touches no database and knows nothing of Tauri. The host loads the
 //! pictures, skips with [`SkipReason::OriginalMissing`] when the original can't be loaded,
-//! and saves the results (#407).
+//! and saves the results: `generate::keep_untouched`, called as a chat Edit's pictures are
+//! saved (`generate::run::save_run_images`).
 //!
 //! - [`settings`]: the tuning values ([`KeepUntouchedParams`]).
 //! - [`align`]: the alignment check (step 5).

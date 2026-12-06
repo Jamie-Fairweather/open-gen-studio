@@ -258,10 +258,6 @@ pub fn queue_upscale(
 ///
 /// # Errors
 /// What is missing, in plain words.
-#[expect(
-    dead_code,
-    reason = "the chat tool host calls it once the turn loop (#410) runs"
-)]
 pub fn queue_upscale_for_chat(
     app: &AppHandle,
     source_id: &str,

@@ -117,6 +117,26 @@ impl<'a> AppToolHost<'a> {
     }
 }
 
+/// The Generate request for `spec`, queued by the turn of chat message `chat` for the
+/// user's words `instruction`: the prompt runs as written (no wildcards, since the model
+/// may write braces), and an Edit's "keep untouched areas" settings ride along from the
+/// thread (#407 keeps them on each job's params).
+pub(crate) fn queue_request(
+    spec: &GenerateSpec,
+    chat: &ChatJobRef,
+    instruction: Option<&str>,
+) -> QueueGenerate {
+    QueueGenerate {
+        blueprint_id: spec.blueprint_id.clone(),
+        values: spec.values.clone(),
+        count: spec.count,
+        wildcards: false,
+        chat: Some(chat.clone()),
+        instruction: instruction.map(str::to_string),
+        keep_untouched: spec.keep_untouched.clone(),
+    }
+}
+
 impl ToolHost for AppToolHost<'_> {
     fn blueprints(&self) -> Result<Vec<Blueprint>, String> {
         crate::blueprints::list_blueprints(self.app, false)
@@ -175,19 +195,9 @@ impl ToolHost for AppToolHost<'_> {
     }
 
     fn queue_generate(&self, spec: &GenerateSpec) -> Result<Vec<String>, String> {
-        // `spec.keep_untouched` is not sent yet: #410 passes it on.
         let jobs = queue_generate(
             self.app,
-            QueueGenerate {
-                blueprint_id: spec.blueprint_id.clone(),
-                values: spec.values.clone(),
-                count: spec.count,
-                // The model may write braces: the prompt runs as written.
-                wildcards: false,
-                chat: Some(self.chat.clone()),
-                instruction: self.instruction.clone(),
-                keep_untouched: None,
-            },
+            queue_request(spec, &self.chat, self.instruction.as_deref()),
         )?;
         Ok(jobs.into_iter().map(|job| job.id).collect())
     }

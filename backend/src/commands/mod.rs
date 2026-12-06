@@ -143,6 +143,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             chat::chat_switch_branch,
             chat::chat_delete_thread,
             chat::chat_delete_branch,
+            chat::chat_send_message,
+            chat::chat_retry,
+            chat::chat_edit_message,
+            chat::chat_get_thinking,
+            chat::chat_set_thinking,
             updater::get_update_channel,
             updater::get_update_blocker,
             updater::check_for_update,
@@ -173,6 +178,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             crate::app_paths::DataDirProgress,
             crate::ipc::DataDirCloseBlocked,
             crate::ipc::ChatThreadUpdated,
+            crate::ipc::ChatMessageUpdated,
             crate::updater::UpdateProgress,
         ])
         // Not all of these appear in command signatures (allowlists, stored JSON).
@@ -195,6 +201,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<crate::recipe::ControlType>()
         .typ::<crate::recipe::StyleReferenceRequest>()
         .typ::<crate::recipe::LayoutRequest>()
+        // What `chat_messages.parts_json` holds.
+        .typ::<crate::chat::turn::parts::ChatPart>()
 }
 
 #[cfg(test)]

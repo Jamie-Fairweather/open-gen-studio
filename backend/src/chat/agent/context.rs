@@ -1,8 +1,9 @@
 //! The context builder: one chat branch, and what the app knows about the thread, as a
 //! [`Conversation`] that fits in the model's context (spec #391, 4.2 and 4.3).
 //!
-//! [`build_conversation`] is pure: the caller (#410) reads the branch, the Blueprints and
-//! the pictures, and passes them in with the tool schemas. Nothing here calls ComfyUI.
+//! [`build_conversation`] is pure: the caller (the turn driver) reads the branch, the
+//! Blueprints and the pictures, and passes them in with the tool schemas. Nothing here calls
+//! ComfyUI.
 //!
 //! # System text
 //!

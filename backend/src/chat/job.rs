@@ -68,8 +68,6 @@ impl ChatLlmParams {
     }
 
     /// The params as stored in `jobs.params_json`.
-    // Only tests queue chat jobs until the turn driver lands (#410).
-    #[allow(dead_code)]
     pub(crate) fn to_json(&self) -> String {
         serde_json::to_string(self).unwrap_or_else(|_| "{}".into())
     }

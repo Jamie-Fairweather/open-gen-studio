@@ -143,7 +143,7 @@ impl From<AgentReply> for AssistantTurn {
 
 /// A tool call the model made: `<function=NAME>` with its `<parameter=KEY>` values. As
 /// JSON its arguments are `[[key, value], …]`, so their order survives.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub(crate) struct ToolCall {
     /// The tool's name.
     pub(crate) name: String,

@@ -401,6 +401,42 @@ fn edit_image_queues_an_edit_with_keep_untouched_from_the_thread() {
 }
 
 #[test]
+fn the_threads_keep_untouched_setting_reaches_the_queue() {
+    let host = FakeHost::default();
+    let chat = crate::ipc::ChatJobRef {
+        thread_id: "t1".into(),
+        message_id: "m1".into(),
+    };
+    for on in [true, false] {
+        let mut thread = Thread::on(Some("flux2-klein-4b"));
+        thread.settings.keep_untouched = on;
+        let step = thread
+            .plan(
+                &host,
+                "edit_image",
+                &[("image", "img_2"), ("instruction", "make it red")],
+            )
+            .unwrap();
+        let req = host::queue_request(generate_spec(&step), &chat, Some("make it red"));
+        assert_eq!(
+            req.keep_untouched.as_ref().map(|k| k.on),
+            Some(on),
+            "on: {on}"
+        );
+        assert_eq!(req.chat.as_ref(), Some(&chat));
+        assert_eq!(req.instruction.as_deref(), Some("make it red"));
+        assert!(!req.wildcards, "the model's braces run as written");
+        assert!(!req.values.0.contains_key("keepUntouched"));
+    }
+    // A new picture runs no pass.
+    let step = Thread::on(Some("z-image-turbo"))
+        .plan(&host, "generate_image", &[("prompt", "a fox")])
+        .unwrap();
+    let req = host::queue_request(generate_spec(&step), &chat, None);
+    assert_eq!(req.keep_untouched, None);
+}
+
+#[test]
 fn edit_image_switches_to_a_blueprint_that_can_edit() {
     let host = FakeHost::default();
     let thread = Thread::on(Some("z-image-turbo"));

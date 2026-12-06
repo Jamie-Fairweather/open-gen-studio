@@ -1,0 +1,1339 @@
+//! The turn driver against a throwaway DB, fake jobs and a fake model.
+//!
+//! [`Fake`] is the app: a real library DB and folder, the tools' install from
+//! [`FakeHost`], and queue calls that insert real job rows (as the queue does) without
+//! running them. A test plays the GPU worker: it ends a job by sending its
+//! [`ChatJobEnded`], after adding the gallery rows a real run would save.
+
+use super::driver::{Driver, DriverHost, CHAT_JOB_LABEL};
+use super::history::History;
+use super::machine::uninstalled_line;
+use super::parts::{parse_parts, ChatPart, ReplyPart, ToolResultPart};
+use super::start::{self, ChatImageInput, ChatPictureRef, ChatTurnStarted, SendRequest, BUSY};
+use crate::blueprints::Blueprint;
+use crate::chat::agent::context::CURRENT_PICTURE_SIDE;
+use crate::chat::agent::conversation::{PicturePart, Turn, UserPart};
+use crate::chat::agent::parse::parse_reply;
+use crate::chat::events::{ChatJobEnded, ChatJobEnding};
+use crate::chat::job::ChatLlmParams;
+use crate::chat::store;
+use crate::chat::tools::host::{BlueprintSize, ToolHost};
+use crate::chat::tools::tests::FakeHost;
+use crate::chat::tools::{GenerateSpec, JobSpec};
+use crate::db::job_tests::{shared_db_with, SharedTempDb};
+use crate::db::{AssetRole, ChatAsset, ChatMessage, ChatRole, ChatStatus, Db, Job, JobKind};
+use crate::image_bytes::tests::encoded;
+use crate::ipc::ChatJobRef;
+use crate::prompt_tools::PromptToolsModelId;
+use crate::upscale::{UpscaleModelInfo, UpscaleRequest};
+use image::ImageFormat;
+use serde_json::{json, Value};
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::MutexGuard;
+
+/// The app, faked around a real library.
+struct Fake {
+    /// The library: its DB and folder.
+    lib: SharedTempDb,
+    /// What is installed, for the tools.
+    install: FakeHost,
+    /// The chat model is installed.
+    model_ready: bool,
+    /// Every tool job queued: its id and spec.
+    tool_jobs: RefCell<Vec<(String, JobSpec)>>,
+    /// For each tool job queued, whether its message already listed a mask then.
+    mask_listed_at_queue: RefCell<Vec<bool>>,
+    /// Every job cancelled.
+    cancelled: RefCell<Vec<String>>,
+    /// Every message the screens were told about, in order.
+    updates: RefCell<Vec<ChatMessage>>,
+}
+
+impl Fake {
+    fn new() -> Self {
+        Self {
+            lib: shared_db_with(&[]).0,
+            install: FakeHost::default(),
+            model_ready: true,
+            tool_jobs: RefCell::new(Vec::new()),
+            mask_listed_at_queue: RefCell::new(Vec::new()),
+            cancelled: RefCell::new(Vec::new()),
+            updates: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn db(&self) -> MutexGuard<'_, Db> {
+        self.lib.db.lock().unwrap()
+    }
+
+    fn library(&self) -> PathBuf {
+        self.lib.dir().to_path_buf()
+    }
+
+    /// A new thread on `blueprint`.
+    fn thread(&self, blueprint: Option<&str>) -> String {
+        store::create_thread(&self.db(), blueprint.map(str::to_string))
+            .unwrap()
+            .id
+    }
+
+    /// A PNG at `rel` under the library.
+    fn png(&self, rel: &str) -> PathBuf {
+        let path = rel.split('/').fold(self.library(), |p, c| p.join(c));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, encoded(ImageFormat::Png, 8, 6)).unwrap();
+        path
+    }
+
+    /// A Gallery picture at `rel`, saved by job `job_id`, with `metadata`.
+    fn gallery(&self, job_id: Option<&str>, rel: &str, metadata: Value) -> String {
+        let path = self.png(rel);
+        self.db()
+            .add_gallery_item(job_id, &path.to_string_lossy(), None, &metadata.to_string())
+            .unwrap()
+            .id
+    }
+
+    /// Queue tool job(s) of `kind` for `spec`, first in line, as the chat queue does.
+    fn queue(
+        &self,
+        chat: &ChatJobRef,
+        kind: JobKind,
+        spec: JobSpec,
+        n: usize,
+    ) -> Result<Vec<String>, String> {
+        if let Some(err) = &self.install.refuse {
+            return Err(err.clone());
+        }
+        let db = self.db();
+        let mask_listed = db
+            .list_chat_assets(&chat.message_id)
+            .unwrap()
+            .iter()
+            .any(|a| a.role == AssetRole::Mask);
+        let params = vec!["{}"; n];
+        let ids: Vec<String> = db
+            .create_jobs_next(kind, &params)?
+            .into_iter()
+            .map(|job| job.id)
+            .collect();
+        for id in &ids {
+            self.tool_jobs.borrow_mut().push((id.clone(), spec.clone()));
+            self.mask_listed_at_queue.borrow_mut().push(mask_listed);
+        }
+        Ok(ids)
+    }
+
+    /// The tool jobs queued so far.
+    fn tool_specs(&self) -> Vec<JobSpec> {
+        self.tool_jobs
+            .borrow()
+            .iter()
+            .map(|(_, s)| s.clone())
+            .collect()
+    }
+
+    /// The last tool job queued.
+    fn last_tool_job(&self) -> String {
+        self.tool_jobs
+            .borrow()
+            .last()
+            .expect("a tool job")
+            .0
+            .clone()
+    }
+
+    /// Message `id` as stored.
+    fn message(&self, id: &str) -> ChatMessage {
+        self.db().get_chat_message(id).unwrap().unwrap()
+    }
+
+    /// Message `id`'s parts.
+    fn parts(&self, id: &str) -> Vec<ChatPart> {
+        parse_parts(&self.message(id).parts_json)
+    }
+
+    /// Message `id`'s assets.
+    fn assets(&self, id: &str) -> Vec<ChatAsset> {
+        self.db().list_chat_assets(id).unwrap()
+    }
+
+    /// The jobs message `id`'s turn listed, in order.
+    fn turn_jobs(&self, id: &str) -> Vec<Job> {
+        let db = self.db();
+        db.list_chat_turn_jobs(id)
+            .unwrap()
+            .into_iter()
+            .filter_map(|j| db.get_job(j.job_id.as_deref()?).unwrap())
+            .collect()
+    }
+
+    /// The newest chat model job of message `id`, with its params.
+    fn model_job(&self, id: &str) -> (String, ChatLlmParams) {
+        let job = self
+            .turn_jobs(id)
+            .into_iter()
+            .rfind(|job| job.kind == JobKind::Chat)
+            .expect("a chat model job");
+        let params = ChatLlmParams::parse(&job.params_json).unwrap();
+        (job.id, params)
+    }
+}
+
+/// The tools' view of [`Fake`] for one turn.
+struct FakeTools<'a> {
+    fake: &'a Fake,
+    chat: ChatJobRef,
+}
+
+impl ToolHost for FakeTools<'_> {
+    fn blueprints(&self) -> Result<Vec<Blueprint>, String> {
+        self.fake.install.blueprints()
+    }
+
+    fn blueprint_size(&self, id: &str) -> Result<BlueprintSize, String> {
+        self.fake.install.blueprint_size(id)
+    }
+
+    fn vram_gb(&self) -> Option<f64> {
+        self.fake.install.vram_gb()
+    }
+
+    fn upscalers(&self) -> Result<Vec<UpscaleModelInfo>, String> {
+        self.fake.install.upscalers()
+    }
+
+    fn segmentation_ready(&self) -> Result<bool, String> {
+        self.fake.install.segmentation_ready()
+    }
+
+    fn gallery_path(&self, id: &str) -> Result<String, String> {
+        self.fake
+            .db()
+            .get_gallery_item(id)?
+            .map(|item| item.path)
+            .ok_or_else(|| "That picture is no longer in your Gallery.".into())
+    }
+
+    fn queue_generate(&self, spec: &GenerateSpec) -> Result<Vec<String>, String> {
+        let n = spec.count as usize;
+        self.fake.queue(
+            &self.chat,
+            JobKind::Generate,
+            JobSpec::Generate(spec.clone()),
+            n,
+        )
+    }
+
+    fn queue_select_mask(&self, image_path: &str, area: &str) -> Result<String, String> {
+        let spec = JobSpec::SelectMask {
+            image_path: image_path.into(),
+            area: area.into(),
+        };
+        Ok(self
+            .fake
+            .queue(&self.chat, JobKind::SelectMask, spec, 1)?
+            .remove(0))
+    }
+
+    fn queue_upscale(&self, source_id: &str, request: &UpscaleRequest) -> Result<String, String> {
+        let spec = JobSpec::Upscale {
+            source_id: source_id.into(),
+            request: request.clone(),
+        };
+        Ok(self
+            .fake
+            .queue(&self.chat, JobKind::Upscale, spec, 1)?
+            .remove(0))
+    }
+
+    fn queue_remove_background(&self, source_id: &str) -> Result<String, String> {
+        let spec = JobSpec::RemoveBackground {
+            source_id: source_id.into(),
+        };
+        let kind = JobKind::RemoveBackground;
+        Ok(self.fake.queue(&self.chat, kind, spec, 1)?.remove(0))
+    }
+}
+
+impl DriverHost for Fake {
+    type Tools<'a> = FakeTools<'a>;
+
+    fn db(&self) -> &std::sync::Mutex<Db> {
+        &self.lib.db
+    }
+
+    fn library(&self) -> Result<PathBuf, String> {
+        Ok(self.library())
+    }
+
+    fn tools<'a>(&'a self, chat: &ChatJobRef, _: Option<&str>) -> FakeTools<'a> {
+        FakeTools {
+            fake: self,
+            chat: chat.clone(),
+        }
+    }
+
+    fn chat_model(&self) -> Result<PromptToolsModelId, String> {
+        if self.model_ready {
+            Ok(PromptToolsModelId::Qwen9B)
+        } else {
+            Err("No Prompt Tools model is installed.".into())
+        }
+    }
+
+    fn chat_model_ready(&self, _: PromptToolsModelId) -> bool {
+        self.model_ready
+    }
+
+    fn enqueue_next(&self, kind: JobKind, params_json: &str, label: &str) -> Result<Job, String> {
+        assert_eq!(label, CHAT_JOB_LABEL);
+        Ok(self.db().create_jobs_next(kind, &[params_json])?.remove(0))
+    }
+
+    fn cancel_job(&self, job_id: &str) {
+        self.cancelled.borrow_mut().push(job_id.into());
+    }
+
+    fn message_updated(&self, message: &ChatMessage) {
+        self.updates.borrow_mut().push(message.clone());
+    }
+}
+
+/// Send `text` in `thread`.
+fn send(driver: &mut Driver, fake: &Fake, thread: &str, text: &str) -> ChatTurnStarted {
+    let req = SendRequest {
+        thread_id: Some(thread.into()),
+        text: text.into(),
+        ..SendRequest::default()
+    };
+    start::send_message(driver, fake, req).unwrap()
+}
+
+/// The chat ref of `started`'s reply.
+fn chat_of(started: &ChatTurnStarted) -> ChatJobRef {
+    ChatJobRef {
+        thread_id: started.thread_id.clone(),
+        message_id: started.message_id.clone(),
+    }
+}
+
+/// End job `job_id` of `started`'s turn as `ending`.
+fn end_job(
+    driver: &mut Driver,
+    fake: &Fake,
+    started: &ChatTurnStarted,
+    job_id: &str,
+    kind: JobKind,
+    ending: ChatJobEnding,
+) {
+    let event = ChatJobEnded {
+        job_id: job_id.into(),
+        kind,
+        chat: chat_of(started),
+        ending,
+    };
+    driver.job_ended(fake, event);
+}
+
+/// The model answers `started`'s waiting model call with `answer`.
+fn answer(driver: &mut Driver, fake: &Fake, started: &ChatTurnStarted, answer: &str) {
+    let (job_id, params) = fake.model_job(&started.message_id);
+    let reply = parse_reply(answer, "", params.thinking).unwrap();
+    end_job(
+        driver,
+        fake,
+        started,
+        &job_id,
+        JobKind::Chat,
+        ChatJobEnding::Reply(reply),
+    );
+}
+
+/// A tool job finished.
+fn completed(mask_path: Option<String>) -> ChatJobEnding {
+    ChatJobEnding::Completed {
+        mask_path,
+        message: "Done".into(),
+    }
+}
+
+/// A model answer: `text`, then a call to `tool` with `args`.
+fn call(text: &str, tool: &str, args: &[(&str, &str)]) -> String {
+    let mut out = format!("{text}\n\n<tool_call>\n<function={tool}>\n");
+    for (key, value) in args {
+        out.push_str(&format!("<parameter={key}>\n{value}\n</parameter>\n"));
+    }
+    out.push_str("</function>\n</tool_call>");
+    out
+}
+
+/// The tool results in `parts`.
+fn results(parts: &[ChatPart]) -> Vec<&ToolResultPart> {
+    parts
+        .iter()
+        .filter_map(|part| match part {
+            ChatPart::ToolResult(result) => Some(result),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `result`'s response as JSON.
+fn response(result: &ToolResultPart) -> Value {
+    serde_json::from_str(&result.response).unwrap()
+}
+
+// ---------------------------------------------------------------------------------------
+// Results
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn a_finished_job_becomes_output_assets_and_a_tool_response_with_its_handle() {
+    let fake = Fake::new();
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let started = send(&mut driver, &fake, &thread, "Make a fox in the snow");
+
+    // The message is written, the thread named and its head on the new reply.
+    let user = fake.message(&started.user_message_id);
+    assert_eq!(
+        (user.role, user.content.as_str()),
+        (ChatRole::User, "Make a fox in the snow")
+    );
+    let saved = fake.db().get_chat_thread(&thread).unwrap().unwrap();
+    assert_eq!(saved.title, "Make a fox in the snow");
+    assert_eq!(
+        saved.head_message_id.as_deref(),
+        Some(started.message_id.as_str())
+    );
+    assert!(driver.is_running(&thread));
+    assert_eq!(
+        fake.message(&started.message_id).status,
+        ChatStatus::Running
+    );
+
+    // The model call reads the conversation, thinks (decision 7) and runs on the chat model.
+    let (_, params) = fake.model_job(&started.message_id);
+    assert!(params.thinking);
+    assert_eq!(params.max_length, 4096);
+    assert_eq!(params.model, PromptToolsModelId::Qwen9B);
+    assert_eq!(params.chat, chat_of(&started));
+    assert!(params.conversation.system.contains("z-image-turbo"));
+    assert_eq!(params.conversation.tools.len(), 5);
+    match params.conversation.turns.last() {
+        Some(Turn::User(parts)) => {
+            assert_eq!(parts, &[UserPart::Text("Make a fox in the snow".into())]);
+        }
+        other => panic!("{other:?}"),
+    }
+
+    answer(
+        &mut driver,
+        &fake,
+        &started,
+        &call(
+            "Making a fox.",
+            "generate_image",
+            &[("prompt", "a fox in the snow")],
+        ),
+    );
+    let job = fake.last_tool_job();
+    assert_eq!(fake.message(&started.message_id).content, "Making a fox.");
+    let listed: Vec<String> = fake
+        .turn_jobs(&started.message_id)
+        .into_iter()
+        .map(|j| j.id)
+        .collect();
+    assert_eq!(listed.len(), 2, "the model call and the generate");
+    assert_eq!(listed[1], job);
+
+    let picture = fake.gallery(Some(&job), "gallery/2026-12-06/fox.png", json!({}));
+    end_job(
+        &mut driver,
+        &fake,
+        &started,
+        &job,
+        JobKind::Generate,
+        completed(None),
+    );
+
+    let assets = fake.assets(&started.message_id);
+    assert_eq!(assets.len(), 1);
+    assert_eq!(assets[0].role, AssetRole::Output);
+    assert_eq!(assets[0].gallery_item_id.as_deref(), Some(picture.as_str()));
+    assert_eq!(
+        assets[0].path, None,
+        "a Gallery picture is listed by id, not by path"
+    );
+
+    let message = fake.message(&started.message_id);
+    assert_eq!(message.status, ChatStatus::Done);
+    assert_eq!(message.content, "Making a fox.");
+    assert_eq!(message.error, None);
+    let parts = fake.parts(&started.message_id);
+    assert!(
+        matches!(&parts[0], ChatPart::Reply(ReplyPart { call: Some(c), .. }) if c.name == "generate_image")
+    );
+    let result = results(&parts)[0];
+    assert!(result.ok);
+    assert_eq!(result.tool.as_deref(), Some("generate_image"));
+    assert_eq!(result.blueprint_id.as_deref(), Some("z-image-turbo"));
+    assert_eq!(result.images, ["img_1"]);
+    assert_eq!(
+        response(result),
+        json!({"ok": true, "new_images": ["img_1"]})
+    );
+    assert!(
+        !message.parts_json.contains("fox.png") && !message.parts_json.contains(":\\"),
+        "parts hold handles, never paths: {}",
+        message.parts_json
+    );
+    assert!(!driver.is_running(&thread));
+    let updates = fake.updates.borrow();
+    assert_eq!(updates.last().unwrap().status, ChatStatus::Done);
+    assert!(
+        updates.len() <= 4,
+        "one write per step, not per token: {}",
+        updates.len()
+    );
+    drop(updates);
+
+    // The next turn reads the picture back under the same handle, with the response.
+    let next = send(&mut driver, &fake, &thread, "Make it red");
+    let (_, params) = fake.model_job(&next.message_id);
+    assert!(params.conversation.system.contains("img_1"));
+    let responses: Vec<&Value> = params
+        .conversation
+        .turns
+        .iter()
+        .filter_map(|turn| match turn {
+            Turn::ToolResponse(value) => Some(value),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(responses, [&json!({"ok": true, "new_images": ["img_1"]})]);
+}
+
+#[test]
+fn an_edit_reports_how_much_changed_and_its_raw_files_get_no_handle() {
+    let fake = Fake::new();
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("flux2-klein-4b"));
+    let original = fake.gallery(None, "gallery/2026-12-06/fox.png", json!({}));
+    let req = SendRequest {
+        thread_id: Some(thread.clone()),
+        text: "Make the raincoat red".into(),
+        images: vec![ChatImageInput::Gallery {
+            id: original.clone(),
+        }],
+        ..SendRequest::default()
+    };
+    let started = start::send_message(&mut driver, &fake, req).unwrap();
+    let (_, params) = fake.model_job(&started.message_id);
+    // The picture goes to the model, by its file, in marker order.
+    assert_eq!(params.conversation.picture_handles(), ["img_1"]);
+    assert_eq!(params.image_paths.len(), 1);
+    assert!(params.image_paths[0].ends_with("fox.png"));
+
+    answer(
+        &mut driver,
+        &fake,
+        &started,
+        &call(
+            "Making the raincoat red.",
+            "edit_image",
+            &[("image", "img_1"), ("instruction", "make the raincoat red")],
+        ),
+    );
+    let job = fake.last_tool_job();
+    let JobSpec::Generate(spec) = &fake.tool_specs()[0] else {
+        panic!("an edit is a generate job")
+    };
+    assert_eq!(spec.keep_untouched.as_ref().map(|k| k.on), Some(true));
+    // The keep-untouched pass lists its files while the job runs.
+    let raw = fake.png(&format!("chat/{thread}/raw_edit_1.png"));
+    fake.db()
+        .add_chat_asset(
+            &started.message_id,
+            AssetRole::RawEdit,
+            None,
+            Some(&raw.to_string_lossy()),
+            "{}",
+        )
+        .unwrap();
+    fake.gallery(
+        Some(&job),
+        "gallery/2026-12-06/fox_red.png",
+        json!({"keepUntouched": {"applied": true, "changedFraction": 0.14}}),
+    );
+    end_job(
+        &mut driver,
+        &fake,
+        &started,
+        &job,
+        JobKind::Generate,
+        completed(None),
+    );
+
+    let roles: Vec<AssetRole> = fake
+        .assets(&started.message_id)
+        .iter()
+        .map(|a| a.role)
+        .collect();
+    assert_eq!(roles, [AssetRole::RawEdit, AssetRole::Output]);
+    let result = results(&fake.parts(&started.message_id))[0].clone();
+    assert_eq!(result.images, ["img_2"]);
+    assert_eq!(
+        response(&result),
+        json!({"ok": true, "new_images": ["img_2"], "kept_untouched": "14% of the picture changed"})
+    );
+    assert_eq!(result.blueprint_id.as_deref(), Some("flux2-klein-4b"));
+
+    // Read again, the branch keeps both handles and the edit is the latest picture.
+    let db = fake.db();
+    let branch = db.chat_branch(&started.message_id).unwrap();
+    let history = History::read(&db, &branch).unwrap();
+    assert_eq!(history.handles.latest(), Some("img_2"));
+    assert_eq!(history.handles.iter().count(), 2);
+    assert!(history.paths["img_2"].ends_with("fox_red.png"));
+    assert_eq!(history.pictures["img_2"].note, "made by edit_image");
+    assert_eq!(
+        (
+            history.pictures["img_2"].width,
+            history.pictures["img_2"].height
+        ),
+        (8, 6)
+    );
+}
+
+#[test]
+fn a_job_the_turn_did_not_queue_is_ignored() {
+    let fake = Fake::new();
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let started = send(&mut driver, &fake, &thread, "Make a fox");
+    answer(
+        &mut driver,
+        &fake,
+        &started,
+        &call("Making a fox.", "generate_image", &[("prompt", "a fox")]),
+    );
+    let job = fake.last_tool_job();
+
+    // The same picture job retried from History: it carries the chat marker, but the turn
+    // never listed it.
+    let retried = fake.db().create_job(JobKind::Generate, "{}").unwrap().id;
+    fake.gallery(Some(&retried), "gallery/2026-12-06/retried.png", json!({}));
+    end_job(
+        &mut driver,
+        &fake,
+        &started,
+        &retried,
+        JobKind::Generate,
+        completed(None),
+    );
+    assert!(fake.assets(&started.message_id).is_empty());
+    assert_eq!(
+        fake.message(&started.message_id).status,
+        ChatStatus::Running
+    );
+    assert!(driver.is_running(&thread));
+
+    fake.gallery(Some(&job), "gallery/2026-12-06/fox.png", json!({}));
+    end_job(
+        &mut driver,
+        &fake,
+        &started,
+        &job,
+        JobKind::Generate,
+        completed(None),
+    );
+    assert_eq!(fake.message(&started.message_id).status, ChatStatus::Done);
+    let parts_before = fake.message(&started.message_id).parts_json;
+
+    // Once the turn is over, another retry doesn't wake it either.
+    let again = fake.db().create_job(JobKind::Generate, "{}").unwrap().id;
+    fake.gallery(Some(&again), "gallery/2026-12-06/again.png", json!({}));
+    end_job(
+        &mut driver,
+        &fake,
+        &started,
+        &again,
+        JobKind::Generate,
+        completed(None),
+    );
+    end_job(
+        &mut driver,
+        &fake,
+        &started,
+        &job,
+        JobKind::Generate,
+        completed(None),
+    );
+    assert_eq!(fake.assets(&started.message_id).len(), 1);
+    let message = fake.message(&started.message_id);
+    assert_eq!(message.status, ChatStatus::Done);
+    assert_eq!(message.parts_json, parts_before);
+}
+
+// ---------------------------------------------------------------------------------------
+// Inpaint
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn inpaint_keeps_the_mask_in_the_thread_before_queueing_the_inpaint() {
+    let fake = Fake::new();
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let dropped = fake.png("prompt-tools/upload_dropped.png");
+    let req = SendRequest {
+        thread_id: Some(thread.clone()),
+        text: "Replace the sky with a storm".into(),
+        images: vec![ChatImageInput::File {
+            path: dropped.to_string_lossy().into_owned(),
+        }],
+        ..SendRequest::default()
+    };
+    let started = start::send_message(&mut driver, &fake, req).unwrap();
+    // The dropped picture is copied into the thread and listed by its copy.
+    let input = &fake.assets(&started.user_message_id)[0];
+    assert_eq!(input.role, AssetRole::Input);
+    let input_copy = PathBuf::from(input.path.as_deref().unwrap());
+    assert!(input_copy.starts_with(fake.library().join("chat").join(&thread).join("inputs")));
+
+    answer(
+        &mut driver,
+        &fake,
+        &started,
+        &call(
+            "Replacing the sky.",
+            "inpaint",
+            &[
+                ("image", "img_1"),
+                ("area", "the sky"),
+                ("prompt", "a stormy sky"),
+            ],
+        ),
+    );
+    let select = fake.last_tool_job();
+    assert!(matches!(&fake.tool_specs()[0], JobSpec::SelectMask { area, .. } if area == "the sky"));
+
+    // Select by name saved its mask as an upload, which the sweep deletes once no job reads
+    // it.
+    let upload = fake.png("prompt-tools/upload_mask.png");
+    end_job(
+        &mut driver,
+        &fake,
+        &started,
+        &select,
+        JobKind::SelectMask,
+        completed(Some(upload.to_string_lossy().into_owned())),
+    );
+
+    let masks: Vec<ChatAsset> = fake
+        .assets(&started.message_id)
+        .into_iter()
+        .filter(|a| a.role == AssetRole::Mask)
+        .collect();
+    assert_eq!(masks.len(), 1);
+    let mask_copy = PathBuf::from(masks[0].path.as_deref().unwrap());
+    assert!(mask_copy.starts_with(fake.library().join("chat").join(&thread).join("inputs")));
+    assert_eq!(
+        *fake.mask_listed_at_queue.borrow(),
+        [false, true],
+        "the mask was listed before the inpaint was queued"
+    );
+    let JobSpec::Generate(inpaint) = &fake.tool_specs()[1] else {
+        panic!("the inpaint is a generate job")
+    };
+    let img2img = &inpaint.values.0["img2img"];
+    assert_eq!(img2img["maskPath"], json!(mask_copy.to_string_lossy()));
+    assert_eq!(img2img["denoise"], json!(1.0));
+    assert_eq!(img2img["inpaintArea"], json!("mask"));
+    assert_eq!(img2img["path"], json!(input_copy.to_string_lossy()));
+
+    // A restart sweeps every upload no job reads: the copies stay and still pass the input
+    // check.
+    for file in crate::prompt_tools::unused_library_uploads(&fake.library(), &HashSet::new()) {
+        fs::remove_file(file).unwrap();
+    }
+    assert!(
+        !upload.exists() && !dropped.exists(),
+        "the uploads were swept"
+    );
+    for copy in [&mask_copy, &input_copy] {
+        assert!(copy.is_file());
+        assert!(crate::generate::allowed_input(&fake.library(), copy).is_some());
+    }
+
+    let job = fake.last_tool_job();
+    fake.gallery(Some(&job), "gallery/2026-12-06/storm.png", json!({}));
+    end_job(
+        &mut driver,
+        &fake,
+        &started,
+        &job,
+        JobKind::Generate,
+        completed(None),
+    );
+    let message = fake.message(&started.message_id);
+    assert_eq!(message.status, ChatStatus::Done);
+    let parts = fake.parts(&started.message_id);
+    let results = results(&parts);
+    assert_eq!(results.len(), 1, "the inpaint pair is one tool call");
+    assert_eq!(results[0].images, ["img_2"]);
+    assert!(
+        !message.parts_json.contains("mask_"),
+        "{}",
+        message.parts_json
+    );
+}
+
+// ---------------------------------------------------------------------------------------
+// The queue
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn chat_jobs_go_ahead_of_waiting_image_work() {
+    let fake = Fake::new();
+    let mut driver = Driver::default();
+    let image_work: Vec<String> = (0..2)
+        .map(|_| fake.db().create_job(JobKind::Generate, "{}").unwrap().id)
+        .collect();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let started = send(&mut driver, &fake, &thread, "Make a fox");
+    let (model_job, _) = fake.model_job(&started.message_id);
+    let order = |fake: &Fake| -> Vec<String> {
+        fake.db()
+            .list_active_jobs()
+            .unwrap()
+            .into_iter()
+            .map(|j| j.id)
+            .collect()
+    };
+    assert_eq!(
+        order(&fake),
+        [
+            model_job.clone(),
+            image_work[0].clone(),
+            image_work[1].clone()
+        ]
+    );
+
+    answer(
+        &mut driver,
+        &fake,
+        &started,
+        &call("Making a fox.", "generate_image", &[("prompt", "a fox")]),
+    );
+    let tool_job = fake.last_tool_job();
+    let queue = order(&fake);
+    assert_eq!(queue[..2], [tool_job, model_job]);
+    assert_eq!(queue[2..], image_work[..]);
+}
+
+// ---------------------------------------------------------------------------------------
+// Installs
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn an_uninstalled_blueprint_ends_the_turn_at_the_next_step() {
+    let mut fake = Fake::new();
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let started = send(&mut driver, &fake, &thread, "Make a fox");
+
+    // Uninstalled while the model thinks: the generate step never runs.
+    fake.install
+        .blueprints
+        .iter_mut()
+        .find(|bp| bp.id == "z-image-turbo")
+        .unwrap()
+        .models_ready = 0;
+    answer(
+        &mut driver,
+        &fake,
+        &started,
+        &call("Making a fox.", "generate_image", &[("prompt", "a fox")]),
+    );
+    assert!(fake.tool_specs().is_empty());
+    let message = fake.message(&started.message_id);
+    assert_eq!(message.status, ChatStatus::Failed);
+    assert_eq!(message.error, Some(uninstalled_line("z-image-turbo")));
+    assert_eq!(
+        message.content, "",
+        "the reply promised a picture that wasn't made"
+    );
+    assert!(!driver.is_running(&thread));
+}
+
+#[test]
+fn an_uninstalled_chat_model_ends_the_turn_before_the_next_model_call() {
+    let mut fake = Fake::new();
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let started = send(&mut driver, &fake, &thread, "Make a fox");
+    answer(
+        &mut driver,
+        &fake,
+        &started,
+        &call("Making a fox.", "generate_image", &[("prompt", "a fox")]),
+    );
+    let job = fake.last_tool_job();
+    fake.model_ready = false;
+    // The picture failed, so the model would hear it: but the model is gone.
+    end_job(
+        &mut driver,
+        &fake,
+        &started,
+        &job,
+        JobKind::Generate,
+        ChatJobEnding::Failed("ComfyUI ran out of memory.".into()),
+    );
+    let message = fake.message(&started.message_id);
+    assert_eq!(message.status, ChatStatus::Failed);
+    assert_eq!(
+        message.error,
+        Some(uninstalled_line(PromptToolsModelId::Qwen9B.name()))
+    );
+    let calls = fake
+        .turn_jobs(&started.message_id)
+        .into_iter()
+        .filter(|j| j.kind == JobKind::Chat)
+        .count();
+    assert_eq!(calls, 1, "no second model call was queued");
+    // The open call still got its result, for the thread's next turn.
+    let parts = fake.parts(&started.message_id);
+    let result = results(&parts)[0];
+    assert!(!result.ok);
+    assert_eq!(
+        response(result)["error"],
+        json!(uninstalled_line(PromptToolsModelId::Qwen9B.name()))
+    );
+
+    // With no chat model, nothing can be sent.
+    let req = SendRequest {
+        thread_id: Some(thread.clone()),
+        text: "hello".into(),
+        ..SendRequest::default()
+    };
+    assert!(start::send_message(&mut driver, &fake, req).is_err());
+}
+
+// ---------------------------------------------------------------------------------------
+// Failures, retries and blocks
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn a_failed_step_goes_back_to_the_model_with_its_error() {
+    let mut fake = Fake::new();
+    fake.install.segmentation_ready = false;
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let original = fake.gallery(None, "gallery/2026-12-06/fox.png", json!({}));
+    let req = SendRequest {
+        thread_id: Some(thread.clone()),
+        text: "Cut it out".into(),
+        images: vec![ChatImageInput::Gallery { id: original }],
+        ..SendRequest::default()
+    };
+    let started = start::send_message(&mut driver, &fake, req).unwrap();
+    answer(
+        &mut driver,
+        &fake,
+        &started,
+        &call(
+            "Cutting it out.",
+            "remove_background",
+            &[("image", "img_1")],
+        ),
+    );
+    // Nothing could be queued; the model hears why in its next call.
+    let (_, params) = fake.model_job(&started.message_id);
+    match params.conversation.turns.last() {
+        Some(Turn::ToolResponse(value)) => {
+            assert_eq!(value["ok"], json!(false));
+            assert!(
+                value["error"].as_str().unwrap().contains("WeVisOne-VL"),
+                "{value}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    answer(
+        &mut driver,
+        &fake,
+        &started,
+        "I need WeVisOne-VL installed to cut it out.",
+    );
+    let message = fake.message(&started.message_id);
+    assert_eq!(message.status, ChatStatus::Done);
+    assert_eq!(
+        message.content,
+        "I need WeVisOne-VL installed to cut it out."
+    );
+    let parts = fake.parts(&started.message_id);
+    assert_eq!(parts.len(), 3, "reply, result, reply: {parts:?}");
+}
+
+#[test]
+fn a_safety_block_ends_the_turn_and_the_result_says_so() {
+    let mut fake = Fake::new();
+    fake.install.refuse = Some(crate::safety::prompt_filter::PROMPT_REFUSED.into());
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let started = send(&mut driver, &fake, &thread, "Make something");
+    answer(
+        &mut driver,
+        &fake,
+        &started,
+        &call("Making it.", "generate_image", &[("prompt", "something")]),
+    );
+    let message = fake.message(&started.message_id);
+    assert_eq!(message.status, ChatStatus::Failed);
+    assert_eq!(message.error.as_deref(), Some(super::machine::BLOCKED_LINE));
+    let parts = fake.parts(&started.message_id);
+    assert_eq!(
+        response(results(&parts)[0])["error"],
+        json!(super::driver::BLOCKED_RESULT)
+    );
+    let calls = fake
+        .turn_jobs(&started.message_id)
+        .iter()
+        .filter(|j| j.kind == JobKind::Chat)
+        .count();
+    assert_eq!(calls, 1, "no model call follows a block");
+}
+
+#[test]
+fn a_paused_model_call_holds_the_turn_until_it_answers() {
+    let fake = Fake::new();
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let started = send(&mut driver, &fake, &thread, "Make a fox");
+    let (model_job, _) = fake.model_job(&started.message_id);
+    end_job(
+        &mut driver,
+        &fake,
+        &started,
+        &model_job,
+        JobKind::Chat,
+        ChatJobEnding::Paused,
+    );
+    assert!(driver.is_running(&thread));
+    assert_eq!(
+        fake.message(&started.message_id).status,
+        ChatStatus::Running
+    );
+    // Resumed, it answers: the tool step runs instead of waiting for ever.
+    answer(
+        &mut driver,
+        &fake,
+        &started,
+        &call("Making a fox.", "generate_image", &[("prompt", "a fox")]),
+    );
+    assert_eq!(fake.tool_specs().len(), 1);
+}
+
+#[test]
+fn a_cancel_from_the_queue_stops_the_turn_and_cancels_the_rest() {
+    let fake = Fake::new();
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let started = send(&mut driver, &fake, &thread, "Make two foxes");
+    answer(
+        &mut driver,
+        &fake,
+        &started,
+        &call(
+            "Making two foxes.",
+            "generate_image",
+            &[("prompt", "a fox"), ("count", "2")],
+        ),
+    );
+    let jobs: Vec<String> = fake
+        .tool_jobs
+        .borrow()
+        .iter()
+        .map(|(id, _)| id.clone())
+        .collect();
+    assert_eq!(jobs.len(), 2);
+    fake.gallery(Some(&jobs[0]), "gallery/2026-12-06/fox1.png", json!({}));
+    end_job(
+        &mut driver,
+        &fake,
+        &started,
+        &jobs[0],
+        JobKind::Generate,
+        completed(None),
+    );
+    end_job(
+        &mut driver,
+        &fake,
+        &started,
+        &jobs[1],
+        JobKind::Generate,
+        ChatJobEnding::Cancelled,
+    );
+    let message = fake.message(&started.message_id);
+    assert_eq!(message.status, ChatStatus::Cancelled);
+    // The finished picture stays.
+    assert_eq!(fake.assets(&started.message_id).len(), 1);
+    assert!(!driver.is_running(&thread));
+}
+
+// ---------------------------------------------------------------------------------------
+// Commands
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn retry_and_edit_add_siblings_and_keep_the_old_versions() {
+    let fake = Fake::new();
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let picture = fake.gallery(None, "gallery/2026-12-06/fox.png", json!({}));
+    let req = SendRequest {
+        thread_id: Some(thread.clone()),
+        text: "a fox".into(),
+        images: vec![ChatImageInput::Gallery {
+            id: picture.clone(),
+        }],
+        approved_blueprint_id: Some("flux2-klein-4b".into()),
+        ..SendRequest::default()
+    };
+    let first = start::send_message(&mut driver, &fake, req).unwrap();
+
+    // One turn per thread at a time.
+    let busy = SendRequest {
+        thread_id: Some(thread.clone()),
+        text: "and another".into(),
+        ..SendRequest::default()
+    };
+    assert_eq!(
+        start::send_message(&mut driver, &fake, busy).unwrap_err(),
+        BUSY
+    );
+    assert_eq!(
+        start::retry(&mut driver, &fake, &first.message_id).unwrap_err(),
+        BUSY
+    );
+    answer(&mut driver, &fake, &first, "A fox, coming up?");
+
+    let retried = start::retry(&mut driver, &fake, &first.message_id).unwrap();
+    assert_eq!(retried.user_message_id, first.user_message_id);
+    assert_ne!(retried.message_id, first.message_id);
+    let reply = fake.message(&retried.message_id);
+    assert_eq!(
+        reply.parent_id.as_deref(),
+        Some(first.user_message_id.as_str())
+    );
+    assert_eq!(reply.role, ChatRole::Assistant);
+    let view = store::thread_view(&fake.db(), &thread).unwrap();
+    assert_eq!(
+        view.thread.head_message_id.as_deref(),
+        Some(retried.message_id.as_str())
+    );
+    assert_eq!(
+        (
+            view.messages[1].sibling_index,
+            view.messages[1].sibling_count
+        ),
+        (1, 2)
+    );
+    // It answers the same message, picture (sent at the current picture's size) and
+    // approval included.
+    let (_, params) = fake.model_job(&retried.message_id);
+    match params.conversation.turns.last() {
+        Some(Turn::User(parts)) => assert_eq!(
+            parts,
+            &[
+                UserPart::Picture(PicturePart {
+                    handle: "img_1".into(),
+                    max_side: Some(CURRENT_PICTURE_SIDE),
+                }),
+                UserPart::Text("a fox".into())
+            ]
+        ),
+        other => panic!("{other:?}"),
+    }
+    answer(&mut driver, &fake, &retried, "Here you go.");
+
+    let edited = start::edit_message(&mut driver, &fake, &first.user_message_id, "a cat").unwrap();
+    assert_ne!(edited.user_message_id, first.user_message_id);
+    let user = fake.message(&edited.user_message_id);
+    assert_eq!(
+        (user.content.as_str(), user.parent_id.as_deref()),
+        ("a cat", None)
+    );
+    let pictures = fake.assets(&edited.user_message_id);
+    assert_eq!(pictures.len(), 1);
+    assert_eq!(
+        pictures[0].gallery_item_id.as_deref(),
+        Some(picture.as_str())
+    );
+    assert_eq!(
+        super::parts::approved_blueprint(&fake.parts(&edited.user_message_id)).as_deref(),
+        Some("flux2-klein-4b")
+    );
+    let view = store::thread_view(&fake.db(), &thread).unwrap();
+    assert_eq!(
+        view.thread.head_message_id.as_deref(),
+        Some(edited.message_id.as_str())
+    );
+    assert_eq!(
+        (
+            view.messages[0].sibling_index,
+            view.messages[0].sibling_count
+        ),
+        (1, 2)
+    );
+    answer(&mut driver, &fake, &edited, "A cat.");
+
+    // Nothing was deleted: every version is still there.
+    for id in [
+        &first.message_id,
+        &retried.message_id,
+        &first.user_message_id,
+    ] {
+        assert!(fake.db().get_chat_message(id).unwrap().is_some());
+    }
+    assert_eq!(
+        start::retry(&mut driver, &fake, &first.user_message_id).unwrap_err(),
+        "Only a reply can be retried."
+    );
+    assert_eq!(
+        start::edit_message(&mut driver, &fake, &first.message_id, "x").unwrap_err(),
+        "Only your own messages can be edited."
+    );
+}
+
+#[test]
+fn continue_from_branches_from_the_picture_and_makes_it_the_latest() {
+    let fake = Fake::new();
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let first = send(&mut driver, &fake, &thread, "Make a fox");
+    answer(
+        &mut driver,
+        &fake,
+        &first,
+        &call("Making a fox.", "generate_image", &[("prompt", "a fox")]),
+    );
+    let job = fake.last_tool_job();
+    let fox = fake.gallery(Some(&job), "gallery/2026-12-06/fox.png", json!({}));
+    end_job(
+        &mut driver,
+        &fake,
+        &first,
+        &job,
+        JobKind::Generate,
+        completed(None),
+    );
+    let second = send(&mut driver, &fake, &thread, "Now a cat");
+    answer(
+        &mut driver,
+        &fake,
+        &second,
+        &call("Making a cat.", "generate_image", &[("prompt", "a cat")]),
+    );
+    let job = fake.last_tool_job();
+    fake.gallery(Some(&job), "gallery/2026-12-06/cat.png", json!({}));
+    end_job(
+        &mut driver,
+        &fake,
+        &second,
+        &job,
+        JobKind::Generate,
+        completed(None),
+    );
+
+    let req = SendRequest {
+        thread_id: Some(thread.clone()),
+        text: "Make it red".into(),
+        continue_from: Some(ChatPictureRef {
+            message_id: first.message_id.clone(),
+            idx: 0,
+        }),
+        ..SendRequest::default()
+    };
+    let branched = start::send_message(&mut driver, &fake, req).unwrap();
+    let user = fake.message(&branched.user_message_id);
+    assert_eq!(user.parent_id.as_deref(), Some(first.message_id.as_str()));
+    let (_, params) = fake.model_job(&branched.message_id);
+    assert!(
+        params.conversation.system.contains("img_1"),
+        "{}",
+        params.conversation.system
+    );
+    assert!(
+        !params.conversation.system.contains("img_2"),
+        "the cat is on another branch"
+    );
+    assert_eq!(
+        fake.assets(&branched.user_message_id)[0]
+            .gallery_item_id
+            .as_deref(),
+        Some(fox.as_str())
+    );
+}
+
+#[test]
+fn a_message_with_nothing_in_it_or_a_picture_that_cannot_be_used_writes_nothing() {
+    let fake = Fake::new();
+    let mut driver = Driver::default();
+    let thread = fake.thread(None);
+    let empty = SendRequest {
+        thread_id: Some(thread.clone()),
+        text: "   ".into(),
+        ..SendRequest::default()
+    };
+    assert!(start::send_message(&mut driver, &fake, empty).is_err());
+    let outside = fake.png("secret.png");
+    let bad = SendRequest {
+        thread_id: Some(thread.clone()),
+        text: "use this".into(),
+        images: vec![ChatImageInput::File {
+            path: outside.to_string_lossy().into_owned(),
+        }],
+        ..SendRequest::default()
+    };
+    assert!(start::send_message(&mut driver, &fake, bad).is_err());
+    let view = store::thread_view(&fake.db(), &thread).unwrap();
+    assert!(view.messages.is_empty());
+    assert_eq!(view.thread.title, "");
+
+    // No thread given: a new one is made, and taken back when the message can't be sent.
+    let before = fake.db().list_chat_threads().unwrap().len();
+    let bad = SendRequest {
+        text: "use this".into(),
+        images: vec![ChatImageInput::File {
+            path: outside.to_string_lossy().into_owned(),
+        }],
+        ..SendRequest::default()
+    };
+    assert!(start::send_message(&mut driver, &fake, bad).is_err());
+    assert_eq!(fake.db().list_chat_threads().unwrap().len(), before);
+    let fresh = SendRequest {
+        text: "a fox".into(),
+        ..SendRequest::default()
+    };
+    let started = start::send_message(&mut driver, &fake, fresh).unwrap();
+    assert_eq!(fake.db().list_chat_threads().unwrap().len(), before + 1);
+    assert!(driver.is_running(&started.thread_id));
+}
+
+#[test]
+fn the_thinking_switch_reaches_the_model_call() {
+    let fake = Fake::new();
+    let mut driver = Driver::default();
+    store::set_thinking(&fake.db(), false).unwrap();
+    let thread = fake.thread(None);
+    let started = send(&mut driver, &fake, &thread, "hello");
+    let (_, params) = fake.model_job(&started.message_id);
+    assert!(!params.thinking);
+    assert_eq!(params.max_length, 1024);
+}

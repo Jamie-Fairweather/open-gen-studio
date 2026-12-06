@@ -3,7 +3,8 @@
 //!
 //! [`TurnMachine::step`] takes one [`Input`] (the user's message, a model reply, a job
 //! ending, a stop, …) and returns the [`Action`]s to take, in order. It holds no app state
-//! and does no I/O: the driver (#410) runs each action and feeds back what came of it.
+//! and does no I/O: the driver ([`super::driver`]) runs each action and feeds back what came
+//! of it.
 //!
 //! # A turn
 //!
@@ -175,10 +176,13 @@ pub(crate) enum Input {
     /// The paused job was resumed.
     Resume,
     /// A library move started: start no new step.
+    #[cfg_attr(not(test), expect(dead_code, reason = "#413 wires library moves"))]
     RelocationStarted,
     /// The library move finished: carry on.
+    #[cfg_attr(not(test), expect(dead_code, reason = "#413 wires library moves"))]
     RelocationEnded,
     /// End the turn as interrupted (a library move that can't let it finish).
+    #[cfg_attr(not(test), expect(dead_code, reason = "#413 wires library moves"))]
     Interrupt,
 }
 
@@ -465,11 +469,13 @@ impl TurnMachine {
     }
 
     /// Model calls made so far, retries included.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the limit tests read it"))]
     pub(crate) fn model_calls(&self) -> u32 {
         self.model_calls
     }
 
     /// Tool calls made so far; an inpaint's two jobs are one.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the limit tests read it"))]
     pub(crate) fn tool_calls(&self) -> u32 {
         self.tool_calls
     }

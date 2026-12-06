@@ -7,13 +7,6 @@
 //! see V18). Each message lists the Jobs its turn queued (`chat_turn_jobs`) and the pictures
 //! it shows or made (`chat_message_assets`). Pictures are ordinary gallery rows; deleting a
 //! thread never deletes them.
-// The chat commands (`commands/chat.rs`) read and delete threads; writing messages, assets
-// and turn jobs waits for the turn loop (#410). Remove this once it lands (`expect` warns
-// when nothing is unused).
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the chat turn loop is not built yet")
-)]
 
 use std::collections::HashMap;
 
@@ -569,6 +562,13 @@ impl Db {
     /// Message `id` and the other versions of it: every message in its thread with the same
     /// parent (for a first message, the thread's other first messages), oldest first (ties:
     /// first written first). Empty when `id` doesn't exist.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the screens read versions through `chat_sibling_positions`"
+        )
+    )]
     pub fn chat_siblings(&self, id: &str) -> Result<Vec<ChatMessage>, String> {
         self.query_messages(
             &format!(
@@ -627,6 +627,10 @@ impl Db {
 
     /// Message `id` and every message below it, `id` first, then each level down in turn
     /// (oldest first within a level). Empty when `id` doesn't exist.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "deleting goes through `delete_chat_subtree`")
+    )]
     pub fn chat_subtree(&self, id: &str) -> Result<Vec<ChatMessage>, String> {
         self.query_messages(
             &format!(
@@ -790,6 +794,13 @@ impl Db {
     }
 
     /// The Jobs message `message_id`'s turn queued, in order.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Stop and startup recovery (#413) read a turn's jobs"
+        )
+    )]
     pub fn list_chat_turn_jobs(&self, message_id: &str) -> Result<Vec<ChatTurnJob>, String> {
         let mut stmt = self
             .conn
@@ -829,6 +840,10 @@ impl Db {
 
     /// Messages whose turn is still pending or running, oldest first. At launch these are
     /// the turns the app closed during: nothing is running them any more.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "startup recovery (#413) marks these interrupted")
+    )]
     pub fn unfinished_chat_messages(&self) -> Result<Vec<ChatMessage>, String> {
         self.query_messages(
             &format!(

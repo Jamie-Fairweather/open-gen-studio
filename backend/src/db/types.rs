@@ -219,6 +219,22 @@ pub struct GalleryFilter {
     pub until: Option<i64>,
     /// Only favourite images.
     pub favorites_only: bool,
+    /// Show, keep only or hide the pictures Chat mode made (`gallery_items.chat_thread_id`).
+    /// `None` shows them, like [`GalleryChatFilter::All`].
+    pub chat: Option<GalleryChatFilter>,
+}
+
+/// What the gallery's "From chat" filter does with the pictures Chat mode made.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum GalleryChatFilter {
+    /// Chat pictures list with the rest (the default).
+    #[default]
+    All,
+    /// Only pictures made in a chat.
+    Only,
+    /// Every picture except the ones made in a chat.
+    Hide,
 }
 
 /// One Blueprint the gallery holds images from, for the gallery's Blueprint filter.

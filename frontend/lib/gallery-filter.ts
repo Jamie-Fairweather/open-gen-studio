@@ -1,4 +1,8 @@
-import type { GalleryFilter, MediaCategory } from "@/lib/host"
+import type {
+  GalleryChatFilter,
+  GalleryFilter,
+  MediaCategory,
+} from "@/lib/host"
 
 /** The gallery's date choices; each one means "saved on or after the start of that day". */
 export type GalleryDateRange = "any" | "today" | "week" | "month" | "year"
@@ -14,6 +18,16 @@ export const GALLERY_DATE_RANGES: ReadonlyArray<{
   { value: "week", label: "Past 7 days", days: 7 },
   { value: "month", label: "Past 30 days", days: 30 },
   { value: "year", label: "Past year", days: 365 },
+]
+
+/** The "From chat" filter's choices in menu order. "All" (the default) narrows nothing. */
+export const GALLERY_CHAT_FILTERS: ReadonlyArray<{
+  value: GalleryChatFilter
+  label: string
+}> = [
+  { value: "all", label: "All images" },
+  { value: "only", label: "From chat" },
+  { value: "hide", label: "Not from chat" },
 ]
 
 /**
@@ -32,8 +46,14 @@ export function isGalleryFiltered(view: GalleryView): boolean {
     view.blueprintId ||
     view.since != null ||
     view.until != null ||
-    view.favoritesOnly
+    view.favoritesOnly ||
+    chatChoice(view) !== null
   )
+}
+
+/** The "From chat" choice that narrows the gallery, or null for "All" (or none). */
+function chatChoice(view: GalleryView): GalleryChatFilter | null {
+  return view.chat && view.chat !== "all" ? view.chat : null
 }
 
 /** What `list_gallery` is sent for one tab's rows under `view`. */
@@ -49,6 +69,7 @@ export function toHostFilter(
     since: view.since ?? null,
     until: view.until ?? null,
     favoritesOnly: Boolean(view.favoritesOnly),
+    chat: chatChoice(view),
   }
 }
 

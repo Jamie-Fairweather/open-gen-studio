@@ -118,6 +118,7 @@ describe("gallery pages", () => {
           since: 10,
           until: null,
           favoritesOnly: false,
+          chat: null,
         },
       ])
     )

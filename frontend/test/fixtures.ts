@@ -193,6 +193,8 @@ export function makeGalleryRecipe(
     batch: null,
     sourceId: null,
     backgroundRemoved: false,
+    chat: null,
+    keepUntouchedApplied: false,
     ...partial,
   }
 }

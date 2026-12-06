@@ -93,6 +93,25 @@ describe("GalleryPanel tile images", () => {
     expect(after).toBe("asset://thumb-g0.png?v=g-new.0")
   })
 
+  it("tags a picture Chat mode made, and says so in its name", () => {
+    const [plain, fromChat] = rows(2)
+    const chatItem: GalleryItem = {
+      ...fromChat!,
+      metadataJson: JSON.stringify({
+        prompt: "p1",
+        chat: { threadId: "t", messageId: "m" },
+      }),
+    }
+    const { container } = render(panel([plain!, chatItem]))
+    const tags = container.querySelectorAll('[data-slot="from-chat-tag"]')
+    expect(tags).toHaveLength(1)
+    expect(tags[0]).toHaveTextContent("From chat")
+    const [plainTile, chatTile] = tileButtons(container)
+    expect(chatTile!.parentElement).toContainElement(tags[0] as HTMLElement)
+    expect(chatTile).toHaveAccessibleName("Image: p1 (from chat)")
+    expect(plainTile).toHaveAccessibleName("Image: p0")
+  })
+
   it("reloads a tile whose thumbnail the host wrote again", () => {
     const [item] = rows(1)
     const { container, rerender } = render(panel([item]))
@@ -851,6 +870,32 @@ describe("GalleryPanel search and filters", () => {
     render(panel(rows(2), { onFilterChange }))
     fireEvent.click(screen.getByRole("button", { name: "Favourites only" }))
     expect(onFilterChange).toHaveBeenCalledWith({ favoritesOnly: true })
+  })
+
+  it("shows every image by default, and shows or hides chat pictures from the menu", async () => {
+    const user = userEvent.setup()
+    const onFilterChange = vi.fn()
+    const { rerender } = render(panel(rows(2), { onFilterChange }))
+    const trigger = screen.getByRole("button", { name: "From chat filter" })
+    expect(trigger).not.toHaveAttribute("data-pressed")
+
+    await user.click(trigger)
+    const all = await screen.findByRole("menuitemradio", { name: "All images" })
+    expect(all).toHaveAttribute("aria-checked", "true")
+    await user.click(screen.getByRole("menuitemradio", { name: "From chat" }))
+    expect(onFilterChange).toHaveBeenLastCalledWith({ chat: "only" })
+
+    // While it narrows, the button looks pressed and Clear filters offers itself.
+    rerender(panel(rows(2), { onFilterChange, filter: { chat: "only" } }))
+    expect(trigger).toHaveAttribute("data-pressed")
+    expect(
+      screen.getByRole("button", { name: "Clear filters" })
+    ).toBeInTheDocument()
+    await user.click(trigger)
+    await user.click(
+      await screen.findByRole("menuitemradio", { name: "Not from chat" })
+    )
+    expect(onFilterChange).toHaveBeenLastCalledWith({ chat: "hide" })
   })
 
   it("says when nothing matches and clears every filter", () => {

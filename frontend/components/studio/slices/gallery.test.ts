@@ -126,6 +126,7 @@ const imageTab = {
   since: null,
   until: null,
   favoritesOnly: false,
+  chat: null,
 }
 
 /** Click Undo on the most recent toast. */
@@ -1355,6 +1356,7 @@ describe("gallery search and filters", () => {
       since: null,
       until: null,
       favoritesOnly: true,
+      chat: null,
     })
     await store.getState().setGalleryFilter(filter)
     expect(host.listGallery.mock.calls).toEqual([

@@ -30,7 +30,9 @@ export type {
   EnsureResult,
   EnsureStatus,
   FileCheckProgress,
+  ChatJobRef,
   GalleryBlueprint,
+  GalleryChatFilter,
   GalleryExport,
   GalleryFilter,
   GalleryItem,
@@ -94,6 +96,7 @@ export type {
 import type {
   Blueprint,
   BlueprintModelInfo,
+  ChatJobRef,
   GenerateBatch,
   MediaCategory,
   ProviderKind,
@@ -135,6 +138,13 @@ export type GalleryRecipe = {
   sourceId: string | null
   /** Made by Remove background: `sourceId`'s picture with only its subject kept. */
   backgroundRemoved: boolean
+  /** The chat message that made it; null when it was not made in Chat mode. */
+  chat: ChatJobRef | null
+  /**
+   * A chat Edit whose "keep untouched areas" pass blended the original back in
+   * (`keepUntouched.applied`). Reuse rebuilds the raw edit, so it won't match this picture.
+   */
+  keepUntouchedApplied: boolean
 }
 
 /** Selected LoRA for generate - host resolves id → filename for the blueprint arch. */

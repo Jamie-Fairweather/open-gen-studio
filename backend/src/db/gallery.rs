@@ -5,7 +5,8 @@ use rusqlite::{params, params_from_iter, OptionalExtension, Row};
 
 use super::data_path::DataRoot;
 use super::{
-    finish_page, now_secs, page_fetch, Db, GalleryBlueprint, GalleryFilter, GalleryItem, PageCursor,
+    finish_page, now_secs, page_fetch, Db, GalleryBlueprint, GalleryChatFilter, GalleryFilter,
+    GalleryItem, PageCursor,
 };
 use crate::media::MediaCategory;
 
@@ -99,8 +100,9 @@ fn prompt_match(query: &str) -> Option<String> {
 
 /// The `WHERE` clause (empty when nothing narrows) and its bound values for the rows
 /// `filter` keeps, from `before` on when given. Every clause is answered from an index (see
-/// migrations V9 and V13); `favorite = 1` is a literal so the partial favourites index
-/// applies.
+/// migrations V9, V13 and V18); `favorite = 1` and `chat_thread_id IS NOT NULL` are literals
+/// so the partial favourites and chat indexes apply. Hiding chat pictures has no index of its
+/// own: it reads the date (or tab) index in order and skips them.
 fn gallery_where(before: Option<PageCursor>, filter: &GalleryFilter) -> (String, Vec<Value>) {
     let mut clauses: Vec<&str> = Vec::new();
     let mut args: Vec<Value> = Vec::new();
@@ -114,6 +116,11 @@ fn gallery_where(before: Option<PageCursor>, filter: &GalleryFilter) -> (String,
     }
     if filter.favorites_only {
         clauses.push("favorite = 1");
+    }
+    match filter.chat.unwrap_or_default() {
+        GalleryChatFilter::All => {}
+        GalleryChatFilter::Only => clauses.push("chat_thread_id IS NOT NULL"),
+        GalleryChatFilter::Hide => clauses.push("chat_thread_id IS NULL"),
     }
     if let Some(id) = filter.blueprint_id.as_deref().filter(|id| !id.is_empty()) {
         clauses.push("blueprint_id = ?");
@@ -1002,6 +1009,132 @@ mod tests {
         assert_eq!(matching(&t.db, blank).len(), 4);
     }
 
+    /// A gallery of two chat pictures (newest first: `chat_new`, `chat_old`) and two
+    /// ordinary ones, one of which names a chat with a blank thread id (not a chat picture).
+    struct ChatGallery {
+        t: TempDb,
+        chat_new: String,
+        chat_old: String,
+        plain: String,
+        blank_thread: String,
+    }
+
+    fn chat_gallery() -> ChatGallery {
+        let t = temp_db();
+        let chat = |thread: &str, prompt: &str| {
+            made(
+                &t.db,
+                serde_json::json!({
+                    "prompt": prompt,
+                    "chat": { "threadId": thread, "messageId": "m" },
+                }),
+            )
+        };
+        let chat_old = chat("t1", "fox");
+        let chat_new = chat("t2", "fox in the rain");
+        let plain = by_prompt(&t.db, "fox");
+        let blank_thread = chat("", "fox");
+        set_created(&t.db, &chat_old, 100);
+        set_created(&t.db, &plain, 200);
+        set_created(&t.db, &chat_new, 300);
+        set_created(&t.db, &blank_thread, 50);
+        ChatGallery {
+            t,
+            chat_new,
+            chat_old,
+            plain,
+            blank_thread,
+        }
+    }
+
+    /// The rows `filter` lists, checked against what [`Db::count_gallery`] says.
+    fn listed_and_counted(db: &Db, filter: GalleryFilter) -> Vec<String> {
+        let ids = matching(db, filter.clone());
+        assert_eq!(
+            db.count_gallery(&filter).unwrap() as usize,
+            ids.len(),
+            "{filter:?}: the count disagrees with the list"
+        );
+        ids
+    }
+
+    fn chat_filter(chat: GalleryChatFilter) -> GalleryFilter {
+        GalleryFilter {
+            chat: Some(chat),
+            ..GalleryFilter::default()
+        }
+    }
+
+    #[test]
+    fn gallery_filter_chat_only() {
+        let g = chat_gallery();
+        assert_eq!(
+            listed_and_counted(&g.t.db, chat_filter(GalleryChatFilter::Only)),
+            vec![g.chat_new.clone(), g.chat_old.clone()]
+        );
+        // Every other filter still narrows it.
+        let rain = GalleryFilter {
+            query: Some("rain".into()),
+            ..chat_filter(GalleryChatFilter::Only)
+        };
+        assert_eq!(listed_and_counted(&g.t.db, rain), vec![g.chat_new.clone()]);
+        // All, or no choice at all, lists every row.
+        let everything = vec![g.chat_new, g.plain, g.chat_old, g.blank_thread];
+        assert_eq!(
+            listed_and_counted(&g.t.db, chat_filter(GalleryChatFilter::All)),
+            everything
+        );
+        assert_eq!(
+            listed_and_counted(&g.t.db, GalleryFilter::default()),
+            everything
+        );
+    }
+
+    #[test]
+    fn gallery_filter_chat_hide() {
+        let g = chat_gallery();
+        assert_eq!(
+            listed_and_counted(&g.t.db, chat_filter(GalleryChatFilter::Hide)),
+            vec![g.plain.clone(), g.blank_thread.clone()]
+        );
+        // Pages chain their cursor past the hidden rows.
+        let (first, next) =
+            g.t.db
+                .list_gallery_page(None, 1, &chat_filter(GalleryChatFilter::Hide))
+                .unwrap();
+        assert_eq!(ids_of(first), vec![g.plain]);
+        let (second, next) =
+            g.t.db
+                .list_gallery_page(next, 1, &chat_filter(GalleryChatFilter::Hide))
+                .unwrap();
+        assert_eq!(ids_of(second), vec![g.blank_thread]);
+        assert_eq!(next, None);
+    }
+
+    #[test]
+    fn gallery_filter_chat_with_favourites() {
+        let g = chat_gallery();
+        g.t.db
+            .set_gallery_favorite(&[g.chat_old.clone(), g.plain.clone()], true)
+            .unwrap();
+        let favourites = |chat| GalleryFilter {
+            favorites_only: true,
+            ..chat_filter(chat)
+        };
+        assert_eq!(
+            listed_and_counted(&g.t.db, favourites(GalleryChatFilter::Only)),
+            vec![g.chat_old.clone()]
+        );
+        assert_eq!(
+            listed_and_counted(&g.t.db, favourites(GalleryChatFilter::Hide)),
+            vec![g.plain.clone()]
+        );
+        assert_eq!(
+            listed_and_counted(&g.t.db, favourites(GalleryChatFilter::All)),
+            vec![g.plain, g.chat_old]
+        );
+    }
+
     #[test]
     fn filtered_pages_chain_their_cursor() {
         let t = temp_db();
@@ -1224,6 +1357,24 @@ mod tests {
                 until: Some(2),
                 ..GalleryFilter::default()
             },
+            GalleryFilter {
+                chat: Some(GalleryChatFilter::Only),
+                ..GalleryFilter::default()
+            },
+            GalleryFilter {
+                chat: Some(GalleryChatFilter::Hide),
+                ..GalleryFilter::default()
+            },
+            GalleryFilter {
+                chat: Some(GalleryChatFilter::Only),
+                favorites_only: true,
+                ..GalleryFilter::default()
+            },
+            GalleryFilter {
+                chat: Some(GalleryChatFilter::Hide),
+                favorites_only: true,
+                ..GalleryFilter::default()
+            },
         ];
         // The rail always asks for one tab, so every filter is also checked with one.
         let per_tab = cases.iter().map(|f| GalleryFilter {
@@ -1281,6 +1432,13 @@ mod tests {
         assert!(
             fav.iter().any(|l| l.contains("gallery_items_favorite_idx")),
             "{fav:?}"
+        );
+        let from_chat = plan(&t.db, None, &chat_filter(GalleryChatFilter::Only));
+        assert!(
+            from_chat
+                .iter()
+                .any(|l| l.contains("gallery_items_chat_idx")),
+            "{from_chat:?}"
         );
         let bp = plan(
             &t.db,

@@ -75,7 +75,25 @@ describe("imageInfo", () => {
       styleStrength: null,
       layout: [],
       source: null,
+      fromChat: false,
+      keepUntouchedApplied: false,
     })
+  })
+
+  it("says when Chat mode made it, and when its untouched areas were blended back", () => {
+    const chat = { threadId: "t1", messageId: "m1" }
+    const info = imageInfo(
+      makeGalleryRecipe({ prompt: "fox", chat, keepUntouchedApplied: true }),
+      []
+    )
+    expect(info.fromChat).toBe(true)
+    expect(info.keepUntouchedApplied).toBe(true)
+    expect(
+      imageInfo(makeGalleryRecipe({ prompt: "fox", chat }), [])
+    ).toMatchObject({ fromChat: true, keepUntouchedApplied: false })
+    // Neither is a setting: not in the rows or Copy all.
+    expect(imageInfoRows(info)).toEqual([])
+    expect(imageInfoText(info)).toBe("fox")
   })
 
   it("names the image it was upscaled or varied from", () => {

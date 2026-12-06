@@ -131,6 +131,11 @@ export const commands = {
       until?: number | null
       /**  Only favourite images. */
       favoritesOnly?: boolean
+      /**
+       *  Show, keep only or hide the pictures Chat mode made (`gallery_items.chat_thread_id`).
+       *  `None` shows them, like [`GalleryChatFilter::All`].
+       */
+      chat?: GalleryChatFilter | null
     } | null
   ) => __TAURI_INVOKE<GalleryPage>("list_gallery", { before, limit, filter }),
   /**
@@ -1492,6 +1497,15 @@ export type GalleryBlueprint = {
   count: number
 }
 
+/**  What the gallery's "From chat" filter does with the pictures Chat mode made. */
+export type GalleryChatFilter =
+  /**  Chat pictures list with the rest (the default). */
+  | "all"
+  /**  Only pictures made in a chat. */
+  | "only"
+  /**  Every picture except the ones made in a chat. */
+  | "hide"
+
 /**  `gallery://deleted` payload: the id of a gallery row that was removed. */
 export type GalleryDeleted = string
 
@@ -1525,6 +1539,11 @@ export type GalleryFilter = {
   until?: number | null
   /**  Only favourite images. */
   favoritesOnly?: boolean
+  /**
+   *  Show, keep only or hide the pictures Chat mode made (`gallery_items.chat_thread_id`).
+   *  `None` shows them, like [`GalleryChatFilter::All`].
+   */
+  chat?: GalleryChatFilter | null
 }
 
 export type GalleryItem = {

@@ -22,6 +22,11 @@ describe("gallery filter", () => {
     expect(isGalleryFiltered({ since: 0 })).toBe(true)
     expect(isGalleryFiltered({ until: 5 })).toBe(true)
     expect(isGalleryFiltered({ favoritesOnly: true })).toBe(true)
+    expect(isGalleryFiltered({ chat: "only" })).toBe(true)
+    expect(isGalleryFiltered({ chat: "hide" })).toBe(true)
+    // "All images" (the default) narrows nothing.
+    expect(isGalleryFiltered({ chat: "all" })).toBe(false)
+    expect(isGalleryFiltered({ chat: null })).toBe(false)
   })
 
   it("sends the host one tab's trimmed filter, without the menu's date choice", () => {
@@ -32,6 +37,7 @@ describe("gallery filter", () => {
       since: null,
       until: null,
       favoritesOnly: false,
+      chat: null,
     })
     expect(toHostFilter({ query: "  " }, "video")).toMatchObject({
       category: "video",
@@ -45,6 +51,7 @@ describe("gallery filter", () => {
           range: "week",
           since: 100,
           favoritesOnly: true,
+          chat: "hide",
         },
         "audio"
       )
@@ -55,7 +62,17 @@ describe("gallery filter", () => {
       since: 100,
       until: null,
       favoritesOnly: true,
+      chat: "hide",
     })
+  })
+
+  it("sends the From chat choice only when it narrows", () => {
+    expect(toHostFilter({ chat: "only" }, "image").chat).toBe("only")
+    expect(toHostFilter({ chat: "hide" }, "image").chat).toBe("hide")
+    // "All images" is the same as no choice: nothing to filter.
+    expect(toHostFilter({ chat: "all" }, "image").chat).toBeNull()
+    expect(toHostFilter({ chat: null }, "image").chat).toBeNull()
+    expect(toHostFilter({}, "image").chat).toBeNull()
   })
 
   it("starts each date choice at local midnight", () => {

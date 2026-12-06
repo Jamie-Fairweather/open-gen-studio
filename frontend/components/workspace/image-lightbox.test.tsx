@@ -327,6 +327,8 @@ describe("ImageLightbox info panel and actions", () => {
     styleStrength: null,
     layout: [],
     source: null,
+    fromChat: false,
+    keepUntouchedApplied: false,
   }
 
   beforeEach(() => {

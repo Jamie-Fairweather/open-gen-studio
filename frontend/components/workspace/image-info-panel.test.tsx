@@ -35,6 +35,8 @@ const info: ImageInfo = {
   styleStrength: null,
   layout: [],
   source: null,
+  fromChat: false,
+  keepUntouchedApplied: false,
 }
 
 const writeText = vi.fn(async (_text: string) => {})
@@ -134,6 +136,28 @@ describe("ImageInfoPanel", () => {
       />
     )
     expect(screen.queryByRole("button", { name: "Source image" })).toBeNull()
+  })
+
+  it("tags a chat picture and explains Reuse on a blended edit", () => {
+    const { rerender } = render(<ImageInfoPanel info={info} />)
+    expect(screen.queryByText("From chat")).toBeNull()
+    expect(screen.queryByText(/Reuse rebuilds the raw edit/)).toBeNull()
+
+    rerender(<ImageInfoPanel info={{ ...info, fromChat: true }} />)
+    expect(screen.getByText("From chat")).toBeInTheDocument()
+    expect(screen.queryByText(/Reuse rebuilds the raw edit/)).toBeNull()
+
+    rerender(
+      <ImageInfoPanel
+        info={{ ...info, fromChat: true, keepUntouchedApplied: true }}
+      />
+    )
+    expect(screen.getByText("From chat")).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        /Reuse rebuilds the raw edit, not this blended picture\./
+      )
+    ).toBeInTheDocument()
   })
 
   it("says plainly when an image recorded nothing", () => {

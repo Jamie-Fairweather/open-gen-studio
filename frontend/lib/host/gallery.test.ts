@@ -85,6 +85,8 @@ describe("parseGalleryRecipe", () => {
       batch: null,
       sourceId: null,
       backgroundRemoved: false,
+      chat: null,
+      keepUntouchedApplied: false,
     })
     expect(
       parseGalleryRecipe(
@@ -174,6 +176,46 @@ describe("parseGalleryRecipe", () => {
     expect(removed(false)).toBe(false)
     expect(removed(undefined)).toBe(false)
     expect(removed("yes")).toBe(false)
+  })
+
+  it("reads the chat message a picture came from", () => {
+    const chatOf = (chat: unknown) =>
+      parseGalleryRecipe(
+        item({
+          path: "a.png",
+          metadataJson: JSON.stringify({ prompt: "cat", chat }),
+        })
+      )?.chat
+    expect(chatOf({ threadId: "t", messageId: "m" })).toEqual({
+      threadId: "t",
+      messageId: "m",
+    })
+    // A blank thread is no chat, as the host's "From chat" filter reads it.
+    expect(chatOf({ threadId: "", messageId: "m" })).toBeNull()
+    // Not made in a chat, an older build's, or junk: none.
+    expect(chatOf(undefined)).toBeNull()
+    expect(chatOf(null)).toBeNull()
+    expect(chatOf("t")).toBeNull()
+    expect(chatOf([{ threadId: "t" }])).toBeNull()
+    expect(chatOf({ threadId: 7, messageId: "m" })).toBeNull()
+  })
+
+  it("reads whether keep untouched areas blended a chat Edit", () => {
+    const applied = (keepUntouched: unknown) =>
+      parseGalleryRecipe(
+        item({
+          path: "a.png",
+          metadataJson: JSON.stringify({ prompt: "cat", keepUntouched }),
+        })
+      )?.keepUntouchedApplied
+    expect(applied({ applied: true, changedFraction: 0.1 })).toBe(true)
+    // Skipped, never run, or junk: not blended.
+    expect(
+      applied({ applied: false, skippedReason: "the picture moved" })
+    ).toBe(false)
+    expect(applied(undefined)).toBe(false)
+    expect(applied({ applied: "yes" })).toBe(false)
+    expect(applied([true])).toBe(false)
   })
 
   it("parses each row's metadata once, however often it is read", () => {

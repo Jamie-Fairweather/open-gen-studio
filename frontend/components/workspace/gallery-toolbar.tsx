@@ -1,6 +1,6 @@
 "use client"
 
-import { SearchIcon, StarIcon, XIcon } from "lucide-react"
+import { MessageSquareIcon, SearchIcon, StarIcon, XIcon } from "lucide-react"
 import { useEffect, useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import {
@@ -9,22 +9,36 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group"
 import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuTrigger,
+} from "@/components/ui/menu"
+import {
   Select,
   SelectItem,
   SelectPopup,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Toggle } from "@/components/ui/toggle"
+import { Toggle, toggleVariants } from "@/components/ui/toggle"
 import { WithTooltip } from "@/components/ui/tooltip"
 import {
+  GALLERY_CHAT_FILTERS,
   GALLERY_DATE_RANGES,
   NO_GALLERY_FILTER,
   isGalleryFiltered,
   withDateRange,
   type GalleryView,
 } from "@/lib/gallery-filter"
-import type { GalleryBlueprint, MediaCategory } from "@/lib/host"
+import type {
+  GalleryBlueprint,
+  GalleryChatFilter,
+  MediaCategory,
+} from "@/lib/host"
 import { cn } from "@/lib/utils"
 
 /** How long typing pauses before the search runs. */
@@ -33,6 +47,53 @@ export const SEARCH_DEBOUNCE_MS = 250
 type Option<V extends string> = { value: V; label: string }
 
 const ALL_BLUEPRINTS: Option<string> = { value: "", label: "All Blueprints" }
+
+/**
+ * The "From chat" filter: a toolbar button (pressed while it narrows) whose menu shows
+ * every image, only the ones Chat mode made, or every one but those.
+ */
+function ChatFilterMenu({
+  value,
+  onChange,
+}: {
+  value: GalleryChatFilter
+  onChange: (value: GalleryChatFilter) => void
+}) {
+  const choice =
+    GALLERY_CHAT_FILTERS.find((c) => c.value === value) ??
+    GALLERY_CHAT_FILTERS[0]!
+  const narrowed = choice.value !== "all"
+  return (
+    <Menu>
+      <WithTooltip label={`From chat: ${choice.label}`}>
+        <MenuTrigger
+          className={toggleVariants({ size: "sm", variant: "outline" })}
+          aria-label="From chat filter"
+          data-pressed={narrowed ? "" : undefined}
+        >
+          <MessageSquareIcon
+            className={narrowed ? "fill-current" : undefined}
+          />
+        </MenuTrigger>
+      </WithTooltip>
+      <MenuPopup align="end">
+        <MenuGroup>
+          <MenuGroupLabel>From chat</MenuGroupLabel>
+          <MenuRadioGroup
+            value={choice.value}
+            onValueChange={(next: GalleryChatFilter) => onChange(next)}
+          >
+            {GALLERY_CHAT_FILTERS.map((c) => (
+              <MenuRadioItem key={c.value} value={c.value} closeOnClick>
+                {c.label}
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+        </MenuGroup>
+      </MenuPopup>
+    </Menu>
+  )
+}
 
 /** Search box and filters for the gallery rail; every change goes through `onChange`. */
 export type GalleryToolbarProps = {
@@ -52,8 +113,8 @@ export type GalleryToolbarProps = {
 }
 
 /**
- * Prompt search (runs as typing pauses), favourites, Blueprint and date filters for the
- * gallery rail, plus "Clear filters" while anything is narrowed.
+ * Prompt search (runs as typing pauses), favourites, From chat, Blueprint and date filters
+ * for the gallery rail, plus "Clear filters" while anything is narrowed.
  */
 export function GalleryToolbar({
   filter,
@@ -180,6 +241,10 @@ export function GalleryToolbar({
             />
           </Toggle>
         </WithTooltip>
+        <ChatFilterMenu
+          value={filter.chat ?? "all"}
+          onChange={(chat) => onChange({ ...filter, chat })}
+        />
         {trailing}
       </div>
 

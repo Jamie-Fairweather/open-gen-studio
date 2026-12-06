@@ -63,6 +63,13 @@ export type ImageInfo = {
   layout: string[]
   /** The gallery image it was made from; null when it was made from scratch. */
   source: ImageSource | null
+  /** Made in Chat mode (its record names a chat message). */
+  fromChat: boolean
+  /**
+   * A chat Edit that had the original's untouched areas blended back in. Reuse rebuilds
+   * the raw edit, not this blended picture, so the panel says so.
+   */
+  keepUntouchedApplied: boolean
 }
 
 /** One labelled setting line of the info panel and of "Copy all". */
@@ -168,6 +175,8 @@ export function imageInfo(
     styleStrength: styleStrengthOf(v),
     layout: labelledLayoutBoxes(layoutBoxesOf(v)).map((b) => b.label.trim()),
     source: sourceOf(recipe),
+    fromChat: recipe.chat !== null,
+    keepUntouchedApplied: recipe.keepUntouchedApplied,
   }
 }
 

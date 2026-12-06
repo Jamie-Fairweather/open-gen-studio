@@ -126,12 +126,12 @@ pub(crate) mod tests {
     use std::sync::Mutex;
 
     /// A [`QueueHost`] that queues into a throwaway DB, with every model installed and every
-    /// job passing the before-queue check unless `refuse` says otherwise.
+    /// job passing the before-queue check unless `refuse_seed` says otherwise.
     pub(crate) struct TestHost<'a> {
         pub db: &'a Mutex<Db>,
         pub models_ready: u32,
-        /// The check refuses a job whose prompt holds this text.
-        pub refuse: Option<&'static str>,
+        /// The check refuses the job with this seed.
+        pub refuse_seed: Option<i64>,
     }
 
     impl<'a> TestHost<'a> {
@@ -139,7 +139,7 @@ pub(crate) mod tests {
             Self {
                 db,
                 models_ready: 2,
-                refuse: None,
+                refuse_seed: None,
             }
         }
     }
@@ -154,9 +154,9 @@ pub(crate) mod tests {
         }
 
         fn check(&self, _: &str, values: &HashMap<String, Value>) -> Result<(), String> {
-            let prompt = values["prompt"].as_str().unwrap_or_default();
-            match self.refuse {
-                Some(word) if prompt.contains(word) => Err(format!("refused {prompt}")),
+            let seed = values.get("seed").and_then(Value::as_i64);
+            match self.refuse_seed {
+                Some(refused) if seed == Some(refused) => Err(format!("refused seed {refused}")),
                 _ => Ok(()),
             }
         }
@@ -239,13 +239,14 @@ pub(crate) mod tests {
     #[test]
     fn a_batch_is_queued_whole_or_not_at_all() {
         let t = empty_db();
+        // Seeds 7 to 14: the first seven jobs pass the check and the last is refused, so
+        // none of the eight is queued.
         let host = TestHost {
-            refuse: Some("blue"),
+            refuse_seed: Some(14),
             ..TestHost::new(&t.db)
         };
-        // Every job picks "blue": the first check refuses, so none of the eight is queued.
-        let err = queue_generate_on(&host, request("a {blue|blue} fox", 8, true)).unwrap_err();
-        assert_eq!(err, "refused a blue fox");
+        let err = queue_generate_on(&host, request("a fox", 8, true)).unwrap_err();
+        assert_eq!(err, "refused seed 14");
         assert!(queued_prompts(&t.db).is_empty());
 
         let missing = TestHost {

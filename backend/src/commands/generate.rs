@@ -20,33 +20,35 @@ pub async fn generate_images(
     count: u32,
 ) -> Result<Vec<Job>, String> {
     run_blocking(move || {
-        let req = QueueGenerate {
-            blueprint_id,
-            values,
-            count,
-            wildcards: true,
-        };
-        queue_and_record(&app.state::<AppState>().db, req, |req| {
+        let db = &app.state::<AppState>().db;
+        queue_and_record(db, blueprint_id, values, count, |req| {
             generate::queue_generate(&app, req)
         })
     })
     .await
 }
 
-/// The body of [`generate_images`]: queue `req` with `queue`, then put its prompt and
-/// negative, as typed, at the top of the prompt library's recent list. Only Image mode's
-/// Generate records its prompt; [`generate::queue_generate`] itself never does.
+/// The body of [`generate_images`]: queue the Generate with `queue`, wildcards on, then put
+/// its prompt and negative, as typed, at the top of the prompt library's recent list. Only
+/// Image mode's Generate records its prompt; [`generate::queue_generate`] itself never does.
 fn queue_and_record(
     db: &Mutex<Db>,
-    req: QueueGenerate,
+    blueprint_id: String,
+    values: crate::JsonMap,
+    count: u32,
     queue: impl FnOnce(QueueGenerate) -> Result<Vec<Job>, String>,
 ) -> Result<Vec<Job>, String> {
     // Read before the jobs expand the wildcards: the library keeps what was typed.
     let (prompt, negative) = (
-        text_value(&req.values, "prompt"),
-        text_value(&req.values, "negative"),
+        text_value(&values, "prompt"),
+        text_value(&values, "negative"),
     );
-    let jobs = queue(req)?;
+    let jobs = queue(QueueGenerate {
+        blueprint_id,
+        values,
+        count,
+        wildcards: true,
+    })?;
     let recorded = db
         .lock()
         .map_err(|e| e.to_string())
@@ -201,13 +203,8 @@ mod tests {
         let values: crate::JsonMap =
             serde_json::from_str(r#"{"prompt":"a {red|blue} fox","negative":"blur","seed":3}"#)
                 .unwrap();
-        let req = QueueGenerate {
-            blueprint_id: "b".into(),
-            values,
-            count: 4,
-            wildcards: true,
-        };
-        let jobs = queue_and_record(&t.db, req, |req| {
+        let jobs = queue_and_record(&t.db, "b".into(), values, 4, |req| {
+            assert!(req.wildcards, "Image mode expands wildcards");
             generate::queue_generate_on(&TestHost::new(&t.db), req)
         })
         .unwrap();
@@ -234,13 +231,7 @@ mod tests {
     fn a_generate_that_queues_nothing_records_nothing() {
         let (t, _) = crate::db::job_tests::shared_db_with(&[]);
         let values: crate::JsonMap = serde_json::from_str(r#"{"prompt":"a fox"}"#).unwrap();
-        let req = QueueGenerate {
-            blueprint_id: "b".into(),
-            values,
-            count: 1,
-            wildcards: true,
-        };
-        let err = queue_and_record(&t.db, req, |_| Err("no".into())).unwrap_err();
+        let err = queue_and_record(&t.db, "b".into(), values, 1, |_| Err("no".into())).unwrap_err();
         assert_eq!(err, "no");
         assert!(generate::queue_tests::library(&t.db).is_empty());
     }

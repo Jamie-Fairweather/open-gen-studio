@@ -68,7 +68,6 @@ function withDevDependencies(bump) {
 function pr(files, git = fakeGit(files)) {
   const { rust, frontend, ipc } = decide({
     event: "pull_request",
-    ref: "refs/pull/1/merge",
     base: BASE,
     git,
   })
@@ -214,7 +213,6 @@ describe("decide on a pull request", () => {
       expect(
         decide({
           event: "pull_request",
-          ref: "refs/pull/1/merge",
           base,
           git: fakeGit(["README.md"]),
         })
@@ -330,38 +328,20 @@ describe("decide on a pull request that changes package.json", () => {
 describe("decide on other events", () => {
   const docsOnly = fakeGit(["README.md"])
 
-  it("runs everything on a push to main", () => {
-    expect(
-      decide({
-        event: "push",
-        ref: "refs/heads/main",
-        base: BASE,
-        git: docsOnly,
-      })
-    ).toEqual({
+  it("runs everything on a run by hand", () => {
+    expect(decide({ event: "workflow_dispatch", git: docsOnly })).toEqual({
       ...EVERYTHING,
-      reason: "push to main, where releases come from",
+      reason: "run by hand",
     })
   })
 
-  it("runs everything on a run by hand", () => {
-    expect(
-      decide({
-        event: "workflow_dispatch",
-        ref: "refs/heads/dev",
-        git: docsOnly,
+  // ci.yml runs on nothing else; running everything is only the safe default.
+  it("runs everything on any other event, a push included", () => {
+    for (const event of ["push", "schedule", ""]) {
+      expect(decide({ event, base: BASE, git: docsOnly })).toEqual({
+        ...EVERYTHING,
+        reason: `${event || "unknown"} event`,
       })
-    ).toEqual({ ...EVERYTHING, reason: "run by hand" })
-  })
-
-  it("runs everything on any other push or event", () => {
-    for (const [event, ref] of [
-      ["push", "refs/heads/dev"],
-      ["schedule", "refs/heads/dev"],
-    ]) {
-      expect(decide({ event, ref, base: BASE, git: docsOnly })).toMatchObject(
-        EVERYTHING
-      )
     }
   })
 })
@@ -415,15 +395,7 @@ describe("the CLI on a real git history", () => {
     const run = (base) =>
       execFileSync(
         process.execPath,
-        [
-          SCRIPT,
-          "--event",
-          "pull_request",
-          "--ref",
-          "refs/pull/1/merge",
-          "--base",
-          base,
-        ],
+        [SCRIPT, "--event", "pull_request", "--base", base],
         { cwd: repo, env, encoding: "utf8" }
       )
 

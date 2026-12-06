@@ -11,10 +11,10 @@ Releases are made by merging branches. Nobody bumps a version or pushes a tag by
 ## The flow
 
 1. Work on `dev` as usual, with [Conventional Commits](https://www.conventionalcommits.org/) (commitlint checks them). The commit types decide the next version.
-2. **For a test build**, merge `dev` into `rc` and push. The RC workflow works out the version, writes it into the code, commits `chore(release): X.Y.Z-rc.N`, tags `vX.Y.Z-rc.N`, runs the checks and tests, builds the NSIS installer and publishes it as a pre-release. Its notes start with a line saying it's a test build, then `docs/release-notes/X.Y.Z.md` when that exists, else notes made from the commits since the previous release tag.
+2. **For a test build**, merge `dev` into `rc` and push. The RC workflow works out the version, writes it into the code, commits `chore(release): X.Y.Z-rc.N`, tags `vX.Y.Z-rc.N`, checks the version files agree (`release:check`), builds the NSIS installer and publishes it as a pre-release. Its notes start with a line saying it's a test build, then `docs/release-notes/X.Y.Z.md` when that exists, else notes made from the commits since the previous release tag.
 3. Fix what testing finds on `dev` and merge into `rc` again for the next RC.
 4. **Before merging to `rc`**, write `docs/release-notes/X.Y.Z.md` on `dev` (see [the existing notes](../release-notes/)). The release candidates show it too, so it gets read before the release. It's optional: without it, the notes are made from the commits.
-5. **For the release**, merge `rc` into `main` and push. The release workflow commits `chore(release): X.Y.Z`, tags `vX.Y.Z`, runs the checks and tests, builds the signed installer with its updater files and publishes the release straight away (not a draft) with `latest.json`. Installed copies offer the update from then on.
+5. **For the release**, merge `rc` into `main` and push. The release workflow commits `chore(release): X.Y.Z`, tags `vX.Y.Z`, checks the version files agree, builds the signed installer with its updater files and publishes the release straight away (not a draft) with `latest.json`. Installed copies offer the update from then on.
 6. The same workflow then merges `main` back into `dev` (`chore(release): back-merge vX.Y.Z into dev`), so `dev` carries the released version. If that merge can't be done by itself, see [If a back-merge PR appears](#if-a-back-merge-pr-appears).
 7. For the Store, pack as before: `bun run desktop:pack:msix`.
 
@@ -35,7 +35,7 @@ Releases are made by merging branches. Nobody bumps a version or pushes a tag by
 
 ### What the bot commits and tags
 
-Each release adds one commit, by `github-actions[bot]`, on `rc` or `main`: `chore(release): <version>`. It holds only the version written into the files below (`bun run release:version`). It is tagged `v<version>`. The workflow pushes the commit and the tag together, and only once the build has passed, so a failed check leaves no tag behind. Pushes made with the workflow's `GITHUB_TOKEN` don't start other workflows, so the bot's push doesn't release again.
+Each release adds one commit, by `github-actions[bot]`, on `rc` or `main`: `chore(release): <version>`. It holds only the version written into the files below (`bun run release:version`). It is tagged `v<version>`. The workflow pushes the commit and the tag together, and only once the build has passed, so a failed build leaves no tag behind. Pushes made with the workflow's `GITHUB_TOKEN` don't start other workflows, so the bot's push doesn't release again.
 
 If someone pushes to the branch while a release builds, the bot's push is refused and nothing is released. The run started by that push releases instead.
 
@@ -138,4 +138,8 @@ Do this once, with the secrets in place:
 
 ## Quality gates
 
-The [CI workflow](../../.github/workflows/ci.yml) runs the [quality gates](./README.md#quality-gates) on every PR into `dev` and `main` and on every push to `main`, but not on pushes to `dev`. Before merging into `rc` or `main`, check that the PRs merged into `dev` since the last release were green, or run CI by hand on `dev` (**Actions → CI → Run workflow**), which runs every check. CI never builds, packs or publishes anything; only the release workflows do, on pushes to `rc` and `main`, and they run the checks and tests again before building. Issue/PR templates are still deferred.
+The [CI workflow](../../.github/workflows/ci.yml) runs the [quality gates](./README.md#quality-gates) on every PR into `dev`, Windows included (the Rust job, and Vitest in parallel shards). It doesn't run on pushes to `dev`, `rc` or `main`: everything on `rc` and `main` comes from `dev`, where each change was checked on its PR.
+
+So the RC and release workflows are about getting the build out fast: they only work out and write the version, check the version files agree (`release:check`), build, sign, publish, tag and back-merge. They don't run `bun run check`, Vitest or the Rust tests again. The build still compiles everything, so a broken build stops the release. Before merging into `rc` or `main`, check that the PRs merged into `dev` since the last release were green. For a full pass of every check on `dev` first (on Windows for the Rust job and Vitest), run CI by hand on `dev` (**Actions → CI → Run workflow**), which runs every job whatever changed.
+
+The release build restores a warm Rust cache: [`rust-cache.yml`](../../.github/workflows/rust-cache.yml) runs the same `tauri build` on `dev` (without the installer step) and saves the release-profile dependencies under the `release-windows` key, which `rc` and `main` can restore. The release workflows only restore it. rust-cache puts every `CARGO*` and `RUST*` variable into the cache key, so the release job's `env:` and that job's must match (`scripts/release-workflows.test.mjs` checks). CI never builds, packs or publishes anything; only the release workflows do. Issue/PR templates are still deferred.

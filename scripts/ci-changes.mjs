@@ -2,21 +2,20 @@
  * Work out which halves of CI a run needs, from the files it changes.
  * `.github/workflows/ci.yml` runs it in its `changes` job.
  *
- *   bun scripts/ci-changes.mjs --event <github.event_name> [--ref <github.ref>]
- *                              [--base <sha>] [--head <sha>]
+ *   bun scripts/ci-changes.mjs --event <github.event_name> [--base <sha>] [--head <sha>]
  *
  * `--base` is the pull request's base commit; the changed files are the diff from where the
  * PR branched off it up to `--head` (HEAD by default; pass a commit to try the rules on
  * past changes). It prints `key=value` lines for `$GITHUB_OUTPUT`:
  *
  *   rust      run the Rust job: clippy, cargo fmt and the Rust tests
- *   frontend  run the frontend job: typecheck, ESLint and Vitest
+ *   frontend  run the frontend jobs: typecheck and ESLint, and the Vitest shards
  *   ipc       run `ipc:check` (in the Rust job), because one side of the bindings changed
  *   reason    why, in plain words
  *
- * Everything runs (all three `true`) for a push (CI only runs on pushes to `main`, where
- * releases come from), a run by hand (`workflow_dispatch`), any other event, a missing or
- * all-zero base, a base HEAD doesn't contain, a change to this script or to ci.yml, a
+ * Everything runs (all three `true`) for a run by hand (`workflow_dispatch`), any event
+ * other than a pull request (ci.yml runs on nothing else, so that is only a safe
+ * default), a missing or all-zero base, a base HEAD doesn't contain, a change to this script or to ci.yml, a
  * change to `package.json`'s scripts, and a file no rule below knows. Any other
  * `package.json` change runs only the frontend (plus `ipc` for a Prettier bump): see
  * {@link packageJsonGroups}. The Prettier, version and doc-link checks don't depend on
@@ -273,18 +272,11 @@ export function classify(files, groupsByFile = {}) {
 
 /**
  * Decide what a CI run needs.
- * @param {{ event: string, ref: string, base?: string, git: Git }} input
+ * @param {{ event: string, base?: string, git: Git }} input
  * @returns {Decision}
  */
-export function decide({ event, ref, base = "", git }) {
+export function decide({ event, base = "", git }) {
   if (event === "workflow_dispatch") return everything("run by hand")
-  if (event === "push") {
-    return everything(
-      ref === "refs/heads/main"
-        ? "push to main, where releases come from"
-        : `push to ${ref}`
-    )
-  }
   if (event !== "pull_request") return everything(`${event || "unknown"} event`)
   if (!/^[0-9a-f]{7,64}$/i.test(base) || /^0+$/.test(base)) {
     return everything("no base commit to compare with")
@@ -394,17 +386,15 @@ function option(args, name) {
  */
 function main(args) {
   const event = option(args, "--event")
-  const ref = option(args, "--ref") ?? ""
   if (!event) {
     console.error(
-      "Usage: bun scripts/ci-changes.mjs --event <name> [--ref <ref>] [--base <sha>] [--head <sha>]"
+      "Usage: bun scripts/ci-changes.mjs --event <name> [--base <sha>] [--head <sha>]"
     )
     return 2
   }
   try {
     const decision = decide({
       event,
-      ref,
       base: (option(args, "--base") ?? "").trim(),
       git: realGit(option(args, "--head") || "HEAD"),
     })

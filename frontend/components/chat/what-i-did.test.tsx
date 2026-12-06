@@ -205,6 +205,22 @@ describe("What I did", () => {
     ).toBeInTheDocument()
   })
 
+  it("shows no switch when the thread has no Blueprint of its own", () => {
+    const messages = [reply(edit)]
+    renderThread(messages, {
+      chatThreadView: {
+        ...makeChatThreadView(makeChatThread({ id: "t1" }), messages),
+        settings: { blueprintId: null, keepUntouched: true },
+      },
+    })
+    const step = screen.getByRole("listitem")
+    expect(within(step).getByText("Flux.2 Klein")).toBeInTheDocument()
+    expect(
+      within(step).queryByText("(switched for this step)")
+    ).not.toBeInTheDocument()
+    expect(within(step).queryByText("Non-commercial")).not.toBeInTheDocument()
+  })
+
   it("shows the reasoning fold when the model thought first", async () => {
     renderThread([reply(generate)])
     await userEvent.click(screen.getByText("Show reasoning"))

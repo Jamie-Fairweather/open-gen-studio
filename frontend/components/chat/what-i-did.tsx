@@ -78,7 +78,10 @@ function StepFold({
   const line = resultLine(step.result)
   const bpId = step.result?.blueprintId ?? null
   const bp = bpId ? blueprints.find((b) => b.id === bpId) : undefined
-  const switched = bpId !== null && bpId !== threadBlueprintId
+  // A thread with no Blueprint of its own lets the host pick one per step: nothing to
+  // switch from.
+  const switched =
+    bpId !== null && threadBlueprintId !== null && bpId !== threadBlueprintId
   const prompt = sentPrompt(step.call)
   const area = callArgument(step.call, "area")
   const kept = keptNote(step.result)

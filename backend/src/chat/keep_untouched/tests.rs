@@ -1,0 +1,401 @@
+//! End-to-end checks of [`keep_untouched`] on synthetic pictures made here, plus the
+//! checked-in fixture pairs.
+
+use super::*;
+use image::{Rgb, RgbaImage};
+use std::path::Path;
+
+/// A colourful, textured scene with its content moved by `(sx, sy)` pixels. No grey areas,
+/// so a colour swap changes nearly every pixel.
+fn scene(w: u32, h: u32, sx: f32, sy: f32) -> RgbImage {
+    RgbImage::from_fn(w, h, |x, y| {
+        let (x, y) = (x as f32 - sx, y as f32 - sy);
+        let r = 128.0 + 70.0 * (x * 0.11 + y * 0.03).sin();
+        let g = 128.0 + 70.0 * (y * 0.09 - x * 0.05).sin();
+        let b = 128.0 + 70.0 * ((x + y) * 0.07).sin();
+        Rgb([r as u8, g as u8, b as u8])
+    })
+}
+
+/// Small repeatable pseudo-random numbers in `-1..1`.
+struct Noise(u64);
+
+impl Noise {
+    fn next(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % 20_001) as f32 / 10_000.0 - 1.0
+    }
+}
+
+/// Adds VAE-style noise of up to `amp` to every channel.
+fn add_noise(img: &mut RgbImage, amp: f32, seed: u64) {
+    let mut n = Noise(seed);
+    for px in img.pixels_mut() {
+        for c in &mut px.0 {
+            *c = (f32::from(*c) + amp * n.next()).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+/// Paints a solid rectangle.
+fn paint(img: &mut RgbImage, x0: u32, y0: u32, x1: u32, y1: u32, colour: [u8; 3]) {
+    for y in y0..y1 {
+        for x in x0..x1 {
+            img.put_pixel(x, y, Rgb(colour));
+        }
+    }
+}
+
+/// Adds `by` to every channel of every pixel.
+fn brighten(img: &mut RgbImage, by: i16) {
+    for px in img.pixels_mut() {
+        for c in &mut px.0 {
+            *c = (i16::from(*c) + by).clamp(0, 255) as u8;
+        }
+    }
+}
+
+fn run(original: RgbImage, edit: RgbImage) -> Outcome {
+    run_with(original, edit, &KeepUntouchedParams::default())
+}
+
+fn run_with(original: RgbImage, edit: RgbImage, p: &KeepUntouchedParams) -> Outcome {
+    keep_untouched(
+        &DynamicImage::ImageRgb8(original),
+        &DynamicImage::ImageRgb8(edit),
+        p,
+    )
+}
+
+fn skipped(outcome: &Outcome) -> Option<SkipReason> {
+    match outcome {
+        Outcome::Skipped { reason } => Some(*reason),
+        Outcome::Applied { .. } => None,
+    }
+}
+
+/// The applied result's picture, mask and changed share; panics on a skip.
+fn applied(outcome: Outcome) -> (RgbImage, GrayImage, f32) {
+    match outcome {
+        Outcome::Applied {
+            image,
+            change_mask,
+            changed,
+            ..
+        } => (image, change_mask, changed),
+        Outcome::Skipped { reason } => panic!("skipped: {reason:?}"),
+    }
+}
+
+/// Every pixel outside the change mask is exactly the original's; returns how many there are.
+fn assert_untouched_outside_mask(original: &RgbImage, out: &RgbImage, mask: &GrayImage) -> usize {
+    assert_eq!(out.dimensions(), original.dimensions());
+    assert_eq!(mask.dimensions(), original.dimensions());
+    let mut outside = 0;
+    for ((o, e), m) in original.pixels().zip(out.pixels()).zip(mask.pixels()) {
+        if m.0[0] == 0 {
+            outside += 1;
+            assert_eq!(o, e);
+        }
+    }
+    outside
+}
+
+fn close(a: [u8; 3], b: [u8; 3], tol: i16) -> bool {
+    a.iter()
+        .zip(b)
+        .all(|(x, y)| (i16::from(*x) - i16::from(y)).abs() <= tol)
+}
+
+#[test]
+fn local_recolour_is_applied_and_everything_else_stays_exact() {
+    let original = scene(320, 240, 0.0, 0.0);
+    let mut edit = original.clone();
+    paint(&mut edit, 100, 80, 160, 140, [30, 200, 60]);
+    add_noise(&mut edit, 3.0, 1);
+    // Edit models hand back their own size; this one is 80%.
+    let edit = imageops::resize(&edit, 256, 192, FilterType::Triangle);
+
+    let (out, mask, changed) = applied(run(original.clone(), edit));
+    let patch = (60.0 * 60.0) / (320.0 * 240.0);
+    assert!(changed > patch * 0.7 && changed < patch * 1.5, "{changed}");
+    let outside = assert_untouched_outside_mask(&original, &out, &mask);
+    assert!(outside as f32 > 0.8 * (320.0 * 240.0), "{outside}");
+    assert!(close(out.get_pixel(130, 110).0, [30, 200, 60], 12));
+    assert_eq!(mask.get_pixel(130, 110).0[0], 255);
+}
+
+#[test]
+fn whole_picture_restyle_is_most_changed() {
+    let original = scene(256, 192, 0.0, 0.0);
+    let mut edit = RgbImage::from_fn(256, 192, |x, y| {
+        let [r, g, b] = original.get_pixel(x, y).0;
+        Rgb([b, r, g])
+    });
+    add_noise(&mut edit, 3.0, 2);
+    assert_eq!(skipped(&run(original, edit)), Some(SkipReason::MostChanged));
+}
+
+#[test]
+fn shifted_edit_is_moved() {
+    let original = scene(256, 192, 0.0, 0.0);
+    let mut edit = scene(256, 192, 24.0, 0.0);
+    add_noise(&mut edit, 2.0, 3);
+    assert_eq!(skipped(&run(original, edit)), Some(SkipReason::Moved));
+}
+
+#[test]
+fn small_shift_is_lined_up_and_applied() {
+    let original = scene(256, 192, 0.0, 0.0);
+    let mut edit = scene(256, 192, 5.0, -3.0);
+    paint(&mut edit, 60, 60, 110, 110, [220, 40, 200]);
+    let (out, mask, changed) = applied(run(original.clone(), edit));
+    let patch = (50.0 * 50.0) / (256.0 * 192.0);
+    assert!(changed > patch * 0.7 && changed < patch * 1.5, "{changed}");
+    assert_untouched_outside_mask(&original, &out, &mask);
+    assert!(close(out.get_pixel(85, 85).0, [220, 40, 200], 12));
+}
+
+#[test]
+fn transparent_original_is_skipped() {
+    let mut original = RgbaImage::from_fn(64, 64, |x, y| image::Rgba([x as u8, y as u8, 90, 255]));
+    original.put_pixel(3, 3, image::Rgba([0, 0, 0, 0]));
+    let outcome = keep_untouched(
+        &DynamicImage::ImageRgba8(original),
+        &DynamicImage::ImageRgb8(scene(64, 64, 0.0, 0.0)),
+        &KeepUntouchedParams::default(),
+    );
+    assert_eq!(skipped(&outcome), Some(SkipReason::Transparent));
+}
+
+#[test]
+fn solid_rgba_original_is_not_transparent() {
+    let base = scene(200, 150, 0.0, 0.0);
+    let original = DynamicImage::ImageRgb8(base.clone()).to_rgba8();
+    let mut edit = base.clone();
+    paint(&mut edit, 40, 40, 90, 90, [20, 20, 220]);
+    let outcome = keep_untouched(
+        &DynamicImage::ImageRgba8(original),
+        &DynamicImage::ImageRgb8(edit),
+        &KeepUntouchedParams::default(),
+    );
+    let (out, mask, _) = applied(outcome);
+    assert_untouched_outside_mask(&base, &out, &mask);
+}
+
+#[test]
+fn change_of_shape_is_skipped() {
+    let original = scene(256, 256, 0.0, 0.0);
+    let edit = scene(256, 160, 0.0, 0.0);
+    assert_eq!(
+        skipped(&run(original, edit)),
+        Some(SkipReason::ShapeChanged)
+    );
+}
+
+#[test]
+fn snapped_size_within_aspect_tol_is_not_a_shape_change() {
+    // 300×200 is 1.5; 296×200 is 1.48, about 1.3% off: inside the 2% tolerance.
+    let original = scene(300, 200, 0.0, 0.0);
+    let mut edit = original.clone();
+    paint(&mut edit, 120, 60, 180, 120, [240, 240, 30]);
+    let edit = imageops::resize(&edit, 296, 200, FilterType::Lanczos3);
+    let (out, mask, _) = applied(run(original.clone(), edit));
+    assert_untouched_outside_mask(&original, &out, &mask);
+}
+
+#[test]
+fn near_identical_edit_finds_nothing() {
+    let original = scene(320, 240, 0.0, 0.0);
+    let mut edit = original.clone();
+    add_noise(&mut edit, 5.0, 4);
+    let edit = imageops::resize(&edit, 256, 192, FilterType::Triangle);
+    assert_eq!(
+        skipped(&run(original, edit)),
+        Some(SkipReason::NothingFound)
+    );
+}
+
+#[test]
+fn overall_brightness_shift_still_finds_only_the_local_change() {
+    let original = scene(320, 240, 0.0, 0.0);
+    let mut edit = original.clone();
+    brighten(&mut edit, 18);
+    paint(&mut edit, 200, 40, 260, 100, [20, 60, 230]);
+    add_noise(&mut edit, 3.0, 5);
+    let (out, mask, changed) = applied(run(original.clone(), edit));
+    let patch = (60.0 * 60.0) / (320.0 * 240.0);
+    assert!(changed > patch * 0.7 && changed < patch * 1.5, "{changed}");
+    let outside = assert_untouched_outside_mask(&original, &out, &mask);
+    assert!(outside as f32 > 0.8 * (320.0 * 240.0), "{outside}");
+}
+
+#[test]
+fn big_change_fades_towards_the_edit_by_the_soft_blend() {
+    let original = scene(320, 240, 0.0, 0.0);
+    // The left 45% is repainted; the rest gets a tint too faint to count as changed.
+    let mut edit = original.clone();
+    brighten(&mut edit, 6);
+    paint(&mut edit, 0, 0, 144, 240, [240, 30, 30]);
+    let p = KeepUntouchedParams {
+        match_output: false,
+        ..KeepUntouchedParams::default()
+    };
+    let (out, mask, changed) = applied(run_with(original.clone(), edit.clone(), &p));
+    assert!(changed > p.soft_from && changed < p.skip_above, "{changed}");
+
+    // Outside the change mask, out = E·m' + O·(1 − m') with m' = 1 − s.
+    let s = blend::soft_strength(changed, p.soft_from, p.skip_above);
+    assert!(s > 0.0 && s < 1.0);
+    let mp = ((1.0 - s) * 255.0).round() as u32;
+    let mut checked = 0;
+    for x in 0..320 {
+        for y in 0..240 {
+            if mask.get_pixel(x, y).0[0] != 0 {
+                continue;
+            }
+            let (o, e) = (original.get_pixel(x, y).0, edit.get_pixel(x, y).0);
+            let want: Vec<u8> = (0..3)
+                .map(|c| {
+                    let (ov, ev) = (u32::from(o[c]), u32::from(e[c]));
+                    ((ev * mp + ov * (255 - mp) + 127) / 255) as u8
+                })
+                .collect();
+            assert_eq!(out.get_pixel(x, y).0.to_vec(), want);
+            checked += 1;
+        }
+    }
+    assert!(checked > 10_000, "{checked}");
+}
+
+#[test]
+fn soft_blend_meets_the_skip_line_without_a_jump() {
+    let p = KeepUntouchedParams::default();
+    // Just under the skip line the blend keeps (almost) all of the edit, like a skip does.
+    let s = blend::soft_strength(p.skip_above - 1e-4, p.soft_from, p.skip_above);
+    let mask = blend::soften(&GrayImage::new(4, 4), s);
+    assert!(mask.pixels().all(|m| m.0[0] == 255));
+    // Just over the soft line the blend is (almost) full strength.
+    let s = blend::soft_strength(p.soft_from + 1e-4, p.soft_from, p.skip_above);
+    let mask = blend::soften(&GrayImage::new(4, 4), s);
+    assert!(mask.pixels().all(|m| m.0[0] == 0));
+}
+
+#[test]
+fn every_skip_reason_has_its_line() {
+    let lines = [
+        (SkipReason::OriginalMissing, "the original was deleted"),
+        (
+            SkipReason::Transparent,
+            "the picture has a transparent background",
+        ),
+        (SkipReason::ShapeChanged, "the shape changed"),
+        (SkipReason::Moved, "the picture moved"),
+        (SkipReason::MostChanged, "most of the picture changed"),
+        (SkipReason::NothingFound, "couldn't find what changed"),
+    ];
+    for (reason, line) in lines {
+        assert_eq!(reason.message(), line);
+    }
+    assert_eq!(
+        serde_json::to_value(SkipReason::MostChanged).unwrap(),
+        "mostChanged"
+    );
+}
+
+#[test]
+fn analysis_size_keeps_the_shape() {
+    assert_eq!(analysis_size(2048, 1024, 1024), (1024, 512));
+    assert_eq!(analysis_size(1000, 1500, 1024), (683, 1024));
+    assert_eq!(analysis_size(640, 480, 1024), (640, 480));
+}
+
+/// What a fixture pair's `NN_expect.json` says should happen.
+#[derive(Deserialize)]
+struct Expect {
+    /// `"applied"`, or a skip reason as JSON names it (`"mostChanged"`, …).
+    outcome: String,
+    /// The allowed range of the changed share, for an applied pair.
+    #[serde(default)]
+    changed: Option<[f32; 2]>,
+}
+
+/// Runs every `fixtures/<blueprint-id>/NN_original.png` + `NN_edit.png` pair and checks it
+/// against its `NN_expect.json` when there is one. Passes when the folder holds no pairs.
+#[test]
+fn fixture_pairs_match_their_expectations() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/chat/keep_untouched/fixtures");
+    let Ok(blueprints) = std::fs::read_dir(&root) else {
+        return;
+    };
+    for dir in blueprints
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+    {
+        let mut names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter_map(|n| n.strip_suffix("_original.png").map(str::to_owned))
+            .collect();
+        names.sort();
+        for nn in names {
+            let label = format!("{}/{nn}", dir.display());
+            let original = image::open(dir.join(format!("{nn}_original.png"))).unwrap();
+            let edit = image::open(dir.join(format!("{nn}_edit.png")))
+                .unwrap_or_else(|e| panic!("{label}: no edit: {e}"));
+            let outcome = keep_untouched(&original, &edit, &KeepUntouchedParams::default());
+            let (got, changed) = match &outcome {
+                Outcome::Applied { image, changed, .. } => {
+                    assert_eq!(image.dimensions(), original.dimensions(), "{label}");
+                    ("applied".to_owned(), Some(*changed))
+                }
+                Outcome::Skipped { reason } => (
+                    serde_json::to_value(reason)
+                        .unwrap()
+                        .as_str()
+                        .unwrap()
+                        .to_owned(),
+                    None,
+                ),
+            };
+            let expect_path = dir.join(format!("{nn}_expect.json"));
+            let Ok(text) = std::fs::read_to_string(&expect_path) else {
+                continue;
+            };
+            let expect: Expect = serde_json::from_str(&text).unwrap();
+            assert_eq!(got, expect.outcome, "{label}");
+            if let (Some([lo, hi]), Some(c)) = (expect.changed, changed) {
+                assert!(c >= lo && c <= hi, "{label}: changed {c} not in {lo}–{hi}");
+            }
+        }
+    }
+}
+
+/// Timing on a 2 MP original with a ~1 MP edit. Run it with
+/// `cargo test --release -- --ignored keep_untouched_timing --nocapture`.
+#[test]
+#[ignore = "timing: run in release with --ignored"]
+fn keep_untouched_timing() {
+    let original = scene(1632, 1224, 0.0, 0.0);
+    let mut edit = original.clone();
+    paint(&mut edit, 500, 400, 800, 700, [30, 200, 60]);
+    add_noise(&mut edit, 3.0, 6);
+    let edit = imageops::resize(&edit, 1184, 888, FilterType::Triangle);
+    let (o, e) = (
+        DynamicImage::ImageRgb8(original),
+        DynamicImage::ImageRgb8(edit),
+    );
+    let p = KeepUntouchedParams::default();
+    let start = std::time::Instant::now();
+    let outcome = keep_untouched(&o, &e, &p);
+    let took = start.elapsed();
+    println!("keep_untouched on a 1632×1224 original: {took:?}");
+    assert!(skipped(&outcome).is_none());
+    if !cfg!(debug_assertions) {
+        assert!(took.as_secs_f32() < 1.0, "took {took:?}");
+    }
+}

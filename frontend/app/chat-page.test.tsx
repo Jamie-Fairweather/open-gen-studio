@@ -2,10 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import type { ChatThread, ChatThreadView } from "@/lib/host"
+import type { ChatThread, ChatThreadView, PromptToolsModels } from "@/lib/host"
 
 const { router, query, flag, host } = await vi.hoisted(async () => {
-  const { makeChatThread, makeChatThreadView } = await import("@/test/fixtures")
+  const { makeChatThread, makeChatThreadView, makePromptToolsModels } =
+    await import("@/test/fixtures")
   const threads = [
     makeChatThread({ id: "t1", title: "Fox in a raincoat" }),
     makeChatThread({ id: "t2", title: "" }),
@@ -15,6 +16,11 @@ const { router, query, flag, host } = await vi.hoisted(async () => {
     query: { thread: null as string | null },
     flag: { on: true },
     host: {
+      isTauri: vi.fn(() => true),
+      // The chat model is installed unless a test says otherwise.
+      listPromptToolsModels: vi.fn(async (): Promise<PromptToolsModels> =>
+        makePromptToolsModels({ installed: ["qwen3.5-4b"] })
+      ),
       listChatThreads: vi.fn(async (): Promise<ChatThread[]> => threads),
       getChatThread: vi.fn(async (id: string): Promise<ChatThreadView> =>
         makeChatThreadView(
@@ -61,7 +67,7 @@ vi.mock(
 
 import { useStudioStore } from "@/components/studio/store"
 import { expectNoAxeViolations } from "@/test/axe"
-import { makeBlueprint } from "@/test/fixtures"
+import { makeBlueprint, makePromptToolsModels } from "@/test/fixtures"
 import ChatPage from "./(studio)/chat/page"
 
 const initial = useStudioStore.getState()
@@ -69,8 +75,17 @@ const initial = useStudioStore.getState()
 describe("chat page", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    host.listPromptToolsModels.mockResolvedValue(
+      makePromptToolsModels({ installed: ["qwen3.5-4b"] })
+    )
     useStudioStore.setState(initial, true)
-    useStudioStore.setState({ studioTab: "chat" })
+    // Chat can run: the chat model and an image Blueprint are installed.
+    useStudioStore.setState({
+      studioTab: "chat",
+      promptToolsModels: makePromptToolsModels({ installed: ["qwen3.5-4b"] }),
+      blueprints: [makeBlueprint({ id: "img1" })],
+      blueprintsLoaded: true,
+    })
     query.thread = null
     flag.on = true
   })
@@ -166,6 +181,23 @@ describe("chat page", () => {
         screen.queryByRole("button", { name: "Fox in a raincoat" })
       ).not.toBeInTheDocument()
     )
+  })
+
+  it("shows the model gate instead of the thread rail while Chat can't run yet", async () => {
+    const none = makePromptToolsModels()
+    host.listPromptToolsModels.mockResolvedValue(none)
+    useStudioStore.setState({ promptToolsModels: none })
+    render(<ChatPage />)
+    expect(
+      screen.getByRole("heading", { name: "Install the chat model" })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("complementary", { name: "Chats" })
+    ).not.toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole("button", { name: /Go to Image mode/ })
+    )
+    expect(router.push).toHaveBeenCalledWith("/image")
   })
 
   it("has no axe violations with Chat forced on", async () => {

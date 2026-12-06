@@ -2,6 +2,7 @@
 
 import { Suspense, useEffect, useSyncExternalStore } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
+import { ChatModelGate } from "@/components/chat/chat-model-gate"
 import { ChatWorkspace } from "@/components/chat/chat-workspace"
 import { useStudioStore } from "@/components/studio/store"
 import { chatEnabled } from "@/lib/chat/flag"
@@ -29,7 +30,11 @@ function ChatStudioBody() {
     router.replace("/chat")
   }, [threadFromQuery, router, openChatThread])
 
-  return chatOn ? <ChatWorkspace /> : null
+  return chatOn ? (
+    <ChatModelGate>
+      <ChatWorkspace />
+    </ChatModelGate>
+  ) : null
 }
 
 export default function ChatStudioPage() {

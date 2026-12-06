@@ -126,11 +126,15 @@ pub(crate) fn open_path_in_os(path: &Path) -> Result<(), String> {
 ///
 /// The shell does not understand `\\?\` paths (what `canonicalize` returns, e.g. for
 /// gallery images), so the prefix is dropped; `\\?\UNC\server\share` becomes
-/// `\\server\share`.
+/// `\\server\share`. `/` becomes `\`: `SHParseDisplayName` does not find a path written
+/// with forward slashes (e.g. a library folder saved as `D:/Open Gen Studio`), and `/`
+/// can never be part of a Windows file name.
 #[cfg(any(windows, test))]
 fn shell_path(path: &Path) -> PathBuf {
     match path.to_str() {
-        Some(s) => PathBuf::from(crate::app_paths::strip_verbatim_prefix(s)),
+        Some(s) => PathBuf::from(crate::app_paths::strip_verbatim_prefix(
+            &s.replace('/', r"\"),
+        )),
         None => path.to_path_buf(),
     }
 }
@@ -282,6 +286,11 @@ mod tests {
             shell_path(Path::new(r"\\nas\share\gallery")),
             Path::new(r"\\nas\share\gallery")
         );
+        // Forward slashes (a saved `D:/...` library joined with `\gallery`) turn into `\`.
+        assert_eq!(
+            shell_path(Path::new(r"D:/Open Gen Studio\gallery\a b.png")),
+            Path::new(r"D:\Open Gen Studio\gallery\a b.png")
+        );
     }
 
     /// A fresh folder under the temp dir whose name has spaces, like the default library.
@@ -314,6 +323,10 @@ mod tests {
         let resolved = PathBuf::from(String::from_utf16(&buf[..len]).unwrap());
         assert_eq!(resolved, shell_path(&verbatim));
         drop(item);
+
+        // The same file written with forward slashes is found too.
+        let forward = shell_path(&verbatim).to_string_lossy().replace('\\', "/");
+        assert!(windows_shell::ItemIdList::parse(&shell_path(Path::new(&forward))).is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
 

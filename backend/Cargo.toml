@@ -79,7 +79,7 @@ keyring = { version = "3", features = [
   "windows-native",
   "sync-secret-service",
 ] }
-sevenz-rust2 = "0.21"
+sevenz-rust2 = "0.27"
 # `common-controls-v6`: custom-labelled buttons (Retry / Use default folder / Choose
 # folder) on the startup recovery dialog. Windows needs comctl32 v6 for that, which
 # build.rs embeds in every linked target.

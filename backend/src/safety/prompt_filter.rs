@@ -537,7 +537,7 @@ mod tests {
         use crate::generate::plan_batch;
         let values = HashMap::from([("prompt".to_string(), json!("a {child|woman}, nude"))]);
         // A batch of 8 picks each option many times over; every job is checked on its own.
-        let jobs = plan_batch(values, 8).unwrap();
+        let jobs = plan_batch(values, 8, true).unwrap();
         for job in jobs {
             let prompt = job.values["prompt"].as_str().unwrap().to_string();
             assert_eq!(

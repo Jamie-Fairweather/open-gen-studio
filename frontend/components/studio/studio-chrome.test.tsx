@@ -77,6 +77,8 @@ vi.mock("next/link", () => ({
   ),
 }))
 
+import { CHAT_FLAG_KEY } from "@/lib/chat/flag"
+import { memoryStorage } from "@/test/memory-storage"
 import { StudioChrome } from "./studio-chrome"
 
 describe("StudioChrome", () => {
@@ -171,6 +173,43 @@ describe("StudioChrome", () => {
     expect(screen.getByText("dialogs")).toBeInTheDocument()
     expect(screen.getByText("queue")).toBeInTheDocument()
     expect(screen.getByText("start-banner")).toBeInTheDocument()
+  })
+
+  it("shows the Chat tab first only while Chat is on", () => {
+    state.desktop = true
+    state.studioTab = "image"
+    state.downloadSnapshot = { active: null, paused: [], queued: [] }
+    render(
+      <StudioChrome>
+        <span>kid</span>
+      </StudioChrome>
+    )
+    // The flag ships off: Image mode's nav is unchanged.
+    expect(screen.queryByRole("link", { name: "Chat" })).not.toBeInTheDocument()
+
+    cleanup()
+    const storage = memoryStorage()
+    storage.setItem(CHAT_FLAG_KEY, "1")
+    vi.stubGlobal("localStorage", storage)
+    try {
+      state.studioTab = "chat"
+      render(
+        <StudioChrome>
+          <span>kid</span>
+        </StudioChrome>
+      )
+      const chat = screen.getByRole("link", { name: "Chat" })
+      expect(chat).toHaveAttribute("href", "/chat")
+      expect(chat).toHaveAttribute("aria-current", "page")
+      // First in the nav, before Image.
+      const links = screen.getAllByRole("link")
+      expect(links.indexOf(chat)).toBeLessThan(
+        links.indexOf(screen.getByRole("link", { name: "Image" }))
+      )
+      expect(links[0]).toBe(chat)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it("asks before a tab switch drops unsaved edits", async () => {

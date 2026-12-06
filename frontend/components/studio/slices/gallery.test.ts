@@ -1547,6 +1547,24 @@ describe("gallery search and filters", () => {
     expect(store.getState().selectedGalleryId).toBe("m")
   })
 
+  it("on Chat, moves the selection to the top image match (Chat's rail shows images)", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      studioTab: "chat",
+      gallery: [item("a", 3)],
+      selectedGalleryId: "a",
+    })
+    host.listGallery.mockImplementation(async (_b, _l, filter) =>
+      filter?.category === "video"
+        ? page([video("v", 5)])
+        : filter?.category === "image"
+          ? page([item("m", 4)])
+          : page([])
+    )
+    await store.getState().setGalleryFilter({ query: "m" })
+    expect(store.getState().selectedGalleryId).toBe("m")
+  })
+
   it("keeps rows waiting out their Undo window hidden from results", async () => {
     vi.useFakeTimers()
     try {

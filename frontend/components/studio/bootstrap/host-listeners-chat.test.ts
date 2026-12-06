@@ -1,9 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { JobKind, JobProgress, JobStage, JobUpdated } from "@/lib/host"
+import type {
+  ChatThreadUpdated,
+  JobKind,
+  JobProgress,
+  JobStage,
+  JobUpdated,
+} from "@/lib/host"
 
 const cbs = vi.hoisted(() => ({
   progress: null as ((p: JobProgress) => void) | null,
   updated: null as ((job: JobUpdated) => void) | null,
+  thread: null as ((update: ChatThreadUpdated) => void) | null,
 }))
 
 vi.mock("@/lib/host", async () => {
@@ -17,6 +24,12 @@ vi.mock("@/lib/host", async () => {
       cbs.updated = fn
       return () => {}
     }),
+    onChatThreadUpdated: vi.fn(
+      async (fn: (update: ChatThreadUpdated) => void) => {
+        cbs.thread = fn
+        return () => {}
+      }
+    ),
   })
 })
 
@@ -36,6 +49,7 @@ import { createListenerScope } from "@/lib/host/listener-scope"
 import { createTestStudioStore } from "@/test/create-test-store"
 import { makeJob } from "@/test/fixtures"
 import { selectGenerateLane } from "@/components/studio/selectors/select-lane"
+import { registerChatListeners } from "./host-listeners-chat"
 import { registerJobListeners } from "./host-listeners-jobs"
 
 const KINDS: JobKind[] = [
@@ -146,6 +160,42 @@ beforeEach(() => {
   vi.clearAllMocks()
   cbs.progress = null
   cbs.updated = null
+  cbs.thread = null
+})
+
+describe("chat://thread-updated", () => {
+  it("hands each update to the chat slice", async () => {
+    const store = createTestStudioStore()
+    const handleChatThreadUpdated = vi.fn()
+    store.setState({ handleChatThreadUpdated })
+    registerChatListeners(createListenerScope(), () => store.getState())
+    await vi.waitFor(() => expect(cbs.thread).toBeTruthy())
+
+    cbs.thread!({ threadId: "t1", deleted: false })
+    cbs.thread!({ threadId: "t2", deleted: true })
+    expect(handleChatThreadUpdated.mock.calls).toEqual([
+      [{ threadId: "t1", deleted: false }],
+      [{ threadId: "t2", deleted: true }],
+    ])
+  })
+})
+
+describe("chat job events reach the chat slice", () => {
+  it("keeps a running chat job's latest progress, and drops it once it ends", async () => {
+    const store = createTestStudioStore()
+    registerJobListeners(createListenerScope(), () => store.getState())
+    await vi.waitFor(() => expect(cbs.progress).toBeTruthy())
+
+    cbs.progress!(progress("generate", true, "step"))
+    expect(store.getState().chatJobs.j1).toMatchObject({
+      chat: CHAT,
+      stage: "step",
+      step: 1,
+      max: 2,
+    })
+    cbs.updated!(update("generate", true, "completed"))
+    expect(store.getState().chatJobs).toEqual({})
+  })
 })
 
 describe("job event routing between Image and Chat", () => {

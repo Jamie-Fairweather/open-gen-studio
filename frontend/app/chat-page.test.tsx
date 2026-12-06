@@ -1,0 +1,179 @@
+/** @vitest-environment jsdom */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import type { ChatThread, ChatThreadView } from "@/lib/host"
+
+const { router, query, flag, host } = await vi.hoisted(async () => {
+  const { makeChatThread, makeChatThreadView } = await import("@/test/fixtures")
+  const threads = [
+    makeChatThread({ id: "t1", title: "Fox in a raincoat" }),
+    makeChatThread({ id: "t2", title: "" }),
+  ]
+  return {
+    router: { replace: vi.fn(), push: vi.fn() },
+    query: { thread: null as string | null },
+    flag: { on: true },
+    host: {
+      listChatThreads: vi.fn(async (): Promise<ChatThread[]> => threads),
+      getChatThread: vi.fn(async (id: string): Promise<ChatThreadView> =>
+        makeChatThreadView(
+          threads.find((t) => t.id === id) ?? makeChatThread({ id })
+        )
+      ),
+      createChatThread: vi.fn(async (_blueprintId: string | null) =>
+        makeChatThread({ id: "t3", title: "" })
+      ),
+      deleteChatThread: vi.fn(async (_id: string) => {}),
+    },
+  }
+})
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+  useSearchParams: () => ({
+    get: (k: string) => (k === "thread" ? query.thread : null),
+  }),
+}))
+
+vi.mock("@/lib/chat/flag", () => ({ chatEnabled: () => flag.on }))
+
+vi.mock("@/lib/host", async () => {
+  const { createHostMock } = await import("@/test/mocks/host")
+  return createHostMock(host)
+})
+
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
+
+vi.mock(
+  "@/components/studio/slices/session-persist",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("@/components/studio/slices/session-persist")
+      >()
+    return { ...actual, bindSessionPersist: vi.fn() }
+  }
+)
+
+import { useStudioStore } from "@/components/studio/store"
+import { expectNoAxeViolations } from "@/test/axe"
+import { makeBlueprint } from "@/test/fixtures"
+import ChatPage from "./(studio)/chat/page"
+
+const initial = useStudioStore.getState()
+
+describe("chat page", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    useStudioStore.setState(initial, true)
+    useStudioStore.setState({ studioTab: "chat" })
+    query.thread = null
+    flag.on = true
+  })
+
+  afterEach(() => {
+    useStudioStore.setState(initial, true)
+  })
+
+  it("chat page renders thread from store", async () => {
+    query.thread = "t1"
+    render(<ChatPage />)
+    // `/chat?thread=t1` opens that thread, then the query is dropped like Creator's `?edit=`.
+    await waitFor(() => expect(host.getChatThread).toHaveBeenCalledWith("t1"))
+    expect(router.replace).toHaveBeenCalledWith("/chat")
+    expect(useStudioStore.getState().activeChatThreadId).toBe("t1")
+    const main = screen.getByRole("main")
+    expect(
+      await within(main).findByRole("heading", { name: "Fox in a raincoat" })
+    ).toBeInTheDocument()
+    // The rail lists every thread and marks the open one.
+    const rail = screen.getByRole("complementary", { name: "Chats" })
+    expect(
+      within(rail).getByRole("button", { name: "Fox in a raincoat" })
+    ).toHaveAttribute("aria-current", "page")
+    expect(
+      within(rail).getByRole("button", { name: "Untitled chat" })
+    ).not.toHaveAttribute("aria-current")
+    // The image Gallery rail stays on the right.
+    expect(screen.getByText(/^Image Gallery/)).toBeInTheDocument()
+  })
+
+  it("lands on Image while Chat is off", () => {
+    flag.on = false
+    query.thread = "t1"
+    const { container } = render(<ChatPage />)
+    expect(router.replace).toHaveBeenCalledWith("/image")
+    expect(host.getChatThread).not.toHaveBeenCalled()
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it("starts a thread with the Image tab's active Blueprint and opens it", async () => {
+    useStudioStore.setState({
+      blueprints: [makeBlueprint({ id: "img1" })],
+      selectedId: "img1",
+    })
+    render(<ChatPage />)
+    await screen.findByRole("button", { name: "Fox in a raincoat" })
+    await userEvent.click(screen.getByRole("button", { name: "New chat" }))
+    expect(host.createChatThread).toHaveBeenCalledWith("img1")
+    await waitFor(() =>
+      expect(useStudioStore.getState().activeChatThreadId).toBe("t3")
+    )
+  })
+
+  it("opens a thread from the list", async () => {
+    render(<ChatPage />)
+    expect(
+      screen.getByText("Start a new chat, or open one from the list.")
+    ).toBeInTheDocument()
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Fox in a raincoat" })
+    )
+    expect(
+      await within(screen.getByRole("main")).findByRole("heading", {
+        name: "Fox in a raincoat",
+      })
+    ).toBeInTheDocument()
+  })
+
+  it("deletes a thread only after a confirm that says it can't be undone", async () => {
+    render(<ChatPage />)
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Delete Fox in a raincoat" })
+    )
+    const dialog = await screen.findByRole("alertdialog")
+    expect(dialog).toHaveTextContent("It can't be undone.")
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Cancel" })
+    )
+    expect(host.deleteChatThread).not.toHaveBeenCalled()
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Delete Fox in a raincoat" })
+    )
+    await userEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Delete",
+      })
+    )
+    expect(host.deleteChatThread).toHaveBeenCalledWith("t1")
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Fox in a raincoat" })
+      ).not.toBeInTheDocument()
+    )
+  })
+
+  it("has no axe violations with Chat forced on", async () => {
+    query.thread = "t1"
+    render(<ChatPage />)
+    await within(screen.getByRole("main")).findByRole("heading", {
+      name: "Fox in a raincoat",
+    })
+    await expectNoAxeViolations()
+  })
+})

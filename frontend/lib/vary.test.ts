@@ -63,6 +63,7 @@ describe("varyRequest", () => {
     expect(varyRequest({ startImage: null, studioTab: "image" })).toBeNull()
     expect(varyRequest({ studioTab: "image" })).toBeNull()
     expect(varyRequest({ startImage: gallery, studioTab: "video" })).toBeNull()
+    expect(varyRequest({ startImage: gallery, studioTab: "chat" })).toBeNull()
   })
 })
 

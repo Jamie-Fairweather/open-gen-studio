@@ -1,10 +1,13 @@
-import type { JobProgress, JobStatus, JobUpdated } from "@/lib/host"
-import type { GetStore } from "@/components/studio/bootstrap/host-listeners-shared"
-
-/** True for a job status that ends the job. */
-function isTerminal(status: JobStatus): boolean {
-  return status === "completed" || status === "failed" || status === "cancelled"
-}
+import {
+  onChatThreadUpdated,
+  type JobProgress,
+  type JobUpdated,
+} from "@/lib/host"
+import { isTerminalJobStatus } from "@/components/studio/slices/chat"
+import type {
+  GetStore,
+  HostListenerHandles,
+} from "@/components/studio/bootstrap/host-listeners-shared"
 
 /**
  * A `jobs://progress` event of a Job Chat queued (`isChatJob`). `host-listeners-jobs.ts`
@@ -21,8 +24,21 @@ export function routeChatJobProgress(getStore: GetStore, p: JobProgress) {
  * nothing else on the Image screens moves: no lane finish, toast or live-preview change.
  */
 export function routeChatJobUpdate(getStore: GetStore, job: JobUpdated) {
-  if (isTerminal(job.status)) {
+  if (isTerminalJobStatus(job.status)) {
     getStore().setJobQueue((prev) => prev.filter((i) => i.jobId !== job.id))
   }
   getStore().handleChatJobUpdate(job)
+}
+
+/**
+ * Bind `chat://thread-updated`: a thread was made, changed or deleted, so the thread rail
+ * and the open thread read it again (or drop it).
+ */
+export function registerChatListeners(
+  handles: HostListenerHandles,
+  getStore: GetStore
+) {
+  handles.add(
+    onChatThreadUpdated((update) => getStore().handleChatThreadUpdated(update))
+  )
 }

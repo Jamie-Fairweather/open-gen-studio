@@ -43,6 +43,17 @@ describe("computeTabBlueprints", () => {
     expect(computeTabBlueprints(list, "settings")).toEqual([])
   })
 
+  it("gives Chat the Image tab's blueprints (a new thread makes pictures with them)", () => {
+    expect(computeTabBlueprints(list, "chat").map((b) => b.id)).toEqual(["img"])
+    // So Chat's active Blueprint is the Image tab's.
+    expect(
+      computeActiveSelectedId(computeTabBlueprints(list, "chat"), "img")
+    ).toBe("img")
+    expect(
+      computeActiveSelectedId(computeTabBlueprints(list, "chat"), "vid")
+    ).toBe("img")
+  })
+
   it("gives Tools the Image tab's blueprints (Prompt Tools write for them)", () => {
     expect(computeTabBlueprints(list, "tools").map((b) => b.id)).toEqual([
       "img",

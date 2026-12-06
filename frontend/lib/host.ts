@@ -28,7 +28,16 @@ export type {
   EnsureOpts,
   EnsureResult,
   EnsureStatus,
+  ChatAssetView,
   ChatJobRef,
+  ChatMessage,
+  ChatMessageView,
+  ChatRole,
+  ChatStatus,
+  ChatThread,
+  ChatThreadSettings,
+  ChatThreadUpdated,
+  ChatThreadView,
   GalleryBlueprint,
   GalleryChatFilter,
   GalleryExport,
@@ -296,3 +305,13 @@ export {
   segmentationModel,
   selectMaskByName,
 } from "./host/segment"
+
+export {
+  createChatThread,
+  listChatThreads,
+  getChatThread,
+  switchChatBranch,
+  deleteChatThread,
+  deleteChatBranch,
+  onChatThreadUpdated,
+} from "./host/chat"

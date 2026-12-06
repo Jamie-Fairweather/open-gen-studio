@@ -22,18 +22,16 @@ import { SIDE_RAIL_WIDTH, SideRailHandle } from "@/components/shell"
 import { MediaStage } from "@/components/studio/media-stage"
 import { useAdvancedRailProps } from "@/components/studio/use-advanced-rail-props"
 import { useFullscreenGallery } from "@/components/studio/use-fullscreen-gallery"
-import { useGalleryRailProps } from "@/components/studio/use-gallery-rail-props"
+import {
+  sharedGalleryView,
+  useGalleryRailProps,
+} from "@/components/studio/use-gallery-rail-props"
 import { useMediaStageProps } from "@/components/studio/use-media-stage-props"
 import { useRailsFitWindow } from "@/components/studio/use-rails-fit-window"
 import { StudioGenerationStatus } from "@/components/studio/generation-status"
 import { isRecipeArch } from "@/lib/arch"
 import { isInstalled, restorerName } from "@/lib/blueprint-helpers"
-import {
-  galleryImageSrc,
-  gallerySrc,
-  listGalleryBlueprints,
-  parseGalleryRecipe,
-} from "@/lib/host"
+import { galleryImageSrc, gallerySrc, parseGalleryRecipe } from "@/lib/host"
 import { closeAfterHandOff } from "@/lib/gallery-hand-off"
 import { imageInfo } from "@/lib/image-info"
 import type { GalleryViewProps } from "@/components/workspace/gallery-panel"
@@ -71,7 +69,8 @@ export function MediaWorkspace() {
     upscaleQueuedIds,
     upscalePendingIds,
   } = useAdvancedRailProps()
-  const { gallery, tabGallery, imageActions } = useGalleryRailProps()
+  const rail = useGalleryRailProps()
+  const { gallery, imageActions } = rail
   // The gallery image on stage; a live frame is not one yet (no info, nothing to reuse).
   const stageItem = stage.showLiveStage ? null : stage.previewItem
   const stageRecipe = stageItem ? parseGalleryRecipe(stageItem) : null
@@ -83,37 +82,14 @@ export function MediaWorkspace() {
   // What both gallery views (the rail and the full-screen gallery) show and do: the
   // same store bindings, so their filters and the image on stage match.
   const galleryView: GalleryViewProps = {
-    title: `${stage.studioLabel} Gallery`,
-    items: tabGallery,
-    selectedId: gallery.selectedId,
-    onSelect: gallery.selectItem,
-    onDelete: gallery.onDelete,
-    onCopy: gallery.onCopy,
-    onReveal: gallery.onReveal,
-    onReusePrompt: gallery.onReusePrompt,
-    onReuseSettings: gallery.onReuseSettings,
-    onImageToPrompt: gallery.onImageToPrompt,
+    ...sharedGalleryView(rail, `${stage.studioLabel} Gallery`),
     onUpscale: imageTab ? gallery.onUpscale : undefined,
     onRemoveBackground: imageTab ? gallery.onRemoveBackground : undefined,
     onVary: imageTab ? gallery.onVary : undefined,
     onEdit: imageTab ? gallery.onEdit : undefined,
     onInpaint: imageTab ? gallery.onInpaint : undefined,
     onUseAsControl: imageTab ? gallery.onUseAsControl : undefined,
-    onInstallEditBlueprint: openBlueprintPicker,
-    imageActions,
     onOpenViewer: () => stage.setLightboxOpen(true),
-    hasMore: gallery.hasMore,
-    total: gallery.total,
-    onLoadMore: gallery.onLoadMore,
-    filter: gallery.filter,
-    onFilterChange: gallery.onFilterChange,
-    loadBlueprints: listGalleryBlueprints,
-    category: gallery.category,
-    onFavorite: gallery.onFavorite,
-    onDeleteMany: gallery.onDeleteMany,
-    onExport: gallery.onExport,
-    onSaveAs: gallery.onSaveAs,
-    onDragOut: gallery.onDragOut,
     showLive: stage.showLiveGhost,
     livePreviewSrc: stage.livePreviewSrc ?? stage.pendingPreviewSrc,
     followLive: stage.followLive,

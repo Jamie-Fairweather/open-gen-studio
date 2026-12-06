@@ -108,6 +108,7 @@ describe("style reference", () => {
     ).toEqual({ path: "C:/gallery/look.png", strength: STYLE_STRENGTH_DEFAULT })
     expect(styleReferenceRequest({ ...ready, styleImage: null })).toBeNull()
     expect(styleReferenceRequest({ ...ready, studioTab: "video" })).toBeNull()
+    expect(styleReferenceRequest({ ...ready, studioTab: "chat" })).toBeNull()
     expect(
       styleReferenceRequest({ ...ready, activeArch: "z-image" })
     ).toBeNull()

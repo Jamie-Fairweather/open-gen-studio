@@ -66,6 +66,7 @@ import { MEDIA_TABS } from "../studio-tabs"
 import type { StudioStore } from "../studio-store-types"
 import {
   selectCanStepStage,
+  selectRailGalleryTab,
   selectStageItem,
   selectStageStep,
 } from "../selectors/select-catalog"
@@ -390,7 +391,8 @@ function createGalleryPaging(
         // instead (a live preview, if any, keeps showing over it). With no match
         // it stays selected, so clearing the filter brings it back.
         const kept = items.some((x) => x.id === s.selectedGalleryId)
-        const top = kept ? null : items.find((x) => x.category === s.studioTab)
+        const tab = selectRailGalleryTab(s)
+        const top = kept ? null : items.find((x) => x.category === tab)
         set({
           gallery: items,
           galleryPaging: first.paging,

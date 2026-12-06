@@ -1,0 +1,10 @@
+<tool_call>
+<function=edit_image>
+<parameter=image>
+img_1
+</parameter>
+<parameter=prompt>
+change the roof to blue
+</parameter>
+</function>
+</tool_call>

@@ -7,6 +7,7 @@ mod asset_scope;
 mod authenticode;
 mod blueprints;
 mod catalog_license;
+mod chat;
 mod comfy;
 mod command_guard;
 mod commands;

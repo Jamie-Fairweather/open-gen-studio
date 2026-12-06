@@ -1,0 +1,10 @@
+<tool_call>
+<function=generate_image>
+<parameter=prompt>
+a fox in the snow
+</parameter>
+<parameter=count>
+2
+</parameter>
+</function>
+</tool_call>

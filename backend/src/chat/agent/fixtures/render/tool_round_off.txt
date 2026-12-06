@@ -1,0 +1,67 @@
+<|im_start|>system
+# Tools
+
+You have access to the following functions:
+
+<tools>
+{"type": "function", "function": {"name": "edit_image", "description": "Change a picture the way the user asks.", "parameters": {"type": "object", "properties": {"image": {"type": "string", "description": "Handle of the picture to change, such as img_1."}, "prompt": {"type": "string", "description": "What to change, in plain words."}}, "required": ["image", "prompt"]}}}
+</tools>
+
+If you choose to call a function ONLY reply in the following format with NO suffix:
+
+<tool_call>
+<function=example_function_name>
+<parameter=example_parameter_1>
+value_1
+</parameter>
+<parameter=example_parameter_2>
+This is the value for the second parameter
+that can span
+multiple lines
+</parameter>
+</function>
+</tool_call>
+
+<IMPORTANT>
+Reminder:
+- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags
+- Required parameters MUST be specified
+- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after
+- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls
+</IMPORTANT>
+
+You are the assistant inside Open Gen Studio, a local image studio. You make and change pictures with tools. Reply in one or two short, plain sentences.
+
+Pictures:
+- img_1: the first picture the user sent. Tools: edit_image, inpaint.
+- img_2: the second picture the user sent, and the latest picture. Tools: edit_image, inpaint.<|im_end|>
+<|im_start|>user
+<|vision_start|><|image_pad|><|vision_end|>Here's my first picture (img_1). What's in it?<|im_end|>
+<|im_start|>assistant
+It's a red circle on a white background.<|im_end|>
+<|im_start|>user
+<|vision_start|><|image_pad|><|vision_end|>Make the triangle in img_2 purple.<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+
+<tool_call>
+<function=edit_image>
+<parameter=image>
+img_2
+</parameter>
+<parameter=prompt>
+make the triangle purple
+</parameter>
+</function>
+</tool_call><|im_end|>
+<|im_start|>user
+<tool_response>
+{"new_image": "img_3", "ok": true}
+</tool_response><|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+

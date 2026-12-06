@@ -25,7 +25,7 @@ use uuid::Uuid;
 /// Wait for a text prompt over `socket` (or `/history` without one), handing each token
 /// count to `on_progress`. On any failure (no progress, error, cancel) take it off ComfyUI,
 /// so it does not keep the GPU and leave the next job stuck at 0%.
-fn wait_for_text_or_cancel(
+pub(crate) fn wait_for_text_or_cancel(
     socket: Option<generate::ComfySocket>,
     port: u16,
     prompt_id: &str,
@@ -75,7 +75,7 @@ fn model_text(
 /// How long a run may go with no sign that ComfyUI is working on it before it is stopped,
 /// as for image jobs. A healthy run reports a token many times a second, so a long answer
 /// (thinking on a slow GPU) is never cut off by a fixed deadline.
-const TEXT_IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+pub(crate) const TEXT_IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 /// Opening and closing tags of the model's reasoning.
 const THINK_OPEN: &str = "<think>";
@@ -85,7 +85,7 @@ const THINK_CLOSE: &str = "</think>";
 /// everything before a `</think>` that has no opening tag (the chat template can open the
 /// block itself) and everything after an opening tag that never closes (the answer ran
 /// out of room while still thinking).
-fn strip_thinking(text: &str) -> String {
+pub(crate) fn strip_thinking(text: &str) -> String {
     let mut rest = text;
     if let Some(close) = rest.find(THINK_CLOSE) {
         if !rest[..close].contains(THINK_OPEN) {

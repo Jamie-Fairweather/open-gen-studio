@@ -20,7 +20,7 @@ mod worker;
 
 pub use crate::db::JobKind;
 pub use control::{
-    cancel, clear, emit_history_changed, enqueue, pause, pause_running, reorder,
+    cancel, clear, emit_history_changed, enqueue, enqueue_next, pause, pause_running, reorder,
     restore_on_startup, resume, snapshot,
 };
 pub use lane::{
@@ -28,5 +28,5 @@ pub use lane::{
     LaneHold,
 };
 pub use runner::on_job_thread;
-pub use summary::{history_summary, label_for_job_cached, upscale_label};
+pub use summary::{history_summary, job_chat_ref, label_for_job_cached, upscale_label};
 pub use worker::start_worker;

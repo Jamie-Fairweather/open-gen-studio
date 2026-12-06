@@ -9,7 +9,7 @@
 
 use super::lane::{global, CancelToken, Lane};
 use super::queue::{display_order, moved_queue, restore_plan};
-use super::summary::{generate_batch, label_for_job_cached, summarize_params};
+use super::summary::{generate_batch, job_chat_ref, label_for_job_cached, summarize_params};
 use crate::comfy;
 use crate::commands::AppState;
 use crate::db::JobKind;
@@ -70,10 +70,36 @@ pub fn enqueue(
     params_json: &str,
     label: String,
 ) -> Result<Job, String> {
+    enqueue_at(app, label, |db| db.create_job(kind, params_json))
+}
+
+/// Queue a new job first in line: right after the job holding the lane (running or paused),
+/// ahead of every waiting job, and wake the worker. Chat's steps go here, so a turn never
+/// waits behind an Image-mode batch; the batch carries on afterwards. Each call goes first,
+/// so a caller queuing several jobs that must keep their order queues them last to first.
+///
+/// # Errors
+/// While the data folder moves, when ComfyUI can't run jobs, or on a DB error.
+pub fn enqueue_next(
+    app: &AppHandle,
+    kind: JobKind,
+    params_json: &str,
+    label: String,
+) -> Result<Job, String> {
+    enqueue_at(app, label, |db| db.create_job_next(kind, params_json))
+}
+
+/// The body of [`enqueue`] and [`enqueue_next`]: `create` inserts the job's row, under the DB
+/// lock, once the queue can take jobs.
+fn enqueue_at(
+    app: &AppHandle,
+    label: String,
+    create: impl FnOnce(&Db) -> Result<Job, String>,
+) -> Result<Job, String> {
     relocating::ensure_not_relocating()?;
     let state = app.state::<AppState>();
     installed_runtime(&state.db)?;
-    let job = lock_db(&state.db)?.create_job(kind, params_json)?;
+    let job = create(&*lock_db(&state.db)?)?;
     labels().insert(job.id.clone(), label);
     let _ = JobUpdated(job.clone()).emit(app);
     emit_snapshot(app);
@@ -227,10 +253,8 @@ fn announce_stopping(app: &AppHandle, job: &Job, request: JobStopRequest) {
 fn signal_stopping(app: &AppHandle, job: &Job, request: JobStopRequest) {
     interrupt_comfy(&app.state::<AppState>());
     let progress = match request {
-        JobStopRequest::Pause => JobProgress::new(&job.id, job.kind, JobStage::Pausing, "Pausing…"),
-        JobStopRequest::Cancel => {
-            JobProgress::new(&job.id, job.kind, JobStage::Cancelling, "Cancelling…")
-        }
+        JobStopRequest::Pause => JobProgress::new(job, JobStage::Pausing, "Pausing…"),
+        JobStopRequest::Cancel => JobProgress::new(job, JobStage::Cancelling, "Cancelling…"),
     };
     let _ = progress.emit(app);
 }
@@ -252,7 +276,7 @@ pub fn cancel(app: &AppHandle, id: &str) -> Result<Job, String> {
         StopOutcome::Moved(job) => {
             let _ = JobUpdated(job.clone()).emit(app);
             emit_history_changed(app);
-            let _ = JobProgress::new(id, job.kind, JobStage::Cancelled, "Cancelled").emit(app);
+            let _ = JobProgress::new(&job, JobStage::Cancelled, "Cancelled").emit(app);
             emit_snapshot(app);
             // A cancelled paused job no longer holds the lane.
             global().wake();
@@ -347,7 +371,7 @@ pub fn clear(app: &AppHandle, waiting_only: bool) -> Result<JobQueueSnapshot, St
     let (asked, cancelled) = clear_in(global(), &state.db, waiting_only)?;
     for job in &cancelled {
         let _ = JobUpdated(job.clone()).emit(app);
-        let _ = JobProgress::new(&job.id, job.kind, JobStage::Cancelled, "Cancelled").emit(app);
+        let _ = JobProgress::new(job, JobStage::Cancelled, "Cancelled").emit(app);
     }
     if !cancelled.is_empty() {
         emit_history_changed(app);
@@ -388,25 +412,32 @@ pub fn snapshot(app: &AppHandle) -> Result<JobQueueSnapshot, String> {
                 .entry(job.id.clone())
                 .or_insert_with(|| label_for_job_cached(app, &job, &mut blueprint_names))
                 .clone();
-            let (prompt, meta) = summarize_params(job.kind, &job.params_json);
-            let batch = generate_batch(job.kind, &job.params_json);
             let stopping = match job.status {
                 JobStatus::Running => global().stop_request(&job.id),
                 _ => None,
             };
-            JobQueueItem {
-                job_id: job.id,
-                kind: job.kind,
-                label,
-                status: job.status,
-                stopping,
-                prompt,
-                meta,
-                batch,
-            }
+            queue_item(job, label, stopping)
         })
         .collect();
     Ok(JobQueueSnapshot { seq, items })
+}
+
+/// The queue's entry for active job `job`, named `label` on its chip.
+fn queue_item(job: Job, label: String, stopping: Option<JobStopRequest>) -> JobQueueItem {
+    let (prompt, meta) = summarize_params(job.kind, &job.params_json);
+    let batch = generate_batch(job.kind, &job.params_json);
+    let chat = job_chat_ref(&job);
+    JobQueueItem {
+        job_id: job.id,
+        kind: job.kind,
+        label,
+        status: job.status,
+        stopping,
+        prompt,
+        meta,
+        batch,
+        chat,
+    }
 }
 
 /// Send the current queue on `jobs://queue`.
@@ -787,6 +818,107 @@ mod tests {
             vec![ids[1].clone()]
         );
         assert_eq!(shared_status(db, &ids[0]), JobStatus::Paused);
+    }
+
+    fn shown(db: &Db) -> Vec<String> {
+        display_order(db.list_active_jobs().unwrap())
+            .into_iter()
+            .map(|j| j.id)
+            .collect()
+    }
+
+    #[test]
+    fn a_job_queued_next_lands_ahead_of_waiting_jobs_but_behind_the_running_one() {
+        let lane = Lane::new();
+        let (t, ids) = shared_db_with(&[JobKind::Generate, JobKind::Generate, JobKind::Generate]);
+        let db = &t.db;
+        let (running, token) = lane.take_next(db).unwrap();
+        assert_eq!(running.id, ids[0]);
+
+        let next = db
+            .lock()
+            .unwrap()
+            .create_job_next(JobKind::Upscale, "{}")
+            .unwrap();
+        assert_eq!(next.status, JobStatus::Queued);
+        assert_eq!(
+            shown(&db.lock().unwrap()),
+            [
+                running.id.clone(),
+                next.id.clone(),
+                ids[1].clone(),
+                ids[2].clone()
+            ]
+        );
+        // The running job keeps the lane: nothing else starts until it ends.
+        assert!(lane.take_next(db).is_none());
+        assert_eq!(shared_status(db, &running.id), JobStatus::Running);
+
+        worker_records(&lane, db, &running.id, &token, Ok(()));
+        let (taken, token) = lane.take_next(db).unwrap();
+        assert_eq!(taken.id, next.id);
+        worker_records(&lane, db, &taken.id, &token, Ok(()));
+        // The batch carries on afterwards, in its own order.
+        assert_eq!(lane.take_next(db).unwrap().0.id, ids[1]);
+    }
+
+    #[test]
+    fn a_paused_job_keeps_its_place_in_the_lane_when_a_job_is_queued_next() {
+        let t = temp_db();
+        let paused = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
+        let waiting = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
+        walk(&t.db, &paused, &[JobStatus::Running, JobStatus::Paused]);
+
+        let next = t.db.create_job_next(JobKind::Generate, "{}").unwrap().id;
+        assert_eq!(
+            shown(&t.db),
+            [paused.clone(), next.clone(), waiting.clone()]
+        );
+        assert!(
+            t.db.start_next_job().unwrap().is_none(),
+            "the paused job still holds the lane"
+        );
+        assert_eq!(status(&t.db, &paused), JobStatus::Paused);
+
+        // Resume takes the paused job first, then the job queued next, then the rest.
+        t.db.requeue_at_front(&paused).unwrap();
+        for id in [&paused, &next, &waiting] {
+            assert_eq!(&t.db.start_next_job().unwrap().unwrap().id, id);
+            walk(&t.db, id, &[JobStatus::Completed]);
+        }
+    }
+
+    #[test]
+    fn a_queue_item_carries_the_chat_message_of_a_chat_job_only() {
+        let t = temp_db();
+        let chat = t
+            .db
+            .create_job_next(
+                JobKind::RemoveBackground,
+                r#"{"sourceId":"g1","sourcePath":"a.png","chat":{"threadId":"t1","messageId":"m1"}}"#,
+            )
+            .unwrap();
+        let image =
+            t.db.create_job(
+                JobKind::RemoveBackground,
+                r#"{"sourceId":"g1","sourcePath":"a.png"}"#,
+            )
+            .unwrap();
+        let item = queue_item(chat, "Remove background".into(), None);
+        assert_eq!(
+            item.chat,
+            Some(crate::ipc::ChatJobRef {
+                thread_id: "t1".into(),
+                message_id: "m1".into(),
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(&item).unwrap()["chat"]["messageId"],
+            "m1"
+        );
+        let item = queue_item(image, "Remove background".into(), None);
+        assert_eq!(item.chat, None);
+        assert_eq!(item.label, "Remove background");
     }
 
     #[test]

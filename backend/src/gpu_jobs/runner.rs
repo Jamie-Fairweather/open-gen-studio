@@ -181,9 +181,7 @@ fn dispatch(app: &AppHandle, job: &Job, cancel: &CancelToken) -> Result<JobOutpu
                 &state.processes,
                 cancel,
                 job,
-                &params.blueprint_id,
-                params.values.0,
-                params.batch.as_ref(),
+                &params,
                 &runtime,
             )
             .map(JobOutput::Images)
@@ -282,7 +280,7 @@ fn finish(app: &AppHandle, job: &Job, ending: Ending<JobOutput>) {
     let progress = match ending {
         Ending::Completed(JobOutput::Images(output)) => {
             log::info!("job {} saved {} image(s)", job.id, output.items.len());
-            JobProgress::new(&job.id, job.kind, JobStage::Done, output.message)
+            JobProgress::new(job, JobStage::Done, output.message)
         }
         Ending::Completed(JobOutput::Prompt(output)) => {
             // Keep the result on the job so History can show the prompt after a restart. The
@@ -290,23 +288,23 @@ fn finish(app: &AppHandle, job: &Job, ending: Ending<JobOutput>) {
             if let Some(job) = save_prompt_result(&state.db, &updated, &output.result) {
                 updated = job;
             }
-            prompt_done(&job.id, job.kind, output)
+            prompt_done(job, output)
         }
         Ending::Completed(JobOutput::Mask(outcome)) => JobProgress {
             mask_path: outcome.mask_path,
-            ..JobProgress::new(&job.id, job.kind, JobStage::Done, outcome.message)
+            ..JobProgress::new(job, JobStage::Done, outcome.message)
         },
         Ending::Failed(err) => {
             log::error!("{} job {} failed: {err}", job.kind.as_str(), job.id);
-            JobProgress::new(&job.id, job.kind, JobStage::Error, err)
+            JobProgress::new(job, JobStage::Error, err)
         }
         Ending::Paused => {
             // Parked, not finished: History does not change.
             let _ = JobUpdated(updated).emit(app);
-            let _ = JobProgress::new(&job.id, job.kind, JobStage::Paused, "Paused").emit(app);
+            let _ = JobProgress::new(job, JobStage::Paused, "Paused").emit(app);
             return;
         }
-        Ending::Cancelled => JobProgress::new(&job.id, job.kind, JobStage::Cancelled, "Cancelled"),
+        Ending::Cancelled => JobProgress::new(job, JobStage::Cancelled, "Cancelled"),
     };
     let _ = progress.emit(app);
     let _ = JobUpdated(updated).emit(app);
@@ -315,7 +313,7 @@ fn finish(app: &AppHandle, job: &Job, ending: Ending<JobOutput>) {
 
 /// The "done" event of a Prompt Tools job: its prompt, its result, and the reasoning (the
 /// only place the reasoning goes).
-fn prompt_done(job_id: &str, kind: JobKind, output: PromptToolsOutput) -> JobProgress {
+fn prompt_done(job: &Job, output: PromptToolsOutput) -> JobProgress {
     let PromptToolsOutput { result, reasoning } = output;
     let message = if result.format == "enhance" {
         "Enhanced prompt ready"
@@ -326,7 +324,7 @@ fn prompt_done(job_id: &str, kind: JobKind, output: PromptToolsOutput) -> JobPro
         text: Some(result.prompt.clone()),
         result: Some(result),
         reasoning,
-        ..JobProgress::new(job_id, kind, JobStage::Done, message)
+        ..JobProgress::new(job, JobStage::Done, message)
     }
 }
 
@@ -496,7 +494,7 @@ mod tests {
         assert!(saved.params_json.contains("A red fox in snow."));
         assert!(!saved.params_json.contains("The user wants a fox."));
 
-        let done = prompt_done(&job.id, job.kind, output);
+        let done = prompt_done(&job, output);
         assert_eq!(done.stage, JobStage::Done);
         assert_eq!(done.message, "Enhanced prompt ready");
         assert_eq!(done.text.as_deref(), Some("A red fox in snow."));

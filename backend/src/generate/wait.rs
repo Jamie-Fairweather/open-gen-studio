@@ -356,7 +356,7 @@ impl PromptWatch for ImageWatch<'_> {
         let _ = JobProgress {
             step: Some(value as u32),
             max: Some(max as u32),
-            ..JobProgress::new(&self.job.id, self.job.kind, JobStage::Step, message)
+            ..JobProgress::new(self.job, JobStage::Step, message)
         }
         .emit(self.app);
     }
@@ -370,7 +370,7 @@ impl PromptWatch for ImageWatch<'_> {
             self.preview_slot ^= 1;
             let _ = JobProgress {
                 preview_path: Some(path.display().to_string()),
-                ..JobProgress::new(job_id, self.job.kind, JobStage::Preview, "Preview")
+                ..JobProgress::new(self.job, JobStage::Preview, "Preview")
             }
             .emit(self.app);
         }

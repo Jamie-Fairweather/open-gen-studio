@@ -6,8 +6,8 @@
 use super::{check_before_queue, plan_batch};
 use crate::blueprints;
 use crate::db::Job;
-use crate::gpu_jobs::{self, JobKind};
-use crate::ipc::GenerateParams;
+use crate::gpu_jobs::JobKind;
+use crate::ipc::{ChatJobRef, GenerateParams};
 use serde_json::Value;
 use std::collections::HashMap;
 use tauri::AppHandle;
@@ -24,6 +24,13 @@ pub struct QueueGenerate {
     /// Expand wildcards like `{red|blue}` in the prompt and negative prompt, one pick per job.
     /// Off, the prompts run as written.
     pub wildcards: bool,
+    /// The chat message whose turn queues the jobs. Set, every job carries it (its events
+    /// and its pictures say so) and the jobs go next in line, ahead of waiting Image-mode
+    /// work, in batch order. `None` for Image mode: the jobs go to the back.
+    pub chat: Option<ChatJobRef>,
+    /// The user's own words, when Chat's agent rewrote them into the prompt. Kept only with
+    /// `chat`.
+    pub instruction: Option<String>,
 }
 
 /// Queue `req.count` generate jobs, each with its own seed (random for a random seed, else the
@@ -55,8 +62,9 @@ pub(crate) trait QueueHost {
     fn blueprint(&self, blueprint_id: &str) -> Result<QueueBlueprint, String>;
     /// Refuse a job that would fail once its turn came (see [`check_before_queue`]).
     fn check(&self, blueprint_id: &str, values: &HashMap<String, Value>) -> Result<(), String>;
-    /// Put one generate job on the queue.
-    fn enqueue(&self, params_json: &str, label: String) -> Result<Job, String>;
+    /// Put one generate job on the queue: at the back, or with `next`, first in line
+    /// ([`crate::gpu_jobs::enqueue_next`]).
+    fn enqueue(&self, params_json: &str, label: String, next: bool) -> Result<Job, String>;
 }
 
 impl QueueHost for AppHandle {
@@ -73,8 +81,8 @@ impl QueueHost for AppHandle {
         check_before_queue(self, blueprint_id, values)
     }
 
-    fn enqueue(&self, params_json: &str, label: String) -> Result<Job, String> {
-        gpu_jobs::enqueue(self, JobKind::Generate, params_json, label)
+    fn enqueue(&self, params_json: &str, label: String, next: bool) -> Result<Job, String> {
+        super::enqueue_job(self, JobKind::Generate, params_json, label, next)
     }
 }
 
@@ -105,17 +113,36 @@ pub(crate) fn queue_generate_on(
     } else {
         blueprint.name
     };
-    jobs.into_iter()
+    let next = req.chat.is_some();
+    let instruction = req.instruction.filter(|_| next);
+    let params: Vec<String> = jobs
+        .into_iter()
         .map(|job| {
-            let params = GenerateParams {
+            GenerateParams {
                 blueprint_id: req.blueprint_id.clone(),
                 values: job.values.into(),
                 batch: job.batch,
+                chat: req.chat.clone(),
+                instruction: instruction.clone(),
             }
-            .to_json();
-            host.enqueue(&params, label.clone())
+            .to_json()
         })
-        .collect()
+        .collect();
+    if !next {
+        return params
+            .iter()
+            .map(|params| host.enqueue(params, label.clone(), false))
+            .collect();
+    }
+    // Each job queued next goes ahead of the one before it, so queue the batch last to first
+    // to keep it in batch order.
+    let mut queued = params
+        .iter()
+        .rev()
+        .map(|params| host.enqueue(params, label.clone(), true))
+        .collect::<Result<Vec<Job>, String>>()?;
+    queued.reverse();
+    Ok(queued)
 }
 
 #[cfg(test)]
@@ -161,11 +188,13 @@ pub(crate) mod tests {
             }
         }
 
-        fn enqueue(&self, params_json: &str, _: String) -> Result<Job, String> {
-            self.db
-                .lock()
-                .unwrap()
-                .create_job(JobKind::Generate, params_json)
+        fn enqueue(&self, params_json: &str, _: String, next: bool) -> Result<Job, String> {
+            let db = self.db.lock().unwrap();
+            if next {
+                db.create_job_next(JobKind::Generate, params_json)
+            } else {
+                db.create_job(JobKind::Generate, params_json)
+            }
         }
     }
 
@@ -202,6 +231,8 @@ pub(crate) mod tests {
             values,
             count,
             wildcards,
+            chat: None,
+            instruction: None,
         }
     }
 
@@ -234,6 +265,79 @@ pub(crate) mod tests {
         assert_eq!(queued_prompts(&t.db).len(), 4);
         // Only the row that was there before: nothing added, nothing moved or removed.
         assert_eq!(library(&t.db), vec!["kept"]);
+    }
+
+    #[test]
+    fn a_chat_generate_goes_next_in_line_in_batch_order_and_carries_its_marker() {
+        let t = empty_db();
+        let host = TestHost::new(&t.db);
+        let image = queue_generate_on(&host, request("a cat", 2, false)).unwrap();
+        let chat = ChatJobRef {
+            thread_id: "t1".into(),
+            message_id: "m1".into(),
+        };
+        let queued = queue_generate_on(
+            &host,
+            QueueGenerate {
+                chat: Some(chat.clone()),
+                instruction: Some("three foxes".into()),
+                ..request("a fox", 3, false)
+            },
+        )
+        .unwrap();
+        // Returned in batch order...
+        let batch_index = |job: &Job| {
+            GenerateParams::parse(&job.params_json)
+                .unwrap()
+                .batch
+                .unwrap()
+                .index
+        };
+        assert_eq!(
+            queued.iter().map(batch_index).collect::<Vec<_>>(),
+            [0, 1, 2]
+        );
+        // ...and queued that way, ahead of the Image-mode jobs that were waiting.
+        let order: Vec<String> =
+            t.db.lock()
+                .unwrap()
+                .list_active_jobs()
+                .unwrap()
+                .into_iter()
+                .map(|job| job.id)
+                .collect();
+        let expected: Vec<String> = queued.iter().chain(&image).map(|j| j.id.clone()).collect();
+        assert_eq!(order, expected);
+        for job in &queued {
+            let params = GenerateParams::parse(&job.params_json).unwrap();
+            assert_eq!(params.chat.as_ref(), Some(&chat));
+            assert_eq!(params.instruction.as_deref(), Some("three foxes"));
+        }
+        for job in &image {
+            let params = GenerateParams::parse(&job.params_json).unwrap();
+            assert_eq!(params.chat, None);
+            assert_eq!(params.instruction, None);
+        }
+
+        // Words with no chat marker are dropped, and the job goes to the back.
+        let unmarked = queue_generate_on(
+            &host,
+            QueueGenerate {
+                instruction: Some("ignored".into()),
+                ..request("a dog", 1, false)
+            },
+        )
+        .unwrap();
+        let params = GenerateParams::parse(&unmarked[0].params_json).unwrap();
+        assert_eq!(params.instruction, None);
+        let last =
+            t.db.lock()
+                .unwrap()
+                .list_active_jobs()
+                .unwrap()
+                .pop()
+                .unwrap();
+        assert_eq!(last.id, unmarked[0].id);
     }
 
     #[test]

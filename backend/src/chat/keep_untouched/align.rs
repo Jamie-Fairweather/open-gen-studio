@@ -96,7 +96,7 @@ pub(super) struct Alignment {
 /// Runs the alignment check on the blurred Lab analysis copies of the original and the edit.
 ///
 /// It tries every shift up to ±`align_px` (in steps of 2, then ±1 around the best) and zooms
-/// of up to ±2%, and keeps the one with the lowest median difference score. When even that
+/// of up to ±2.5%, and keeps the one with the lowest median difference score. When even that
 /// one is above `align_max`, the edit either moved further or changed over most of the
 /// picture; a coarse search over shifts up to a fifth of each side and zooms up to ±10% tells
 /// the two apart. Only a candidate outside the local window that brings the score under

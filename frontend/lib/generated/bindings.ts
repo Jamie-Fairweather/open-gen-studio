@@ -405,7 +405,8 @@ export const commands = {
    *  Queue a failed or cancelled generate or upscale job again, as a new job with the same
    *  params (a generate keeps its seed, so it makes the same image). The old job stays in
    *  History. Runs the same checks as a new job, so a Blueprint or model that is gone fails
-   *  here, not once the job's turn comes.
+   *  here, not once the job's turn comes. A job Chat queued comes back as an ordinary Image
+   *  job, without its chat marker or the user's words.
    */
   retryJob: (id: string) => __TAURI_INVOKE<Job>("retry_job", { id }),
   /**  Cancel a queued, running or paused GPU job. A finished job is returned unchanged. */
@@ -1898,6 +1899,16 @@ export type GenerateParams = {
   values?: any
   /**  Set when this job is one image of a batch (one Generate with a batch count above 1). */
   batch?: GenerateBatch | null
+  /**
+   *  The chat message whose turn queued this job; `None` for a job from the Image screens.
+   *  Its events and its saved pictures carry it too.
+   */
+  chat?: ChatJobRef | null
+  /**
+   *  The user's own words, when Chat's agent rewrote them into this job's prompt. Set
+   *  only with `chat`.
+   */
+  instruction?: string | null
 }
 
 export type GpuAdapter = {
@@ -2193,6 +2204,11 @@ export type JobProgress = {
    *  job, so History and a restart don't have it.
    */
   reasoning?: string | null
+  /**
+   *  The chat message whose turn queued the job, from its params. `None` for a job the
+   *  Image screens queued. The screens route a marked event to the chat, never to Image.
+   */
+  chat?: ChatJobRef | null
 }
 
 /**  One entry in the serial ComfyUI work queue (`jobs://queue`). */
@@ -2216,6 +2232,8 @@ export type JobQueueItem = {
   meta: string | null
   /**  The batch a generate job belongs to, when it was queued with a batch count above 1. */
   batch: GenerateBatch | null
+  /**  The chat message whose turn queued the job; `None` for a job from the Image screens. */
+  chat?: ChatJobRef | null
 }
 
 /**
@@ -2728,6 +2746,16 @@ export type RemoveBackgroundParams = {
   sourcePath: string
   /**  The image's prompt when the job was queued, for the queue and History. */
   prompt?: string
+  /**
+   *  The chat message whose turn queued this job; `None` for a job from the Image screens.
+   *  Its events and its saved pictures carry it too.
+   */
+  chat?: ChatJobRef | null
+  /**
+   *  The user's own words, when Chat's agent rewrote them into this job's prompt. Set
+   *  only with `chat`.
+   */
+  instruction?: string | null
 }
 
 export type ResolvedModelUrl = {
@@ -2973,6 +3001,16 @@ export type SelectMaskParams = {
   imagePath: string
   /**  What to select, trimmed (`recipe::segment::select_query`). */
   query: string
+  /**
+   *  The chat message whose turn queued this job; `None` for a job from the Image screens.
+   *  Its events and its saved pictures carry it too.
+   */
+  chat?: ChatJobRef | null
+  /**
+   *  The user's own words, when Chat's agent rewrote them into this job's prompt. Set
+   *  only with `chat`.
+   */
+  instruction?: string | null
 }
 
 export type SetDataDirResult = {

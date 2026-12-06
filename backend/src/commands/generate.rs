@@ -48,6 +48,8 @@ fn queue_and_record(
         values,
         count,
         wildcards: true,
+        chat: None,
+        instruction: None,
     })?;
     let recorded = db
         .lock()
@@ -73,7 +75,8 @@ fn text_value(values: &crate::JsonMap, key: &str) -> String {
 /// Queue a failed or cancelled generate or upscale job again, as a new job with the same
 /// params (a generate keeps its seed, so it makes the same image). The old job stays in
 /// History. Runs the same checks as a new job, so a Blueprint or model that is gone fails
-/// here, not once the job's turn comes.
+/// here, not once the job's turn comes. A job Chat queued comes back as an ordinary Image
+/// job, without its chat marker or the user's words.
 #[tauri::command]
 #[specta::specta]
 pub async fn retry_job(app: AppHandle, id: String) -> Result<Job, String> {
@@ -93,6 +96,8 @@ pub async fn retry_job(app: AppHandle, id: String) -> Result<Job, String> {
                     values: params.values,
                     count: 1,
                     wildcards: true,
+                    chat: params.chat,
+                    instruction: params.instruction,
                 },
             )?
             .pop()
@@ -117,7 +122,9 @@ enum Retry {
 }
 
 /// The params to queue `job` again with: only a failed or cancelled image job (generate,
-/// upscale or Remove background) can be retried.
+/// upscale or Remove background) can be retried. The retry is an ordinary Image job, so the
+/// chat marker and the user's words are dropped: a retried picture never wakes up a turn
+/// that already ended.
 fn retry_params(job: &Job) -> Result<Retry, String> {
     let parse: fn(&str) -> Result<Retry, String> = match job.kind {
         JobKind::Generate => |p| GenerateParams::parse(p).map(Retry::Generate),
@@ -134,7 +141,30 @@ fn retry_params(job: &Job) -> Result<Retry, String> {
     if !matches!(job.status, JobStatus::Failed | JobStatus::Cancelled) {
         return Err("Only a failed or cancelled job can be retried.".into());
     }
-    parse(&job.params_json)
+    parse(&job.params_json).map(Retry::without_chat)
+}
+
+impl Retry {
+    /// The params with everything that ties the job to a chat turn dropped.
+    fn without_chat(self) -> Self {
+        match self {
+            Self::Generate(params) => Self::Generate(GenerateParams {
+                chat: None,
+                instruction: None,
+                ..params
+            }),
+            Self::Upscale(params) => Self::Upscale(UpscaleImageParams {
+                chat: None,
+                instruction: None,
+                ..params
+            }),
+            Self::RemoveBackground(params) => Self::RemoveBackground(RemoveBackgroundParams {
+                chat: None,
+                instruction: None,
+                ..params
+            }),
+        }
+    }
 }
 
 /// Cancel a queued, running or paused GPU job. A finished job is returned unchanged.
@@ -288,6 +318,43 @@ mod tests {
         // Select by name hands its mask to the editor: nothing to retry from History.
         let select = r#"{"imagePath":"a.png","query":"the dog"}"#;
         assert!(retry_params(&job(JobKind::SelectMask, JobStatus::Failed, select)).is_err());
+    }
+
+    #[test]
+    fn a_retried_chat_picture_job_is_an_ordinary_image_job() {
+        const CHAT: &str =
+            r#""chat":{"threadId":"t1","messageId":"m1"},"instruction":"make it red""#;
+        let generate =
+            format!(r#"{{"blueprintId":"b","values":{{"prompt":"a red fox","seed":42}},{CHAT}}}"#);
+        let Retry::Generate(params) =
+            retry_params(&job(JobKind::Generate, JobStatus::Failed, &generate)).unwrap()
+        else {
+            panic!("a generate is retried as a generate");
+        };
+        assert_eq!(params.chat, None);
+        assert_eq!(params.instruction, None);
+        // Everything else is kept, so the retry makes the same picture.
+        assert_eq!(params.values.0["prompt"], "a red fox");
+        assert_eq!(params.values.0["seed"], 42);
+
+        let upscale = format!(
+            r#"{{"sourceId":"g1","sourcePath":"a.png","upscale":{{"modelId":"x"}},{CHAT}}}"#
+        );
+        let Retry::Upscale(params) =
+            retry_params(&job(JobKind::Upscale, JobStatus::Cancelled, &upscale)).unwrap()
+        else {
+            panic!("an upscale is retried as an upscale");
+        };
+        assert_eq!((params.chat, params.instruction), (None, None));
+        assert_eq!(params.source_id, "g1");
+
+        let cutout = format!(r#"{{"sourceId":"g1","sourcePath":"a.png",{CHAT}}}"#);
+        let Retry::RemoveBackground(params) =
+            retry_params(&job(JobKind::RemoveBackground, JobStatus::Failed, &cutout)).unwrap()
+        else {
+            panic!("a Remove background is retried as one");
+        };
+        assert_eq!((params.chat, params.instruction), (None, None));
     }
 
     #[test]

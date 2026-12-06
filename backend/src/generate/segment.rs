@@ -16,13 +16,13 @@ use super::gallery::ensure_under_gallery;
 use super::img2img::input_image_in;
 use super::run::{run_workflow, save_run_images, JobRun};
 use super::upscale::SourceRecord;
-use super::GenerateOutput;
+use super::{enqueue_job, GenerateOutput};
 use crate::comfy::ProcessState;
 use crate::commands::AppState;
 use crate::db::{Db, GalleryItem, Job, JobKind, RuntimeInstall};
-use crate::gpu_jobs::{self, CancelToken};
+use crate::gpu_jobs::CancelToken;
 use crate::ipc::{
-    GalleryMetadata, RemoveBackgroundParams, SelectMaskParams, GALLERY_METADATA_VERSION,
+    ChatJobRef, GalleryMetadata, RemoveBackgroundParams, SelectMaskParams, GALLERY_METADATA_VERSION,
 };
 use crate::media::MediaCategory;
 use crate::model_assets::InstalledModels;
@@ -116,18 +116,50 @@ fn not_found(query: &str) -> String {
 /// # Errors
 /// What is wrong, in plain words.
 pub fn queue_select_mask(app: &AppHandle, image_path: &str, query: &str) -> Result<Job, String> {
+    queue_select_mask_as(app, image_path, query, None, None)
+}
+
+/// [`queue_select_mask`] for a turn of Chat: the job carries the chat message `chat` and the
+/// user's own words (`instruction`), which its events carry, and goes next in line ahead of
+/// waiting Image-mode work.
+///
+/// # Errors
+/// What is wrong, in plain words.
+#[expect(dead_code, reason = "the chat tool host (#404) queues with a chat ref")]
+pub fn queue_select_mask_for_chat(
+    app: &AppHandle,
+    image_path: &str,
+    query: &str,
+    chat: ChatJobRef,
+    instruction: Option<String>,
+) -> Result<Job, String> {
+    queue_select_mask_as(app, image_path, query, Some(chat), instruction)
+}
+
+/// The body of [`queue_select_mask`] and [`queue_select_mask_for_chat`].
+fn queue_select_mask_as(
+    app: &AppHandle,
+    image_path: &str,
+    query: &str,
+    chat: Option<ChatJobRef>,
+    instruction: Option<String>,
+) -> Result<Job, String> {
     let query = select_query(query)?;
     select_image_file(app, image_path)?;
     check_model(app, SELECT_MASK_LABEL)?;
+    let for_chat = chat.is_some();
     let params = SelectMaskParams {
         image_path: image_path.to_string(),
         query,
+        instruction: instruction.filter(|_| for_chat),
+        chat,
     };
-    gpu_jobs::enqueue(
+    enqueue_job(
         app,
         JobKind::SelectMask,
         &params.to_json(),
         SELECT_MASK_LABEL.into(),
+        for_chat,
     )
 }
 
@@ -241,8 +273,15 @@ impl SourceRecord {
     }
 
     /// The cut-out image's record: the source's as it is (the same Blueprint, prompt and
-    /// settings made the picture), with a link back and `background_removed` set.
-    fn cutout_metadata(&self, source_id: &str, prompt_id: &str, filename: &str) -> GalleryMetadata {
+    /// settings made the picture), with a link back to `params.source_id` and
+    /// `background_removed` set. A job Chat queued also records its chat message and the
+    /// user's words; the source's own chat fields are never copied.
+    fn cutout_metadata(
+        &self,
+        params: &RemoveBackgroundParams,
+        prompt_id: &str,
+        filename: &str,
+    ) -> GalleryMetadata {
         GalleryMetadata {
             version: GALLERY_METADATA_VERSION,
             blueprint_id: self.blueprint_id.clone(),
@@ -260,13 +299,14 @@ impl SourceRecord {
             usdu_enabled: false,
             values: self.values.clone().into(),
             batch: None,
-            source_id: Some(source_id.to_string()),
+            source_id: Some(params.source_id.clone()),
             background_removed: true,
             model_sha256: self.model_sha256.clone(),
             instruction: None,
             keep_untouched: None,
             chat: None,
         }
+        .from_chat(params.chat.as_ref(), params.instruction.as_deref())
     }
 }
 
@@ -276,21 +316,51 @@ impl SourceRecord {
 /// # Errors
 /// What is wrong, in plain words.
 pub fn queue_remove_background(app: &AppHandle, source_id: &str) -> Result<Job, String> {
+    queue_remove_background_as(app, source_id, None, None)
+}
+
+/// [`queue_remove_background`] for a turn of Chat: the job carries the chat message `chat`
+/// and the user's own words (`instruction`), which its events and its picture record, and
+/// goes next in line ahead of waiting Image-mode work.
+///
+/// # Errors
+/// What is wrong, in plain words.
+#[expect(dead_code, reason = "the chat tool host (#404) queues with a chat ref")]
+pub fn queue_remove_background_for_chat(
+    app: &AppHandle,
+    source_id: &str,
+    chat: ChatJobRef,
+    instruction: Option<String>,
+) -> Result<Job, String> {
+    queue_remove_background_as(app, source_id, Some(chat), instruction)
+}
+
+/// The body of [`queue_remove_background`] and [`queue_remove_background_for_chat`].
+fn queue_remove_background_as(
+    app: &AppHandle,
+    source_id: &str,
+    chat: Option<ChatJobRef>,
+    instruction: Option<String>,
+) -> Result<Job, String> {
     let state = app.state::<AppState>();
     let (item, _path) = load_source(&state.db, app, source_id)?;
     let source = SourceRecord::of(&item);
     check_category(&source)?;
     check_model(app, REMOVE_BACKGROUND_LABEL)?;
+    let for_chat = chat.is_some();
     let params = RemoveBackgroundParams {
         source_id: item.id,
         source_path: item.path,
         prompt: source.prompt,
+        instruction: instruction.filter(|_| for_chat),
+        chat,
     };
-    gpu_jobs::enqueue(
+    enqueue_job(
         app,
         JobKind::RemoveBackground,
         &params.to_json(),
         REMOVE_BACKGROUND_LABEL.into(),
+        for_chat,
     )
 }
 
@@ -343,7 +413,7 @@ pub fn run_remove_background(
     // The cut-out only removes pixels from a picture already in the gallery, so like an
     // Upscale it has no picture check of its own.
     save_run_images(&run, &comfy, &source.cutout_stem(), None, |image| {
-        source.cutout_metadata(&item.id, &comfy.prompt_id, &image.filename)
+        source.cutout_metadata(params, &comfy.prompt_id, &image.filename)
     })
 }
 
@@ -457,11 +527,22 @@ mod tests {
         }
     }
 
+    /// A Remove background job's params for gallery row `source_id`, from Image mode.
+    fn cutout_params(source_id: &str) -> RemoveBackgroundParams {
+        RemoveBackgroundParams {
+            source_id: source_id.into(),
+            source_path: "C:/gallery/a.png".into(),
+            prompt: "a fox".into(),
+            chat: None,
+            instruction: None,
+        }
+    }
+
     #[test]
     fn the_cutout_links_back_to_its_source_and_says_it_was_cut_out() {
         let source = SourceRecord::of(&row(MediaCategory::Image, RECORD));
         assert_eq!(source.cutout_stem(), "sdxl-base-cutout");
-        let meta = source.cutout_metadata("g1", "p2", "segment_j_00001_.png");
+        let meta = source.cutout_metadata(&cutout_params("g1"), "p2", "segment_j_00001_.png");
         assert_eq!(meta.source_id.as_deref(), Some("g1"));
         assert!(meta.background_removed);
         assert_eq!(meta.prompt_id, "p2");
@@ -481,7 +562,32 @@ mod tests {
         // A row with no record still cuts out.
         let bare = SourceRecord::of(&row(MediaCategory::Image, "{}"));
         assert_eq!(bare.cutout_stem(), "cutout");
-        assert_eq!(bare.cutout_metadata("g", "p", "f.png").runtime, "comfyui");
+        let meta = bare.cutout_metadata(&cutout_params("g"), "p", "f.png");
+        assert_eq!(meta.runtime, "comfyui");
+        // Not from a chat: no chat fields.
+        assert_eq!(meta.chat, None);
+        assert_eq!(meta.instruction, None);
+    }
+
+    #[test]
+    fn a_chat_cutout_records_its_chat_message_and_the_users_words() {
+        let source = SourceRecord::of(&row(MediaCategory::Image, RECORD));
+        let chat = ChatJobRef {
+            thread_id: "t1".into(),
+            message_id: "m1".into(),
+        };
+        let job = RemoveBackgroundParams {
+            chat: Some(chat.clone()),
+            instruction: Some("cut out the fox".into()),
+            ..cutout_params("g1")
+        };
+        let meta = source.cutout_metadata(&job, "p2", "f.png");
+        assert_eq!(meta.chat, Some(chat));
+        assert_eq!(meta.instruction.as_deref(), Some("cut out the fox"));
+        assert!(meta.background_removed);
+        let stored = serde_json::to_value(&meta).unwrap();
+        assert_eq!(stored["chat"]["messageId"], "m1");
+        assert_eq!(stored["instruction"], "cut out the fox");
     }
 
     #[test]
@@ -498,22 +604,31 @@ mod tests {
         let select = SelectMaskParams {
             image_path: "C:/lib/prompt-tools/upload_1.png".into(),
             query: "the dog".into(),
+            chat: Some(ChatJobRef {
+                thread_id: "t1".into(),
+                message_id: "m1".into(),
+            }),
+            instruction: Some("repaint the dog".into()),
         };
         let read = SelectMaskParams::parse(&select.to_json()).unwrap();
         assert_eq!(read.image_path, select.image_path);
         assert_eq!(read.query, select.query);
+        assert_eq!(read.chat, select.chat);
+        assert_eq!(read.instruction, select.instruction);
         let stored: serde_json::Value = serde_json::from_str(&select.to_json()).unwrap();
         // The upload sweep and the queue read `imagePath`.
         assert_eq!(stored["imagePath"], "C:/lib/prompt-tools/upload_1.png");
 
-        let cutout = RemoveBackgroundParams {
-            source_id: "g1".into(),
-            source_path: "C:/gallery/a.png".into(),
-            prompt: "a fox".into(),
-        };
+        let cutout = cutout_params("g1");
         let read = RemoveBackgroundParams::parse(&cutout.to_json()).unwrap();
         assert_eq!(read.source_id, "g1");
         assert_eq!(read.source_path, "C:/gallery/a.png");
+        assert_eq!(read.chat, None);
+        // Params stored before chat existed still read, with no chat marker.
+        let old = r#"{"sourceId":"g1","sourcePath":"a.png","prompt":"a fox"}"#;
+        assert_eq!(RemoveBackgroundParams::parse(old).unwrap().chat, None);
+        let old = r#"{"imagePath":"a.png","query":"the dog"}"#;
+        assert_eq!(SelectMaskParams::parse(old).unwrap().instruction, None);
         assert!(RemoveBackgroundParams::parse("{}").is_err());
         assert!(SelectMaskParams::parse(r#"{"imagePath":"a.png"}"#).is_err());
     }

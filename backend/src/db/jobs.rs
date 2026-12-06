@@ -322,6 +322,36 @@ impl Db {
         Ok(moved)
     }
 
+    /// Insert `queued` jobs first in line, ahead of every waiting job, in the order given and
+    /// in one transaction, so all of them are queued or none (Chat's steps:
+    /// `gpu_jobs::enqueue_next`; a chat batch: `gpu_jobs::enqueue_all_next`). The caller
+    /// holds the DB lock, which the worker takes jobs under, so no waiting job can start
+    /// between the inserts and the moves.
+    ///
+    /// The job holding the lane keeps it: only [`Self::start_next_job`] starts a queued job,
+    /// and it never starts one while a job is paused, which goes first again on Resume
+    /// ([`Self::requeue_at_front`]).
+    pub fn create_jobs_next(
+        &self,
+        kind: JobKind,
+        params_json: &[&str],
+    ) -> Result<Vec<Job>, String> {
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| e.to_string())?;
+        let jobs = params_json
+            .iter()
+            .map(|params| self.create_job(kind, params))
+            .collect::<Result<Vec<Job>, String>>()?;
+        // Each move goes ahead of the one before it, so move the last job first.
+        for job in jobs.iter().rev() {
+            self.move_job_to_front(&job.id)?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(jobs)
+    }
+
     /// Put `id` ahead of every other job in the queue (a resumed job goes first).
     pub fn move_job_to_front(&self, id: &str) -> Result<(), String> {
         self.conn
@@ -518,7 +548,7 @@ pub(crate) mod tests {
             crate::ipc::GenerateParams {
                 blueprint_id: "b".into(),
                 values: values.into(),
-                batch: None,
+                ..Default::default()
             }
             .to_json()
         };

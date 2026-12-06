@@ -7,7 +7,7 @@ use super::types::{PromptToolsModelInfo, PromptToolsModels};
 use crate::comfy::supervisor::StartReason;
 use crate::comfy::{self, ProcessState};
 use crate::commands::AppState;
-use crate::db::{Db, JobKind, RuntimeInstall};
+use crate::db::{Db, RuntimeInstall};
 use crate::generate;
 use crate::gpu;
 use crate::ipc::{JobProgress, JobStage};
@@ -26,7 +26,7 @@ const SETTING_ACTIVE_MODEL: &str = "prompt_tools_model";
 /// Report a tool run's step on `jobs://progress`, under its own job id, so the screens show
 /// it on the tool that started the job (not whichever tool happens to be busy).
 pub(crate) fn report_run(app: &AppHandle, job_id: &str, stage: JobStage, message: &str) {
-    let _ = JobProgress::new(job_id, JobKind::PromptTools, stage, message).emit(app);
+    let _ = JobProgress::prompt_tools(job_id, stage, message).emit(app);
 }
 
 /// Report that a tool run has written `written` tokens of at most `most`, as a `step` event
@@ -40,7 +40,7 @@ fn token_progress(job_id: &str, message: &str, written: u32, most: u32) -> JobPr
     JobProgress {
         step: Some(written),
         max: Some(most),
-        ..JobProgress::new(job_id, JobKind::PromptTools, JobStage::Step, message)
+        ..JobProgress::prompt_tools(job_id, JobStage::Step, message)
     }
 }
 
@@ -227,6 +227,7 @@ pub(crate) fn check_tool_nodes_loaded(port: u16, workflow: &Value) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::JobKind;
     use PromptToolsModelId::{Qwen4B, Qwen9B};
 
     const GB: u64 = 1024 * 1024 * 1024;

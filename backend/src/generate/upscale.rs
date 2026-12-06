@@ -4,13 +4,13 @@
 
 use super::gallery::ensure_under_gallery;
 use super::run::{check_lora_support, run_workflow, save_run_images, JobRun};
-use super::GenerateOutput;
+use super::{enqueue_job, GenerateOutput};
 use crate::blueprints::{self, ManifestFile};
 use crate::comfy::ProcessState;
 use crate::commands::AppState;
 use crate::db::{Db, GalleryItem, Job, JobKind, RuntimeInstall};
 use crate::gpu_jobs::{self, CancelToken};
-use crate::ipc::{GalleryMetadata, UpscaleImageParams, GALLERY_METADATA_VERSION};
+use crate::ipc::{ChatJobRef, GalleryMetadata, UpscaleImageParams, GALLERY_METADATA_VERSION};
 use crate::media::MediaCategory;
 use crate::upscale::UpscaleRequest;
 use serde_json::{json, Value};
@@ -116,10 +116,12 @@ impl SourceRecord {
         }
     }
 
-    /// The upscaled image's record: the source's, with this run's upscale and a link back.
+    /// The upscaled image's record: the source's, with this run's upscale and a link back to
+    /// `params.source_id`. A job Chat queued also records its chat message and the user's
+    /// words; the source's own chat fields are never copied.
     fn upscaled_metadata(
         &self,
-        source_id: &str,
+        params: &UpscaleImageParams,
         values: &HashMap<String, Value>,
         prompt_id: &str,
         filename: &str,
@@ -151,13 +153,14 @@ impl SourceRecord {
                 .unwrap_or(false),
             values: values.clone().into(),
             batch: None,
-            source_id: Some(source_id.to_string()),
+            source_id: Some(params.source_id.clone()),
             background_removed: false,
             model_sha256: self.model_sha256.clone(),
             instruction: None,
             keep_untouched: None,
             chat: None,
         }
+        .from_chat(params.chat.as_ref(), params.instruction.as_deref())
     }
 }
 
@@ -246,18 +249,49 @@ pub fn queue_upscale(
     source_id: &str,
     request: UpscaleRequest,
 ) -> Result<Job, String> {
+    queue_upscale_as(app, source_id, request, None, None)
+}
+
+/// [`queue_upscale`] for a turn of Chat: the job carries the chat message `chat` and the
+/// user's own words (`instruction`), which its events and its picture record, and goes next
+/// in line ahead of waiting Image-mode work.
+///
+/// # Errors
+/// What is missing, in plain words.
+#[expect(dead_code, reason = "the chat tool host (#404) queues with a chat ref")]
+pub fn queue_upscale_for_chat(
+    app: &AppHandle,
+    source_id: &str,
+    request: UpscaleRequest,
+    chat: ChatJobRef,
+    instruction: Option<String>,
+) -> Result<Job, String> {
+    queue_upscale_as(app, source_id, request, Some(chat), instruction)
+}
+
+/// The body of [`queue_upscale`] and [`queue_upscale_for_chat`].
+fn queue_upscale_as(
+    app: &AppHandle,
+    source_id: &str,
+    request: UpscaleRequest,
+    chat: Option<ChatJobRef>,
+    instruction: Option<String>,
+) -> Result<Job, String> {
     let state = app.state::<AppState>();
     let (item, _path) = load_source(&state.db, app, source_id)?;
     let source = SourceRecord::of(&item);
     prepare(app, &source, &request)?;
+    let for_chat = chat.is_some();
     let params = UpscaleImageParams {
         source_id: item.id,
         source_path: item.path,
         prompt: source.prompt,
         upscale: request,
+        instruction: instruction.filter(|_| for_chat),
+        chat,
     };
     let label = gpu_jobs::upscale_label(&params.upscale).to_string();
-    gpu_jobs::enqueue(app, JobKind::Upscale, &params.to_json(), label)
+    enqueue_job(app, JobKind::Upscale, &params.to_json(), label, for_chat)
 }
 
 /// Run an Upscale job (blocking) - the GPU worker calls it through the job runner. Loads the
@@ -300,7 +334,7 @@ pub fn run_upscale(
     let comfy = run_workflow(&run, &workflow)?;
     // An upscale is not checked: its image is already in the gallery.
     save_run_images(&run, &comfy, &stem, None, |image| {
-        source.upscaled_metadata(&item.id, &values, &comfy.prompt_id, &image.filename)
+        source.upscaled_metadata(params, &values, &comfy.prompt_id, &image.filename)
     })
 }
 
@@ -327,6 +361,18 @@ mod tests {
             "upscale": { "modelId": "4x-ultrasharp", "filename": "4x-UltraSharp.pth" }
         }
     }"#;
+
+    /// An Upscale job's params for gallery row `source_id`, from Image mode.
+    fn params(source_id: &str, upscale: UpscaleRequest) -> UpscaleImageParams {
+        UpscaleImageParams {
+            source_id: source_id.into(),
+            source_path: "a.png".into(),
+            prompt: String::new(),
+            upscale,
+            chat: None,
+            instruction: None,
+        }
+    }
 
     fn request(model_id: &str, usdu: bool) -> UpscaleRequest {
         UpscaleRequest {
@@ -387,7 +433,8 @@ mod tests {
             "upscale".into(),
             json!({ "modelId": "realesrgan-x2plus", "usdu": true, "filename": "x2.pth" }),
         );
-        let meta = source.upscaled_metadata("src-1", &values, "p2", "out.png");
+        let job = params("src-1", request("realesrgan-x2plus", true));
+        let meta = source.upscaled_metadata(&job, &values, "p2", "out.png");
         assert_eq!(meta.source_id.as_deref(), Some("src-1"));
         assert_eq!(meta.blueprint_id, "sdxl-base");
         assert_eq!(meta.prompt, "a red fox");
@@ -406,9 +453,40 @@ mod tests {
         let stored = serde_json::to_value(&meta).unwrap();
         assert_eq!(stored["sourceId"], "src-1");
 
-        let bare = SourceRecord::default().upscaled_metadata("s", &values, "p", "f.png");
+        let bare = SourceRecord::default().upscaled_metadata(&job, &values, "p", "f.png");
         assert_eq!(bare.category, MediaCategory::Image);
         assert_eq!(bare.runtime, "comfyui");
+    }
+
+    #[test]
+    fn a_chat_upscale_records_its_chat_message_and_the_users_words() {
+        let source = SourceRecord::read(RECORD);
+        let values = source
+            .upscale_values(&request("realesrgan-x2plus", false))
+            .unwrap();
+        let chat = ChatJobRef {
+            thread_id: "t1".into(),
+            message_id: "m1".into(),
+        };
+        let job = UpscaleImageParams {
+            chat: Some(chat.clone()),
+            instruction: Some("make it bigger".into()),
+            ..params("src-1", request("realesrgan-x2plus", false))
+        };
+        let meta = source.upscaled_metadata(&job, &values, "p2", "out.png");
+        assert_eq!(meta.chat, Some(chat));
+        assert_eq!(meta.instruction.as_deref(), Some("make it bigger"));
+        let stored = serde_json::to_value(&meta).unwrap();
+        assert_eq!(stored["chat"]["threadId"], "t1");
+        assert_eq!(stored["instruction"], "make it bigger");
+
+        // From Image mode nothing changes, even when the source picture came from a chat.
+        let from_chat =
+            r#"{"prompt":"a fox","chat":{"threadId":"t0","messageId":"m0"},"instruction":"a fox"}"#;
+        let image = params("src-1", request("realesrgan-x2plus", false));
+        let meta = SourceRecord::read(from_chat).upscaled_metadata(&image, &values, "p", "f.png");
+        assert_eq!(meta.chat, None);
+        assert_eq!(meta.instruction, None);
     }
 
     #[test]

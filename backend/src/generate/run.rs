@@ -17,8 +17,8 @@ use crate::generate::types::ComfyImageRef;
 use crate::generate::wait::{connect_comfy_ws, wait_for_outputs};
 use crate::gpu_jobs::CancelToken;
 use crate::ipc::{
-    CustomNodesUpdated, GalleryAdded, GalleryMetadata, GenerateBatch, GenerateParams, JobProgress,
-    JobStage, UpscaleUpdated, GALLERY_METADATA_VERSION,
+    CustomNodesUpdated, GalleryAdded, GalleryMetadata, GenerateParams, JobProgress, JobStage,
+    UpscaleUpdated, GALLERY_METADATA_VERSION,
 };
 use crate::safety::{self, image_check};
 use serde_json::{json, Value};
@@ -117,13 +117,7 @@ fn ensure_workflow_extensions(app: &AppHandle, job: &Job, workflow: &Value) -> R
             continue;
         }
         let label = crate::pins::node_pin(id).map_or(id, |pin| pin.label);
-        let _ = JobProgress::new(
-            &job.id,
-            job.kind,
-            JobStage::Upscale,
-            format!("Installing {label}…"),
-        )
-        .emit(app);
+        let _ = JobProgress::new(job, JobStage::Upscale, format!("Installing {label}…")).emit(app);
         match id {
             crate::pins::CONTROLNET_AUX_NODE_ID => {
                 crate::control_models::ensure_preprocessors(app)?
@@ -251,22 +245,22 @@ impl ComfyRun {
 
 /// Full generate pipeline (blocking) - the GPU worker calls it through the job runner.
 /// Returns `Err("cancelled")` soon after `cancel` is set, and saves no image after that.
-/// `batch` is where the job sits in its batch; each saved image records it.
-#[allow(clippy::too_many_arguments)]
+/// Each saved image records where the job sits in its batch (`params.batch`) and, for a job
+/// Chat queued, its chat message and the user's words (`params.chat`, `params.instruction`).
 pub fn run_generate(
     app: &AppHandle,
     db: &Mutex<Db>,
     processes: &Mutex<ProcessState>,
     cancel: &CancelToken,
     job: &Job,
-    blueprint_id: &str,
-    mut values: HashMap<String, Value>,
-    batch: Option<&GenerateBatch>,
+    params: &GenerateParams,
     runtime: &RuntimeInstall,
 ) -> Result<GenerateOutput, String> {
     if cancel.stop_requested() {
         return Err("cancelled".into());
     }
+    let blueprint_id = params.blueprint_id.as_str();
+    let mut values = params.values.0.clone();
 
     let detail = blueprints::get_detail(app, blueprint_id)?;
     if detail.model_count > 0 && detail.models_ready < detail.model_count {
@@ -295,8 +289,7 @@ pub fn run_generate(
     let image_check = if image_check::applies(source, image_check::uses_a_picture(&values)?) {
         let model = image_check::ensure_model(app, || {
             let _ = JobProgress::new(
-                &job.id,
-                job.kind,
+                job,
                 JobStage::Upscale,
                 format!("Installing {}…", image_check::MODEL_LABEL),
             )
@@ -332,6 +325,27 @@ pub fn run_generate(
     };
     let comfy = run_workflow(&run, &workflow)?;
 
+    let record = generate_record(params, &manifest, &values, &compile_values);
+    let check = image_check
+        .as_ref()
+        .map(|c| c as &dyn image_check::Classifier);
+    save_run_images(&run, &comfy, blueprint_id, check, |image| GalleryMetadata {
+        prompt_id: comfy.prompt_id.clone(),
+        filename: image.filename.clone(),
+        ..record.clone()
+    })
+}
+
+/// What every picture of one generate run records, all but ComfyUI's prompt id and its file
+/// name. `values` are the values the run resolved, and `compile_values` what the graph was
+/// compiled from (the start image staged in ComfyUI's input folder). A job Chat queued also
+/// records its chat message and the user's words.
+fn generate_record(
+    params: &GenerateParams,
+    manifest: &blueprints::ManifestFile,
+    values: &HashMap<String, Value>,
+    compile_values: &HashMap<String, Value>,
+) -> GalleryMetadata {
     let prompt = values
         .get("prompt")
         .and_then(|v| v.as_str())
@@ -346,34 +360,29 @@ pub fn run_generate(
         .and_then(|u| u.get("usdu"))
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    let source_id = start_image_source_id(&values);
-    let model_sha256 = crate::recipe::main_model_sha256(&manifest.models);
-    // An inpaint comes back at its start image's size (plus the outpaint), and an edit at
-    // its picture's shape: record that.
-    let values = saved_values(&manifest, &values, &compile_values);
-    let check = image_check
-        .as_ref()
-        .map(|c| c as &dyn image_check::Classifier);
-    save_run_images(&run, &comfy, blueprint_id, check, |image| GalleryMetadata {
+    GalleryMetadata {
         version: GALLERY_METADATA_VERSION,
-        blueprint_id: blueprint_id.to_string(),
+        blueprint_id: params.blueprint_id.clone(),
         blueprint_name: manifest.name.clone(),
         category: manifest.category,
         runtime: manifest.runtime.clone(),
-        prompt: prompt.clone(),
-        prompt_id: comfy.prompt_id.clone(),
-        filename: image.filename.clone(),
-        upscale_model: upscale_model.clone(),
+        prompt,
+        prompt_id: String::new(),
+        filename: String::new(),
+        upscale_model,
         usdu_enabled,
-        values: values.clone().into(),
-        batch: batch.cloned(),
-        source_id: source_id.clone(),
+        // An inpaint comes back at its start image's size (plus the outpaint), and an edit
+        // at its picture's shape: record that.
+        values: saved_values(manifest, values, compile_values).into(),
+        batch: params.batch.clone(),
+        source_id: start_image_source_id(values),
         background_removed: false,
-        model_sha256: model_sha256.clone(),
+        model_sha256: crate::recipe::main_model_sha256(&manifest.models),
         instruction: None,
         keep_untouched: None,
         chat: None,
-    })
+    }
+    .from_chat(params.chat.as_ref(), params.instruction.as_deref())
 }
 
 /// Install the custom nodes `workflow` needs, start ComfyUI (or restart it to load them),
@@ -404,7 +413,7 @@ pub(super) fn run_workflow(run: &JobRun, workflow: &Value) -> Result<ComfyRun, S
             StartReason::NodesChanged => "Restarting runtime to load new nodes…",
             StartReason::LaunchOptionsChanged => "Restarting runtime with your new settings…",
         };
-        let _ = JobProgress::new(&job.id, job.kind, JobStage::Start, message).emit(app);
+        let _ = JobProgress::new(job, JobStage::Start, message).emit(app);
     })?;
 
     if cancel.stop_requested() {
@@ -415,13 +424,7 @@ pub(super) fn run_workflow(run: &JobRun, workflow: &Value) -> Result<ComfyRun, S
     let client_id = Uuid::new_v4().to_string();
     // Subscribe before /prompt so Comfy routes progress + latent previews here.
     let socket = connect_comfy_ws(port, &client_id).ok();
-    let _ = JobProgress::new(
-        &job.id,
-        job.kind,
-        JobStage::Queue,
-        "Submitting prompt to ComfyUI…",
-    )
-    .emit(app);
+    let _ = JobProgress::new(job, JobStage::Queue, "Submitting prompt to ComfyUI…").emit(app);
 
     let prompt_id = queue_prompt(port, workflow, &client_id)?;
     let running = match job.kind {
@@ -430,7 +433,7 @@ pub(super) fn run_workflow(run: &JobRun, workflow: &Value) -> Result<ComfyRun, S
         JobKind::RemoveBackground => "Removing the background…",
         JobKind::Generate | JobKind::PromptTools | JobKind::Chat => "Generating…",
     };
-    let _ = JobProgress::new(&job.id, job.kind, JobStage::Run, running).emit(app);
+    let _ = JobProgress::new(job, JobStage::Run, running).emit(app);
 
     let images = match wait_for_outputs(
         app,
@@ -622,7 +625,9 @@ pub(super) fn save_run_images(
 
 #[cfg(test)]
 mod tests {
-    use super::{batch_outcome, check_lora_support, save_checked, NotSaved};
+    use super::{batch_outcome, check_lora_support, generate_record, save_checked, NotSaved};
+    use crate::blueprints::ManifestFile;
+    use crate::ipc::{ChatJobRef, GenerateParams};
     use crate::safety::image_check::{tests::Fixed, IMAGE_BLOCKED};
     use serde_json::json;
     use std::collections::HashMap;
@@ -738,6 +743,85 @@ mod tests {
             batch_outcome::<u8>(vec![], vec!["a.png: x".into(), "b.png: y".into()]),
             Err("None of the 2 images could be saved: a.png: x; b.png: y".into())
         );
+    }
+
+    fn chat_ref() -> ChatJobRef {
+        ChatJobRef {
+            thread_id: "t1".into(),
+            message_id: "m1".into(),
+        }
+    }
+
+    /// A generate's values and its params as Chat queues them, for a plain generate and for
+    /// an edit of gallery picture `g0`.
+    fn generate_and_edit() -> [(GenerateParams, HashMap<String, serde_json::Value>); 2] {
+        let generate: HashMap<String, serde_json::Value> =
+            serde_json::from_value(json!({ "prompt": "a fox in a red raincoat", "seed": 7 }))
+                .unwrap();
+        let edit: HashMap<String, serde_json::Value> = serde_json::from_value(json!({
+            "prompt": "make the raincoat red leather",
+            "seed": 7,
+            "img2img": { "path": "C:/gallery/a.png", "sourceId": "g0", "edit": true },
+        }))
+        .unwrap();
+        [generate, edit].map(|values| {
+            let params = GenerateParams {
+                blueprint_id: "t".into(),
+                values: values.clone().into(),
+                batch: None,
+                chat: Some(chat_ref()),
+                instruction: Some("make the raincoat red leather".into()),
+            };
+            (params, values)
+        })
+    }
+
+    fn blueprint() -> ManifestFile {
+        serde_json::from_value(json!({
+            "id": "t", "name": "T", "category": "image", "runtime": "comfyui", "arch": "sdxl"
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_chat_generate_or_edit_records_its_chat_message_and_the_users_words() {
+        let manifest = blueprint();
+        for (params, values) in generate_and_edit() {
+            let meta = generate_record(&params, &manifest, &values, &values);
+            assert_eq!(meta.chat, Some(chat_ref()));
+            assert_eq!(
+                meta.instruction.as_deref(),
+                Some("make the raincoat red leather")
+            );
+            // The prompt is what the agent wrote, as for any generate.
+            assert_eq!(meta.prompt, values["prompt"].as_str().unwrap());
+            let stored = serde_json::to_value(&meta).unwrap();
+            // V18's generated `gallery_items.chat_thread_id` column reads this key.
+            assert_eq!(stored.pointer("/chat/threadId"), Some(&json!("t1")));
+            assert_eq!(stored["instruction"], "make the raincoat red leather");
+        }
+        let [_, (edit, values)] = generate_and_edit();
+        let meta = generate_record(&edit, &manifest, &values, &values);
+        assert_eq!(meta.source_id.as_deref(), Some("g0"), "an edit links back");
+    }
+
+    #[test]
+    fn an_image_mode_generate_or_edit_has_no_chat_fields() {
+        let manifest = blueprint();
+        for (params, values) in generate_and_edit() {
+            let image = GenerateParams {
+                chat: None,
+                // Words with no chat marker are never written on their own.
+                ..params
+            };
+            let meta = generate_record(&image, &manifest, &values, &values);
+            assert_eq!(meta.chat, None);
+            assert_eq!(meta.instruction, None);
+            let stored = serde_json::to_value(&meta).unwrap();
+            assert_eq!(stored["chat"], json!(null));
+            assert_eq!(stored["blueprintId"], "t");
+            assert_eq!(stored["values"]["seed"], 7);
+        }
     }
 
     #[test]

@@ -4,10 +4,11 @@
 use crate::blueprints;
 use crate::db::{GalleryItem, Job, JobKind, JobStatus};
 use crate::ipc::{
-    GenerateBatch, GenerateParams, JobHistorySummary, RemoveBackgroundParams, SelectMaskParams,
-    UpscaleImageParams,
+    ChatJobRef, GenerateBatch, GenerateParams, JobHistorySummary, RemoveBackgroundParams,
+    SelectMaskParams, UpscaleImageParams,
 };
 use crate::upscale::UpscaleRequest;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use tauri::AppHandle;
@@ -290,6 +291,19 @@ pub(super) fn generate_batch(kind: JobKind, params_json: &str) -> Option<Generat
         return None;
     }
     GenerateParams::parse(params_json).ok()?.batch
+}
+
+/// The chat message whose turn queued `job`, read from the `chat` field of its stored params
+/// (every params type Chat queues has one: generate, upscale, Select by name and Remove
+/// background). `None` for a job the Image screens queued, and for params that don't parse.
+pub fn job_chat_ref(job: &Job) -> Option<ChatJobRef> {
+    /// Only the marker: the rest of the params is skipped, not parsed.
+    #[derive(Deserialize)]
+    struct Marker {
+        #[serde(default)]
+        chat: Option<ChatJobRef>,
+    }
+    serde_json::from_str::<Marker>(&job.params_json).ok()?.chat
 }
 
 /// What History shows for a finished job, from its stored params and `first_image` (the

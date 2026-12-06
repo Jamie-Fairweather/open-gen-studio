@@ -116,18 +116,31 @@ pub struct JobProgress {
     /// job, so History and a restart don't have it.
     #[serde(default)]
     pub reasoning: Option<String>,
+    /// The chat message whose turn queued the job, from its params. `None` for a job the
+    /// Image screens queued. The screens route a marked event to the chat, never to Image.
+    #[serde(default)]
+    pub chat: Option<ChatJobRef>,
 }
 
 impl JobProgress {
-    /// Progress event with no step / preview / result yet.
-    pub fn new(
-        job_id: impl Into<String>,
-        kind: JobKind,
-        stage: JobStage,
-        message: impl Into<String>,
-    ) -> Self {
+    /// Progress event for `job` with no step / preview / result yet. It carries the job's
+    /// chat marker ([`crate::gpu_jobs::job_chat_ref`]), so every event of a chat job says so.
+    pub fn new(job: &Job, stage: JobStage, message: impl Into<String>) -> Self {
         Self {
-            job_id: job_id.into(),
+            chat: crate::gpu_jobs::job_chat_ref(job),
+            ..Self::unmarked(&job.id, job.kind, stage, message)
+        }
+    }
+
+    /// Progress event for a Prompt Tools run, which reports under its job id alone. Chat never
+    /// queues Prompt Tools jobs, so it has no chat marker.
+    pub fn prompt_tools(job_id: &str, stage: JobStage, message: impl Into<String>) -> Self {
+        Self::unmarked(job_id, JobKind::PromptTools, stage, message)
+    }
+
+    fn unmarked(job_id: &str, kind: JobKind, stage: JobStage, message: impl Into<String>) -> Self {
+        Self {
+            job_id: job_id.to_string(),
             kind,
             stage,
             message: message.into(),
@@ -138,6 +151,7 @@ impl JobProgress {
             result: None,
             mask_path: None,
             reasoning: None,
+            chat: None,
         }
     }
 }
@@ -250,6 +264,14 @@ pub struct GenerateParams {
     /// Set when this job is one image of a batch (one Generate with a batch count above 1).
     #[serde(default)]
     pub batch: Option<GenerateBatch>,
+    /// The chat message whose turn queued this job; `None` for a job from the Image screens.
+    /// Its events and its saved pictures carry it too.
+    #[serde(default)]
+    pub chat: Option<ChatJobRef>,
+    /// The user's own words, when Chat's agent rewrote them into this job's prompt. Set
+    /// only with `chat`.
+    #[serde(default)]
+    pub instruction: Option<String>,
 }
 
 /// Where one generate job sits in its batch. A batch count of N queues N jobs that share an
@@ -295,6 +317,14 @@ pub struct UpscaleImageParams {
     pub prompt: String,
     /// Which upscale model, and whether Ultimate SD Upscale refines after it.
     pub upscale: crate::upscale::UpscaleRequest,
+    /// The chat message whose turn queued this job; `None` for a job from the Image screens.
+    /// Its events and its saved pictures carry it too.
+    #[serde(default)]
+    pub chat: Option<ChatJobRef>,
+    /// The user's own words, when Chat's agent rewrote them into this job's prompt. Set
+    /// only with `chat`.
+    #[serde(default)]
+    pub instruction: Option<String>,
 }
 
 impl UpscaleImageParams {
@@ -322,6 +352,14 @@ pub struct SelectMaskParams {
     pub image_path: String,
     /// What to select, trimmed (`recipe::segment::select_query`).
     pub query: String,
+    /// The chat message whose turn queued this job; `None` for a job from the Image screens.
+    /// Its events and its saved pictures carry it too.
+    #[serde(default)]
+    pub chat: Option<ChatJobRef>,
+    /// The user's own words, when Chat's agent rewrote them into this job's prompt. Set
+    /// only with `chat`.
+    #[serde(default)]
+    pub instruction: Option<String>,
 }
 
 impl SelectMaskParams {
@@ -351,6 +389,14 @@ pub struct RemoveBackgroundParams {
     /// The image's prompt when the job was queued, for the queue and History.
     #[serde(default)]
     pub prompt: String,
+    /// The chat message whose turn queued this job; `None` for a job from the Image screens.
+    /// Its events and its saved pictures carry it too.
+    #[serde(default)]
+    pub chat: Option<ChatJobRef>,
+    /// The user's own words, when Chat's agent rewrote them into this job's prompt. Set
+    /// only with `chat`.
+    #[serde(default)]
+    pub instruction: Option<String>,
 }
 
 impl RemoveBackgroundParams {
@@ -427,6 +473,19 @@ pub struct GalleryMetadata {
     /// from `chat.threadId` (V18).
     #[serde(default)]
     pub chat: Option<ChatJobRef>,
+}
+
+impl GalleryMetadata {
+    /// The record of a picture whose job Chat queued: `chat` names the message, and
+    /// `instruction` (the user's own words, from the job's params) goes with it. A job with
+    /// no chat marker leaves the record as it is, so an instruction is never written alone.
+    pub fn from_chat(mut self, chat: Option<&ChatJobRef>, instruction: Option<&str>) -> Self {
+        if let Some(chat) = chat {
+            self.chat = Some(chat.clone());
+            self.instruction = instruction.map(str::to_string);
+        }
+        self
+    }
 }
 
 /// Which chat message a job or a picture belongs to.
@@ -532,6 +591,9 @@ pub struct JobQueueItem {
     pub meta: Option<String>,
     /// The batch a generate job belongs to, when it was queued with a batch count above 1.
     pub batch: Option<GenerateBatch>,
+    /// The chat message whose turn queued the job; `None` for a job from the Image screens.
+    #[serde(default)]
+    pub chat: Option<ChatJobRef>,
 }
 
 /// `jobs://queue` payload: generate, upscale and Prompt Tools jobs waiting for / holding the GPU
@@ -818,28 +880,96 @@ mod wire_tests {
         assert_eq!(CatalogOrigin::Mine.as_str(), "mine");
     }
 
+    fn job(id: &str, kind: JobKind, params_json: &str) -> Job {
+        Job {
+            id: id.into(),
+            status: JobStatus::Running,
+            kind,
+            params_json: params_json.into(),
+            error: None,
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
     #[test]
     fn job_progress_says_which_pipeline_the_job_runs() {
-        let p = JobProgress::new(
-            "j1",
-            JobKind::PromptTools,
-            JobStage::Run,
-            "Enhancing prompt…",
-        );
+        let p = JobProgress::prompt_tools("j1", JobStage::Run, "Enhancing prompt…");
         let v = json!(p);
         assert_eq!(v["jobId"], "j1");
         assert_eq!(v["kind"], "prompt-tools");
         assert_eq!(v["stage"], "run");
+        assert_eq!(v["chat"], json!(null));
+        let generate = job(
+            "j2",
+            JobKind::Generate,
+            r#"{"blueprintId":"b","values":{}}"#,
+        );
         assert_eq!(
-            json!(JobProgress::new(
-                "j2",
-                JobKind::Generate,
-                JobStage::Done,
-                ""
-            ))
-            .get("kind"),
+            json!(JobProgress::new(&generate, JobStage::Done, "")).get("kind"),
             Some(&json!("generate"))
         );
+    }
+
+    #[test]
+    fn every_event_of_a_chat_job_carries_its_chat_message() {
+        let chat = ChatJobRef {
+            thread_id: "t1".into(),
+            message_id: "m1".into(),
+        };
+        let marked = [
+            (
+                JobKind::Generate,
+                r#"{"blueprintId":"b","values":{},"chat":{"threadId":"t1","messageId":"m1"},"instruction":"make it red"}"#,
+            ),
+            (
+                JobKind::Upscale,
+                r#"{"sourceId":"g1","sourcePath":"a.png","upscale":{"modelId":"x"},"chat":{"threadId":"t1","messageId":"m1"}}"#,
+            ),
+            (
+                JobKind::SelectMask,
+                r#"{"imagePath":"a.png","query":"the sky","chat":{"threadId":"t1","messageId":"m1"}}"#,
+            ),
+            (
+                JobKind::RemoveBackground,
+                r#"{"sourceId":"g1","sourcePath":"a.png","chat":{"threadId":"t1","messageId":"m1"}}"#,
+            ),
+        ];
+        for (kind, params) in marked {
+            let job = job("j1", kind, params);
+            for stage in [
+                JobStage::Start,
+                JobStage::Step,
+                JobStage::Done,
+                JobStage::Error,
+            ] {
+                let p = JobProgress::new(&job, stage, "");
+                assert_eq!(p.chat.as_ref(), Some(&chat), "{kind:?} {stage:?}");
+            }
+            let v = json!(JobProgress::new(&job, JobStage::Done, ""));
+            assert_eq!(v["chat"], json!({ "threadId": "t1", "messageId": "m1" }));
+        }
+
+        // An Image-mode job, a job stored before chat existed, and params that don't parse.
+        for (kind, params) in [
+            (
+                JobKind::Generate,
+                r#"{"blueprintId":"b","values":{},"chat":null}"#,
+            ),
+            (
+                JobKind::Upscale,
+                r#"{"sourceId":"g1","sourcePath":"a.png","upscale":{"modelId":"x"}}"#,
+            ),
+            (JobKind::PromptTools, r#"{"prompt":"a fox"}"#),
+            (JobKind::Generate, "not json"),
+        ] {
+            let job = job("j1", kind, params);
+            assert_eq!(
+                JobProgress::new(&job, JobStage::Done, "").chat,
+                None,
+                "{params}"
+            );
+        }
     }
 
     #[test]
@@ -876,7 +1006,7 @@ mod wire_tests {
         let params = GenerateParams {
             blueprint_id: "bp".into(),
             values: values.into(),
-            batch: None,
+            ..GenerateParams::default()
         };
         let stored = params.to_json();
         let back = GenerateParams::parse(&stored).unwrap();

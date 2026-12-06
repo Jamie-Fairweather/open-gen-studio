@@ -32,9 +32,39 @@ pub use segment::{
     queue_remove_background, queue_select_mask, run_remove_background, run_select_mask,
     SelectMaskOutcome, REMOVE_BACKGROUND_LABEL, SELECT_MASK_LABEL,
 };
+#[expect(
+    unused_imports,
+    reason = "the chat tool host (#404) queues these with a chat ref"
+)]
+pub use segment::{queue_remove_background_for_chat, queue_select_mask_for_chat};
+#[expect(
+    unused_imports,
+    reason = "the chat tool host (#404) queues these with a chat ref"
+)]
+pub use upscale::queue_upscale_for_chat;
 pub use upscale::{queue_upscale, run_upscale};
 pub use wait::{cleanup_job_previews, clear_live_previews, wait_for_text, TextOutputs};
 pub(crate) use wait::{connect_comfy_ws, ComfySocket};
+
+use crate::db::{Job, JobKind};
+use tauri::AppHandle;
+
+/// Put a job of `kind` on the GPU queue. A job Chat queued (`for_chat`) goes next in line,
+/// ahead of waiting Image-mode work ([`crate::gpu_jobs::enqueue_next`]), so a turn never
+/// waits behind a batch; any other job goes to the back.
+fn enqueue_job(
+    app: &AppHandle,
+    kind: JobKind,
+    params_json: &str,
+    label: String,
+    for_chat: bool,
+) -> Result<Job, String> {
+    if for_chat {
+        crate::gpu_jobs::enqueue_next(app, kind, params_json, label)
+    } else {
+        crate::gpu_jobs::enqueue(app, kind, params_json, label)
+    }
+}
 
 #[cfg(test)]
 mod tests {

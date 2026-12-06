@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use tauri::AppHandle;
 
 /// Short label for a job: the Blueprint name for generate, what an Upscale job does, the tool
-/// name for Prompt Tools.
+/// name for Prompt Tools, "Chat" for a chat reply.
 /// Blueprint names are looked up once per id in `cache`.
 pub fn label_for_job_cached(
     app: &AppHandle,
@@ -42,6 +42,7 @@ pub fn label_for_job_cached(
         JobKind::PromptTools => prompt_tools_label(&job.params_json).into(),
         JobKind::SelectMask => crate::generate::SELECT_MASK_LABEL.into(),
         JobKind::RemoveBackground => crate::generate::REMOVE_BACKGROUND_LABEL.into(),
+        JobKind::Chat => "Chat".into(),
     }
 }
 
@@ -253,6 +254,10 @@ pub(super) fn summarize_params(
     if kind == JobKind::RemoveBackground {
         return (remove_background_prompt(params_json), None);
     }
+    // A chat reply's params are the conversation, not a prompt to show on a chip.
+    if kind == JobKind::Chat {
+        return (None, None);
+    }
 
     // Prompt Tools
     let Ok(v) = serde_json::from_str::<Value>(params_json) else {
@@ -301,6 +306,8 @@ pub fn history_summary(
         JobKind::PromptTools => prompt_tools_history(params_json),
         JobKind::SelectMask => select_mask_history(params_json),
         JobKind::RemoveBackground => remove_background_history(status, params_json, first_image),
+        // History leaves chat replies out (`Db::list_history_page`); the thread shows them.
+        JobKind::Chat => JobHistorySummary::default(),
     }
 }
 
@@ -905,5 +912,16 @@ mod tests {
         assert!(
             !history_summary(JobKind::RemoveBackground, JobStatus::Failed, "{}", None).can_retry
         );
+    }
+
+    #[test]
+    fn a_chat_reply_shows_no_prompt_and_cannot_be_retried() {
+        // Its params hold the conversation: nothing of it goes on a chip or in History.
+        let params = r#"{"chat":{"threadId":"t1","messageId":"m1"},"prompt":"hi"}"#;
+        assert_eq!(summarize_params(JobKind::Chat, params), (None, None));
+        assert_eq!(generate_batch(JobKind::Chat, params), None);
+        let summary = history_summary(JobKind::Chat, JobStatus::Failed, params, None);
+        assert_eq!(summary, JobHistorySummary::default());
+        assert!(!summary.can_retry);
     }
 }

@@ -479,16 +479,17 @@ fn path_key(path: &Path) -> String {
 }
 
 /// Image paths that jobs in the queue (waiting, running or paused) will read: each of an
-/// Image to Prompt job's `imagePaths` (`imagePath` for one an older build queued), a Select
-/// by name job's `imagePath`, and a generate's Vary start image (`values.img2img.path`),
-/// inpaint mask (`values.img2img.maskPath`) and ControlNet control image
-/// (`values.controlnet.path`). Upscale and Remove background read gallery images only.
+/// Image to Prompt job's `imagePaths` (`imagePath` for one an older build queued), each of a
+/// chat reply's `imagePaths`, a Select by name job's `imagePath`, and a generate's Vary start
+/// image (`values.img2img.path`), inpaint mask (`values.img2img.maskPath`) and ControlNet
+/// control image (`values.controlnet.path`). Upscale and Remove background read gallery
+/// images only.
 fn paths_in_use(jobs: &[Job]) -> HashSet<String> {
     jobs.iter()
         .filter_map(|job| {
             let params = serde_json::from_str::<serde_json::Value>(&job.params_json).ok()?;
             Some(match job.kind {
-                JobKind::PromptTools | JobKind::SelectMask => {
+                JobKind::PromptTools | JobKind::SelectMask | JobKind::Chat => {
                     let list = params.get("imagePaths").and_then(|v| v.as_array());
                     list.into_iter()
                         .flatten()

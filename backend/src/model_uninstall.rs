@@ -193,7 +193,9 @@ pub(crate) fn job_control_models(job: &Job) -> Vec<&'static str> {
         gpu_jobs::JobKind::SelectMask | gpu_jobs::JobKind::RemoveBackground => {
             return vec![crate::control_models::SEGMENTATION_ENTRY_ID];
         }
-        gpu_jobs::JobKind::PromptTools | gpu_jobs::JobKind::Upscale => return Vec::new(),
+        gpu_jobs::JobKind::PromptTools | gpu_jobs::JobKind::Upscale | gpu_jobs::JobKind::Chat => {
+            return Vec::new();
+        }
     }
     let Some(values) = serde_json::from_str::<Value>(&job.params_json)
         .ok()
@@ -221,7 +223,8 @@ pub(crate) fn job_upscale_model(job: &Job) -> Option<String> {
         gpu_jobs::JobKind::Upscale => params.get("upscale")?,
         gpu_jobs::JobKind::PromptTools
         | gpu_jobs::JobKind::SelectMask
-        | gpu_jobs::JobKind::RemoveBackground => return None,
+        | gpu_jobs::JobKind::RemoveBackground
+        | gpu_jobs::JobKind::Chat => return None,
     };
     let id = request
         .get("modelId")
@@ -249,7 +252,8 @@ pub(crate) fn job_custom_nodes(job: &Job) -> Vec<&'static str> {
         gpu_jobs::JobKind::Upscale => params.get("upscale"),
         gpu_jobs::JobKind::PromptTools
         | gpu_jobs::JobKind::SelectMask
-        | gpu_jobs::JobKind::RemoveBackground => return Vec::new(),
+        | gpu_jobs::JobKind::RemoveBackground
+        | gpu_jobs::JobKind::Chat => return Vec::new(),
     };
     let mut nodes = Vec::new();
     let usdu = upscale.and_then(|u| u.get("usdu")).and_then(Value::as_bool) == Some(true);

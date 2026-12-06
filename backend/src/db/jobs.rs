@@ -7,6 +7,10 @@ use super::{
 
 const JOB_COLUMNS: &str = "id, status, kind, params_json, error, created_at, updated_at";
 
+/// The jobs History lists: finished ones, except chat replies (`JobKind::Chat`). Their
+/// thread shows what the agent did; the pictures a chat asked for are ordinary jobs and stay.
+const HISTORY_JOBS: &str = "status IN ('completed', 'failed', 'cancelled') AND kind != 'chat'";
+
 /// The paths in `jobs.params_json` (JSON pointers), stored relative to the library folder:
 /// an Upscale job's source image (`UpscaleImageParams::source_path`), an Image-to-Prompt
 /// job's images (the list `RunImageToPromptArgs::image_paths`, or the one `imagePath` of a
@@ -79,15 +83,17 @@ impl Db {
         ))
     }
 
+    /// Every job History lists ([`HISTORY_JOBS`]), last finished first.
     pub fn list_history_jobs(&self) -> Result<Vec<Job>, String> {
         self.query_jobs(&format!(
             "SELECT {JOB_COLUMNS} FROM jobs
-             WHERE status IN ('completed', 'failed', 'cancelled')
+             WHERE {HISTORY_JOBS}
              ORDER BY updated_at DESC, rowid DESC"
         ))
     }
 
-    /// One page of finished jobs, last finished first (same second: last created first).
+    /// One page of History's jobs ([`HISTORY_JOBS`]), last finished first (same second: last
+    /// created first).
     /// `before` is the previous page's `next` cursor; `None` starts at the newest. Returns
     /// the jobs and where the following page starts (`None` on the last page).
     pub fn list_history_page(
@@ -95,7 +101,6 @@ impl Db {
         before: Option<PageCursor>,
         limit: u32,
     ) -> Result<(Vec<Job>, Option<PageCursor>), String> {
-        let finished = "status IN ('completed', 'failed', 'cancelled')";
         let order = "ORDER BY updated_at DESC, rowid DESC";
         let fetch = page_fetch(limit);
         let page_row = |row: &Row<'_>| {
@@ -110,7 +115,7 @@ impl Db {
             Some(c) => {
                 let sql = format!(
                     "SELECT {JOB_COLUMNS}, rowid FROM jobs
-                     WHERE {finished} AND (updated_at, rowid) < (?1, ?2) {order} LIMIT ?3"
+                     WHERE {HISTORY_JOBS} AND (updated_at, rowid) < (?1, ?2) {order} LIMIT ?3"
                 );
                 let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
                 let rows = stmt
@@ -120,7 +125,7 @@ impl Db {
             }
             None => {
                 let sql = format!(
-                    "SELECT {JOB_COLUMNS}, rowid FROM jobs WHERE {finished} {order} LIMIT ?1"
+                    "SELECT {JOB_COLUMNS}, rowid FROM jobs WHERE {HISTORY_JOBS} {order} LIMIT ?1"
                 );
                 let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
                 let rows = stmt
@@ -133,13 +138,15 @@ impl Db {
         Ok(finish_page(rows, limit))
     }
 
-    /// How many finished jobs there are, and how many of them failed or were cancelled
-    /// (what "Purge cancelled & failed" would remove), across every page.
+    /// How many jobs History lists ([`HISTORY_JOBS`]), and how many of them failed or were
+    /// cancelled (what "Purge cancelled & failed" would remove), across every page.
     pub fn count_history(&self) -> Result<(u32, u32), String> {
         self.conn
             .query_row(
-                "SELECT COUNT(*), COALESCE(SUM(status IN ('failed', 'cancelled')), 0)
-                 FROM jobs WHERE status IN ('completed', 'failed', 'cancelled')",
+                &format!(
+                    "SELECT COUNT(*), COALESCE(SUM(status IN ('failed', 'cancelled')), 0)
+                     FROM jobs WHERE {HISTORY_JOBS}"
+                ),
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
@@ -665,7 +672,14 @@ pub(crate) mod tests {
     #[test]
     fn job_kind_is_stored_and_sent_as_the_same_text() {
         let t = temp_db();
-        for kind in [JobKind::Generate, JobKind::PromptTools, JobKind::Upscale] {
+        for kind in [
+            JobKind::Generate,
+            JobKind::PromptTools,
+            JobKind::Upscale,
+            JobKind::SelectMask,
+            JobKind::RemoveBackground,
+            JobKind::Chat,
+        ] {
             let id = t.db.create_job(kind, "{}").unwrap().id;
             let stored: String =
                 t.db.conn
@@ -840,9 +854,20 @@ pub(crate) mod tests {
         assert_eq!(order, vec![a, c, b]);
     }
 
-    /// A job walked to `status`, last updated at `updated_at`.
+    /// A generate job walked to `status`, last updated at `updated_at`.
     fn finished(db: &Db, status: JobStatus, updated_at: i64) -> String {
-        let id = db.create_job(JobKind::Generate, "{}").unwrap().id;
+        finished_job(db, JobKind::Generate, "{}", status, updated_at)
+    }
+
+    /// A `kind` job with `params_json`, walked to `status` and last updated at `updated_at`.
+    fn finished_job(
+        db: &Db,
+        kind: JobKind,
+        params_json: &str,
+        status: JobStatus,
+        updated_at: i64,
+    ) -> String {
+        let id = db.create_job(kind, params_json).unwrap().id;
         walk(db, &id, &[JobStatus::Running, status]);
         db.conn
             .execute(
@@ -873,6 +898,36 @@ pub(crate) mod tests {
         assert!(next.is_none(), "the queued job is not history");
 
         assert_eq!(t.db.count_history().unwrap(), (4, 2));
+    }
+
+    #[test]
+    fn history_leaves_out_chat_replies_but_keeps_the_pictures_a_chat_asked_for() {
+        let t = temp_db();
+        let chat = r#"{"chat":{"threadId":"t1","messageId":"m1"}}"#;
+        let picture = finished_job(
+            &t.db,
+            JobKind::Generate,
+            r#"{"blueprintId":"b","values":{},"chat":{"threadId":"t1","messageId":"m1"}}"#,
+            JobStatus::Completed,
+            300,
+        );
+        finished_job(&t.db, JobKind::Chat, chat, JobStatus::Completed, 250);
+        let failed = finished(&t.db, JobStatus::Failed, 200);
+        finished_job(&t.db, JobKind::Chat, chat, JobStatus::Failed, 150);
+        finished_job(&t.db, JobKind::Chat, chat, JobStatus::Cancelled, 100);
+
+        let ids = |jobs: Vec<Job>| jobs.into_iter().map(|j| j.id).collect::<Vec<_>>();
+        let want = vec![picture, failed];
+        let (page, next) = t.db.list_history_page(None, 10).unwrap();
+        assert_eq!(ids(page), want);
+        assert!(next.is_none());
+        // Paging on from a cursor leaves them out too.
+        let (first, next) = t.db.list_history_page(None, 1).unwrap();
+        let (second, _) = t.db.list_history_page(next, 10).unwrap();
+        assert_eq!([ids(first), ids(second)].concat(), want);
+        assert_eq!(ids(t.db.list_history_jobs().unwrap()), want);
+        // Not counted, so "Purge cancelled & failed" never names a chat reply.
+        assert_eq!(t.db.count_history().unwrap(), (2, 1));
     }
 
     #[test]

@@ -370,6 +370,9 @@ pub fn run_generate(
         source_id: source_id.clone(),
         background_removed: false,
         model_sha256: model_sha256.clone(),
+        instruction: None,
+        keep_untouched: None,
+        chat: None,
     })
 }
 
@@ -425,7 +428,7 @@ pub(super) fn run_workflow(run: &JobRun, workflow: &Value) -> Result<ComfyRun, S
         JobKind::Upscale => "Upscaling…",
         JobKind::SelectMask => "Selecting…",
         JobKind::RemoveBackground => "Removing the background…",
-        JobKind::Generate | JobKind::PromptTools => "Generating…",
+        JobKind::Generate | JobKind::PromptTools | JobKind::Chat => "Generating…",
     };
     let _ = JobProgress::new(&job.id, job.kind, JobStage::Run, running).emit(app);
 

@@ -31,16 +31,34 @@ export function jobErrorToastId(jobId: string): string {
  * says so, not "Generation".
  */
 export function laneFailureTitle(kind: JobKind): string {
-  if (kind === "upscale") return "Upscale failed"
-  if (kind === "remove-background") return "Couldn't remove the background"
-  return "Generation failed"
+  switch (kind) {
+    case "upscale":
+      return "Upscale failed"
+    case "remove-background":
+      return "Couldn't remove the background"
+    case "chat":
+      return "Chat failed"
+    case "generate":
+    case "prompt-tools":
+    case "select-mask":
+      return "Generation failed"
+  }
 }
 
 /** What the toast says when a generate-lane Job was cancelled. */
 export function laneCancelledMessage(kind: JobKind): string {
-  if (kind === "upscale") return "Upscale was cancelled"
-  if (kind === "remove-background") return "Remove background was cancelled"
-  return "Generation was cancelled"
+  switch (kind) {
+    case "upscale":
+      return "Upscale was cancelled"
+    case "remove-background":
+      return "Remove background was cancelled"
+    case "chat":
+      return "Chat was cancelled"
+    case "generate":
+    case "prompt-tools":
+    case "select-mask":
+      return "Generation was cancelled"
+  }
 }
 
 /** Bind job-updated, job-progress, and job-queue host events; writes generate-lane state into the store. */

@@ -120,6 +120,7 @@ commands.allow = [
   "chat_send_message",
   "chat_retry",
   "chat_edit_message",
+  "chat_stop",
   "chat_get_thinking",
   "chat_set_thinking",
   "get_update_channel",

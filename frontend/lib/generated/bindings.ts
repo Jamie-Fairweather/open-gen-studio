@@ -595,6 +595,15 @@ export const commands = {
   chatEditMessage: (messageId: string, text: string) =>
     __TAURI_INVOKE<ChatTurnStarted>("chat_edit_message", { messageId, text }),
   /**
+   *  Stop thread `thread_id`'s turn: the job running for it (the chat model thinking or a
+   *  picture being made) and its waiting jobs are cancelled, and its reply ends as cancelled.
+   *  Pictures it already made stay in the thread. Does nothing when no turn of the thread is
+   *  running. Refused while the library moves: every turn is held then, and a move that
+   *  works restarts the app, which ends them.
+   */
+  chatStop: (threadId: string) =>
+    __TAURI_INVOKE<null>("chat_stop", { threadId }),
+  /**
    *  Whether Chat's model thinks before it answers, for every thread. On until turned off
    *  (decision 7).
    */

@@ -3,6 +3,7 @@ use super::util::run_blocking;
 use crate::app_paths::{
     self, DataDirInfo, DataDirProgress, DataDirStage, DriveSpaceInfo, SetDataDirResult,
 };
+use crate::chat::turn::driver::{with_driver, AppDriverHost, Driver};
 use crate::comfy;
 use crate::db::DownloadStatus;
 use crate::download;
@@ -60,6 +61,9 @@ trait MoveHost {
     fn running_job_kind(&self) -> Option<JobKind>;
     /// True while a ComfyUI start runs (its preflight may install into the runtime folder).
     fn comfy_starting(&self) -> bool;
+    /// Hold every running chat turn's next step for the move, once no turn is mid-step (a
+    /// step may be copying a mask into the library). True once they are held.
+    fn hold_chat_turns(&self) -> bool;
 
     // The library.
 
@@ -78,6 +82,8 @@ trait MoveHost {
 
     /// Open the relocating gate again and let work outside the download manager run.
     fn open_gate(&self);
+    /// Let the chat turns take the steps the move held back. The gate must be open.
+    fn carry_on_chat_turns(&self);
     /// Run [`resume_each`] for `paused` in the background.
     fn resume_later(&self, paused: Paused);
     /// True while download `id` still reads running (its old run hasn't stopped yet).
@@ -151,6 +157,12 @@ impl MoveHost for AppMove {
         comfy::start_in_progress()
     }
 
+    fn hold_chat_turns(&self) -> bool {
+        // Taking the driver's lock waits for a step in progress to finish.
+        with_driver(Driver::hold_for_move);
+        true
+    }
+
     fn close_library(&self) -> Result<(), String> {
         self.state()
             .db
@@ -183,6 +195,11 @@ impl MoveHost for AppMove {
     fn open_gate(&self) {
         relocating::release();
         download::resume_unmanaged();
+    }
+
+    fn carry_on_chat_turns(&self) {
+        let host = AppDriverHost::new(&self.app);
+        with_driver(|driver| driver.carry_on_after_move(&host));
     }
 
     fn resume_later(&self, paused: Paused) {
@@ -276,6 +293,8 @@ fn pause_and_drain(
             host.running_job_kind() != Some(JobKind::Chat)
         }),
         WorkerProbe::new("ComfyUI start-up", || !host.comfy_starting()),
+        // A turn starts no new step while the gate is held; this waits for one mid-step.
+        WorkerProbe::new("chat turns", || host.hold_chat_turns()),
     ];
     let drained = relocating::drain(&mut probes, drain_timeout, DRAIN_POLL);
     drop(probes);
@@ -297,9 +316,11 @@ fn pause_running_downloads(host: &dyn MoveHost, paused: &mut Vec<String>) -> Res
 }
 
 /// Reopen the gate and resume what the move paused (the move failed or needed no restart).
-/// The library must be open again. The resume runs in the background ([`resume_each`]).
+/// The library must be open again. Chat turns take their held steps; the paused job resumes
+/// in the background ([`resume_each`]).
 fn resume_paused_work(host: &dyn MoveHost, paused: Paused) {
     host.open_gate();
+    host.carry_on_chat_turns();
     host.resume_later(paused);
 }
 
@@ -678,6 +699,11 @@ mod tests {
             false
         }
 
+        fn hold_chat_turns(&self) -> bool {
+            self.note("hold chat turns");
+            true
+        }
+
         fn close_library(&self) -> Result<(), String> {
             self.note("close");
             if self.close_fails {
@@ -713,6 +739,10 @@ mod tests {
 
         fn open_gate(&self) {
             self.note("open gate");
+        }
+
+        fn carry_on_chat_turns(&self) {
+            self.note("carry on chat turns");
         }
 
         fn resume_later(&self, paused: Paused) {
@@ -780,6 +810,8 @@ mod tests {
                 "pause dl-1",
                 "stop comfyui",
                 "stage Preparing",
+                // No chat turn is mid-step, and none starts one until the move ends.
+                "hold chat turns",
                 // Again, in case a start was mid-preflight when the gate shut.
                 "stop comfyui",
                 "close",
@@ -793,6 +825,8 @@ mod tests {
             None,
             "what was paused comes back after the restart"
         );
+        // Held chat turns are marked interrupted by startup recovery after the restart.
+        assert!(!host.did("carry on chat turns"));
     }
 
     #[test]
@@ -807,6 +841,7 @@ mod tests {
             "move over".into(),
             "reopen".into(),
             "open gate".into(),
+            "carry on chat turns".into(),
             "resume later".into(),
         ]));
         assert_eq!(host.resumed(), Some(paused_work()));
@@ -827,6 +862,7 @@ mod tests {
             "move over".into(),
             "reopen".into(),
             "open gate".into(),
+            "carry on chat turns".into(),
             "resume later".into(),
             "stage Error".into(),
         ]));
@@ -866,6 +902,7 @@ mod tests {
         assert!(asks > 1, "the download is asked again while it winds down");
         assert!(host.log().ends_with(&[
             "open gate".to_string(),
+            "carry on chat turns".into(),
             "resume later".into(),
             "move over".into(),
             "stage Error".into(),
@@ -888,6 +925,7 @@ mod tests {
             "close".to_string(),
             "move over".into(),
             "open gate".into(),
+            "carry on chat turns".into(),
             "resume later".into(),
             "stage Error".into(),
         ]));
@@ -962,6 +1000,7 @@ mod tests {
             "wipe".into(),
             "reopen".into(),
             "open gate".into(),
+            "carry on chat turns".into(),
             "resume later".into(),
         ]));
         assert_eq!(host.resumed(), Some(paused_work()));

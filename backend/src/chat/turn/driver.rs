@@ -24,6 +24,20 @@
 //! Before each step it checks that the chat model, and the Blueprint the step runs on, are
 //! still installed, and tells the machine when one isn't ([`Input::Missing`]).
 //!
+//! # Stop, pause and moving the library (spec 4.5)
+//!
+//! - [`Driver::stop`] (the `chat_stop` command) stops a thread's turn. A cancel or a clear
+//!   from the queue rail reaches the turn as a cancelled job ending, which counts as Stop
+//!   too. Either way the machine cancels the step's open jobs, and once the turn ends every
+//!   job listed for it in `chat_turn_jobs` that is still waiting, running or paused is
+//!   cancelled as well, so nothing is left behind. Finished results stay.
+//! - A paused job holds the turn: its next step waits until the job is resumed and ends.
+//! - While a library move holds the gate ([`crate::relocating::is_held`]) a turn starts no
+//!   new step. The move's drain waits for the driver ([`Driver::hold_for_move`]), so no step
+//!   is half done when the files move. A move that failed reopens the gate and the turns
+//!   carry on ([`Driver::carry_on_after_move`]); a move that worked restarts the app, and
+//!   startup recovery ([`super::recover`]) marks the turns interrupted.
+//!
 //! The message is written once per batch of actions, never per token: its status, text,
 //! parts (handles only, never paths) and error, then `chat://message-updated`.
 
@@ -43,7 +57,9 @@ use crate::chat::tools::host::{AppToolHost, ToolHost};
 use crate::chat::tools::schema::tool_schemas;
 use crate::chat::tools::{self, FollowUp, JobSpec, Queued, ToolContext, ToolResult, ToolStep};
 use crate::commands::AppState;
-use crate::db::{AssetRole, ChatMessage, ChatMessageUpdate, ChatStatus, Db, Job, JobKind};
+use crate::db::{
+    AssetRole, ChatMessage, ChatMessageUpdate, ChatStatus, Db, Job, JobKind, JobStatus,
+};
 use crate::ipc::{ChatJobRef, ChatMessageUpdated, KeepUntouchedRecord};
 use crate::prompt_tools::PromptToolsModelId;
 use serde_json::{json, Map, Value};
@@ -104,6 +120,10 @@ pub(crate) trait DriverHost {
 
     /// Tell the screens `message` changed.
     fn message_updated(&self, message: &ChatMessage);
+
+    /// True while a library move holds the gate ([`crate::relocating::is_held`]): no turn
+    /// starts a new step.
+    fn relocating(&self) -> bool;
 }
 
 /// The app's [`DriverHost`].
@@ -161,6 +181,10 @@ impl DriverHost for AppDriverHost<'_> {
             message: message.clone(),
         }
         .emit(self.app);
+    }
+
+    fn relocating(&self) -> bool {
+        crate::relocating::is_held()
     }
 }
 
@@ -242,6 +266,52 @@ impl Driver {
             turn.job_ended(host, event);
         }
         self.settle(host, &id);
+    }
+
+    /// Stop thread `thread_id`'s turn (Stop, spec 4.4): its running and waiting jobs are
+    /// cancelled and its message ends as cancelled. Pictures it already made stay. Does
+    /// nothing when no turn of the thread is running.
+    pub(crate) fn stop(&mut self, host: &impl DriverHost, thread_id: &str) {
+        for id in self.turn_ids(|turn| turn.chat.thread_id == thread_id) {
+            if let Some(turn) = self.turns.get_mut(&id) {
+                turn.run(host, [Input::Stop]);
+            }
+            self.settle(host, &id);
+        }
+    }
+
+    /// A library move is about to close the library: every turn starts no new step until
+    /// [`Self::carry_on_after_move`]. Runs under the driver's lock, so once it returns no
+    /// step is half done.
+    pub(crate) fn hold_for_move(&mut self) {
+        for turn in self.turns.values_mut() {
+            turn.hold_for_move();
+        }
+    }
+
+    /// The library move is over and its gate open again (the move failed or was called
+    /// off): the turns take the steps they held back. Does nothing while the gate is still
+    /// held.
+    pub(crate) fn carry_on_after_move(&mut self, host: &impl DriverHost) {
+        if host.relocating() {
+            return;
+        }
+        for id in self.turn_ids(|turn| turn.moving) {
+            if let Some(turn) = self.turns.get_mut(&id) {
+                turn.moving = false;
+                turn.run(host, [Input::RelocationEnded]);
+            }
+            self.settle(host, &id);
+        }
+    }
+
+    /// The ids of the running turns `pick` picks.
+    fn turn_ids(&self, pick: impl Fn(&RunningTurn) -> bool) -> Vec<String> {
+        self.turns
+            .iter()
+            .filter(|(_, turn)| pick(turn))
+            .map(|(id, _)| id.clone())
+            .collect()
     }
 
     /// Forget turn `id` once it ended. A turn whose message was deleted under it is stopped,
@@ -336,6 +406,10 @@ struct RunningTurn {
     gone: bool,
     /// The turn's jobs that are paused.
     paused: HashSet<String>,
+    /// The machine heard that a library move started, and not yet that it ended.
+    moving: bool,
+    /// The jobs this turn already asked the queue to cancel.
+    cancelled: HashSet<String>,
 }
 
 impl RunningTurn {
@@ -381,6 +455,8 @@ impl RunningTurn {
             error: None,
             gone: false,
             paused: HashSet::new(),
+            moving: false,
+            cancelled: HashSet::new(),
         })
     }
 
@@ -415,14 +491,30 @@ impl RunningTurn {
     }
 
     /// Feed `inputs`, run every action that comes of them, and write the message once.
+    /// While a library move holds the gate the machine hears it first, so it holds back
+    /// each new step instead of meeting the queue's refusal.
     fn run(&mut self, host: &impl DriverHost, inputs: impl IntoIterator<Item = Input>) {
         let mut inputs: VecDeque<Input> = inputs.into_iter().collect();
         while let Some(input) = inputs.pop_front() {
+            if !self.moving && host.relocating() {
+                self.hold_for_move();
+            }
             for action in self.machine.step(input) {
                 inputs.extend(self.act(host, action));
             }
         }
         self.save(host);
+    }
+
+    /// Tell the machine a library move started: it starts no new step until it hears the
+    /// move ended.
+    fn hold_for_move(&mut self) {
+        if !self.moving {
+            self.moving = true;
+            // A move starting only sets the hold: it never asks for an action.
+            let actions = self.machine.step(Input::RelocationStarted);
+            debug_assert!(actions.is_empty(), "{actions:?}");
+        }
     }
 
     /// Run `action`; the input that came of it, if any.
@@ -466,18 +558,19 @@ impl RunningTurn {
                 job_ids,
                 model_call,
             } => {
-                for job_id in &job_ids {
-                    host.cancel_job(job_id);
+                for job_id in job_ids {
+                    self.cancel(host, job_id);
                 }
                 if model_call {
                     if let Some(job_id) = self.model_job.take() {
-                        host.cancel_job(&job_id);
+                        self.cancel(host, job_id);
                     }
                 }
                 None
             }
             Action::EndTurn(end) => {
                 self.end(&end);
+                self.cancel_leftovers(host);
                 None
             }
         }
@@ -652,6 +745,31 @@ impl RunningTurn {
             return Err(e);
         }
         Ok(path)
+    }
+
+    /// Ask the queue to cancel job `job_id`, once.
+    fn cancel(&mut self, host: &impl DriverHost, job_id: String) {
+        if !self.cancelled.contains(&job_id) {
+            host.cancel_job(&job_id);
+            self.cancelled.insert(job_id);
+        }
+    }
+
+    /// The turn ended: cancel every job listed for it in `chat_turn_jobs` that is still
+    /// waiting, running or paused, so it leaves no job behind however it ended.
+    fn cancel_leftovers(&mut self, host: &impl DriverHost) {
+        let open = lock(host.db()).and_then(|db| open_turn_jobs(&db, &self.chat.message_id));
+        match open {
+            Ok(jobs) => {
+                for job in jobs {
+                    self.cancel(host, job.id);
+                }
+            }
+            Err(e) => log::warn!(
+                "chat turn {}: couldn't read its jobs: {e}",
+                self.chat.message_id
+            ),
+        }
     }
 
     /// List `job_ids` as this turn's jobs.
@@ -863,6 +981,29 @@ fn queued_ids(queued: &Queued) -> Vec<String> {
         Queued::JobThen { job_id, .. } => vec![job_id.clone()],
         Queued::Result(_) => Vec::new(),
     }
+}
+
+/// The jobs message `message_id`'s turn queued (`chat_turn_jobs`) that are still waiting,
+/// running or paused, in the order it queued them.
+///
+/// # Errors
+/// On a DB error.
+pub(crate) fn open_turn_jobs(db: &Db, message_id: &str) -> Result<Vec<Job>, String> {
+    let mut open = Vec::new();
+    for listed in db.list_chat_turn_jobs(message_id)? {
+        let Some(job_id) = listed.job_id else {
+            continue;
+        };
+        if let Some(job) = db.get_job(&job_id)? {
+            if matches!(
+                job.status,
+                JobStatus::Queued | JobStatus::Running | JobStatus::Paused
+            ) {
+                open.push(job);
+            }
+        }
+    }
+    Ok(open)
 }
 
 /// Mark message `message_id` failed with `err`: its turn couldn't start.

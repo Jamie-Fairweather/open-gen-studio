@@ -73,7 +73,8 @@ pub(crate) enum Turn {
     ToolResponse(Value),
 }
 
-/// One part of a user turn, in order. As JSON: `{"text": "…"}` or `{"picture": "img_1"}`.
+/// One part of a user turn, in order. As JSON: `{"text": "…"}` or
+/// `{"picture": {"handle": "img_1", "maxSide": 512}}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum UserPart {
@@ -84,14 +85,17 @@ pub(crate) enum UserPart {
     Picture(PicturePart),
 }
 
-/// One picture in a user turn: which one, and how big to send it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One picture in a user turn: which one, and how big to send it. As JSON, `maxSide` is
+/// left out when the picture is sent as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct PicturePart {
     /// The picture's handle (`img_1`, …).
     pub(crate) handle: String,
     /// The longest side, in pixels, to scale the picture down to before it is sent (never
     /// up). `None` sends it as it is. [`super::context`] sets it to keep the conversation
     /// within the token budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) max_side: Option<u32>,
 }
 
@@ -274,7 +278,10 @@ mod tests {
             .unwrap()],
             turns: vec![
                 Turn::User(vec![
-                    UserPart::Picture("img_1".into()),
+                    UserPart::Picture(PicturePart {
+                        handle: "img_1".into(),
+                        max_side: Some(512),
+                    }),
                     UserPart::Text("Make it {red}".into()),
                 ]),
                 Turn::Assistant(AssistantTurn {
@@ -309,7 +316,11 @@ mod tests {
             super::super::render::render(&conversation, true),
             "the model reads exactly the same text"
         );
-        assert_eq!(back.picture_handles(), ["img_1"]);
+        assert_eq!(
+            back.pictures(),
+            conversation.pictures(),
+            "with the size to send it at"
+        );
     }
 
     #[test]

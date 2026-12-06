@@ -709,7 +709,9 @@ pub(crate) mod tests {
                     "parameters": r#"{"type":"object","properties":{"prompt":{}}}"#,
                 }],
                 "turns": [{ "role": "user", "content": [
-                    { "picture": "img_1" }, { "picture": "img_2" }, { "text": "Blend them" },
+                    { "picture": { "handle": "img_1", "maxSide": 512 } },
+                    { "picture": { "handle": "img_2" } },
+                    { "text": "Blend them" },
                 ] }],
             },
         });
@@ -739,6 +741,17 @@ pub(crate) mod tests {
         assert_eq!(read.model, crate::prompt_tools::PromptToolsModelId::Qwen4B);
         assert_eq!(read.chat.message_id, "m1");
         assert_eq!(read.conversation.picture_handles(), ["img_1", "img_2"]);
+        let sizes: Vec<_> = read
+            .conversation
+            .pictures()
+            .iter()
+            .map(|p| p.max_side)
+            .collect();
+        assert_eq!(
+            sizes,
+            [Some(512), None],
+            "each picture keeps the size to send it at"
+        );
         assert_eq!(
             read.conversation.tools[0].parameters(),
             r#"{"type":"object","properties":{"prompt":{}}}"#

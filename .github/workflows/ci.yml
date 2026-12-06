@@ -136,7 +136,7 @@ jobs:
       # Let every shard finish, so one run shows every failing test.
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
 

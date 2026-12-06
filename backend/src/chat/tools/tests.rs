@@ -126,7 +126,7 @@ impl ToolHost for FakeHost {
 }
 
 /// An installed Official image Blueprint `id` of `arch` with `terms`.
-fn licensed(id: &str, arch: &str, terms: CommercialUse) -> Blueprint {
+pub(crate) fn licensed(id: &str, arch: &str, terms: CommercialUse) -> Blueprint {
     let mut bp = test_blueprint(id, arch, "txt2img");
     bp.license = Some(ModelLicense {
         name: "Test".into(),
@@ -185,6 +185,7 @@ impl Thread {
         ToolContext {
             handles: &self.handles,
             settings: &self.settings,
+            approved_blueprint_id: None,
         }
     }
 
@@ -464,6 +465,34 @@ fn a_stricter_licence_asks_first() {
     // Nothing is queued while the user is asked.
     assert!(matches!(queue(step, &host), Queued::Result(_)));
     assert!(host.queued.borrow().is_empty());
+}
+
+#[test]
+fn a_switch_the_user_approved_runs_without_asking_again() {
+    let host = FakeHost {
+        blueprints: vec![
+            licensed("z-image-turbo", "z-image", CommercialUse::Yes),
+            licensed("flux3-image-klein", "flux3", CommercialUse::RevenueCap),
+        ],
+        ..FakeHost::default()
+    };
+    let thread = Thread::on(Some("z-image-turbo"));
+    let edit = call(
+        "edit_image",
+        &[("image", "img_2"), ("instruction", "add a hat")],
+    );
+    let approved = |id| ToolContext {
+        approved_blueprint_id: Some(id),
+        ..thread.ctx()
+    };
+    let step = plan(&edit, &approved("flux3-image-klein"), &host).unwrap();
+    assert_eq!(generate_spec(&step).blueprint_id, "flux3-image-klein");
+    // A yes to some other Blueprint doesn't count for this switch.
+    let step = plan(&edit, &approved("flux2-dev"), &host).unwrap();
+    assert!(matches!(
+        step,
+        ToolStep::Result(ToolResult::NeedsConfirmation { .. })
+    ));
 }
 
 #[test]

@@ -5,7 +5,9 @@
 //! - [`Choice::Use`]: one Generate job with `img2img: {path, sourceId, edit: true}` and the
 //!   user's instruction as the prompt;
 //! - [`Choice::NeedsConfirmation`]: [`ToolResult::NeedsConfirmation`], so the user is asked
-//!   before their picture moves onto stricter terms;
+//!   before their picture moves onto stricter terms. Once they said yes, the message that
+//!   answered carries that Blueprint ([`ToolContext::approved_blueprint_id`]) and the Edit
+//!   runs on it;
 //! - [`Choice::NoneInstalled`]: its plain message ([`NO_EDIT_BLUEPRINT`]). The agent never
 //!   falls back to Vary.
 //!
@@ -44,6 +46,9 @@ pub(crate) fn plan(
         .and_then(|id| blueprints.iter().find(|bp| bp.id == id));
     let blueprint_id = match choose_edit_blueprint(current, &blueprints, host.vram_gb()) {
         Choice::Use(id) => id,
+        Choice::NeedsConfirmation { to, .. } if ctx.approved_blueprint_id == Some(to.as_str()) => {
+            to
+        }
         Choice::NeedsConfirmation {
             from,
             to,

@@ -15,6 +15,7 @@ import {
   useGalleryRailProps,
 } from "@/components/studio/use-gallery-rail-props"
 import { GalleryPanel } from "@/components/workspace"
+import { ChatEditNote } from "./chat-model-gate"
 import { ThreadRail, threadTitle } from "./thread-rail"
 
 /**
@@ -69,6 +70,7 @@ export function ChatWorkspace() {
           className="relative flex min-w-0 flex-1 flex-col transition-[margin] duration-300 ease-out motion-reduce:transition-none"
           style={{ marginRight: insetRight }}
         >
+          <ChatEditNote className="mx-6 mt-3 w-auto shrink-0" />
           {activeThread ? (
             <>
               <header className="shrink-0 border-b border-border px-6 py-3">

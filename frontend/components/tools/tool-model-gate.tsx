@@ -660,8 +660,11 @@ function OtherModelInstall({
   )
 }
 
-/** The tool's model download: the same card Downloads shows for this job, or a Queued row. */
-function PromptToolsDownloadCard({
+/**
+ * The Prompt Tools model download: the same card Downloads shows for this job (with Pause,
+ * Resume and Cancel), or a Queued row. Also shown by the Chat gate, which shares the model.
+ */
+export function PromptToolsDownloadCard({
   job,
   queued,
   speedBps,

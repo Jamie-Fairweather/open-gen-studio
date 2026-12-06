@@ -127,18 +127,9 @@ jobs:
           shared-key: release-windows
           save-if: false
 
-      # Restore only, from the Bun cache rust-cache.yml saves on dev. The cache sits
-      # on D:, the same drive as the checkout, so Bun can hard-link from it.
-      - name: Restore Bun packages
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}/bun-cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-
-
+      # No Bun cache: on Windows, installing without one (~22s) is quicker than
+      # restoring one and installing from it.
       - name: Install dependencies
-        env:
-          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
         run: bun install --frozen-lockfile
 
       - name: Write the version, commit and tag

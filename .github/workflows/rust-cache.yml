@@ -1,8 +1,8 @@
 # Saves the build caches on dev that other workflows only restore:
 #
 # - `warm`: the Rust cache of the Rust job in ci.yml (clippy and the test programs).
-# - `warm-release`: the release-profile Rust cache, and the Windows Bun cache, of
-#   release-rc.yml and release.yml.
+# - `warm-release`: the release-profile Rust cache of release-rc.yml and
+#   release.yml.
 #
 # A workflow run can only restore caches from its own branch, its base branch or
 # the default branch (dev), never from another pull request. ci.yml doesn't run on
@@ -11,9 +11,8 @@
 #
 # rust-cache only stores the dependencies, never the app's own crate, so a Rust
 # cache can only change when the lockfile, a Cargo.toml, the toolchain or these
-# workflows change. It also runs when bun.lock changes, for the Bun cache, and once
-# a week, because GitHub deletes a cache nobody used for 7 days; restoring an exact
-# match counts as a use. Run it by hand (Actions → Rust cache → Run workflow) after
+# workflows change. It also runs once a week, because GitHub deletes a cache
+# nobody used for 7 days; restoring an exact match counts as a use. Run it by hand (Actions → Rust cache → Run workflow) after
 # changing a cache setting.
 name: Rust cache
 
@@ -24,7 +23,6 @@ on:
       - backend/Cargo.lock
       - backend/Cargo.toml
       - rust-toolchain.toml
-      - bun.lock
       - .github/workflows/rust-cache.yml
       - .github/workflows/ci.yml
       - .github/workflows/release-rc.yml
@@ -115,25 +113,15 @@ jobs:
           workspaces: backend -> target
           shared-key: release-windows
 
-      # Always, so the weekly run keeps it from being deleted. The release
-      # workflows and ci.yml's Windows jobs restore it. The cache sits on D:, the
-      # same drive as the checkout, so Bun can hard-link from it.
-      - name: Cache Bun packages
-        uses: actions/cache@v6
-        with:
-          path: ${{ runner.temp }}/bun-cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-
-
+      # An exact match (`cache-hit`) has nothing new to save, so the steps below
+      # only run without one.
       - name: Install dependencies
-        env:
-          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
+        if: steps.cache.outputs.cache-hit != 'true'
         run: bun install --frozen-lockfile
 
       # The same `tauri build` as the RC workflow, so cargo builds the dependencies
       # with the same profile, features and environment. --no-bundle stops before
-      # the installer, which the cache doesn't need. An exact match (`cache-hit`)
-      # has nothing new to save.
+      # the installer, which the cache doesn't need.
       - name: Release build
         if: steps.cache.outputs.cache-hit != 'true'
         run: bun run desktop:build:unsigned --no-bundle

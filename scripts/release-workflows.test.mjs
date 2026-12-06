@@ -172,18 +172,14 @@ describe.each([
     expect(bun(release)).toEqual(bun(warmRelease))
   })
 
-  it("restores the dev Bun cache, without saving one", () => {
+  it("installs without a Bun cache, which is quicker on Windows", () => {
     const release = wf.jobs.release
-    const restore = uses(release, "actions/cache/restore")
-    const saved = uses(warmRelease, "actions/cache")
-    expect(restore.uses.split("@")[1]).toBe(saved.uses.split("@")[1])
-    expect(restore.with).toEqual(saved.with)
-    expect(
-      release.steps.some((s) => s.uses?.startsWith("actions/cache@"))
-    ).toBe(false)
-    const install = step(release, "Install dependencies")
-    expect(install.env).toEqual(step(warmRelease, "Install dependencies").env)
-    expect(install.env.BUN_INSTALL_CACHE_DIR).toBe(restore.with.path)
+    expect(release.steps.some((s) => s.uses?.startsWith("actions/cache"))).toBe(
+      false
+    )
+    expect(step(release, "Install dependencies").run).toBe(
+      "bun install --frozen-lockfile"
+    )
   })
 })
 
@@ -196,18 +192,15 @@ describe("rust-cache.yml warm-release", () => {
     const build = step(warmRelease, "Release build")
     // The same `tauri build`, minus the installer the cache doesn't need.
     expect(build.run).toBe(`${rcBuild} --no-bundle`)
-    expect(build.if).toBe("steps.cache.outputs.cache-hit != 'true'")
+    // An exact match has nothing new to save.
+    for (const s of warmRelease.steps.filter((s) => s.run)) {
+      expect(s.if, s.name).toBe("steps.cache.outputs.cache-hit != 'true'")
+    }
     expect(uses(warmRelease, "Swatinem/rust-cache").id).toBe("cache")
     // Saving is what makes this the writer: the default (always save).
     expect(uses(warmRelease, "Swatinem/rust-cache").with["save-if"]).toBe(
       undefined
     )
-  })
-
-  it("refreshes the Bun cache on every run, so the weekly run keeps it", () => {
-    for (const name of ["Cache Bun packages", "Install dependencies"]) {
-      expect(step(warmRelease, name).if, name).toBeUndefined()
-    }
   })
 })
 

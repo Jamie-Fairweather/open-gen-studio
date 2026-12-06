@@ -10,7 +10,6 @@
 //! model passes about 0.6 when the user asks for a subtle change ("slightly", "a bit").
 
 use crate::chat::agent::conversation::ToolSchema;
-use crate::chat::agent::handles::PictureTool;
 use crate::recipe::IMG2IMG_DENOISE_MIN;
 use serde_json::Value;
 
@@ -67,18 +66,6 @@ impl Tool {
     pub(crate) fn parse(name: &str) -> Option<Self> {
         let name = name.trim();
         Self::ALL.into_iter().find(|tool| tool.name() == name)
-    }
-
-    /// The picture tool this is, for the handle table's checks; `None` for
-    /// `generate_image`, which takes no picture.
-    pub(crate) fn picture_tool(self) -> Option<PictureTool> {
-        match self {
-            Self::GenerateImage => None,
-            Self::EditImage => Some(PictureTool::EditImage),
-            Self::Inpaint => Some(PictureTool::Inpaint),
-            Self::RemoveBackground => Some(PictureTool::RemoveBackground),
-            Self::Upscale => Some(PictureTool::Upscale),
-        }
     }
 
     /// What the tool does, in a sentence the model reads.
@@ -151,7 +138,8 @@ const INPAINT_PARAMS: &[Param] = &[
     Param::optional(
         "strength",
         ParamKind::Strength,
-        "How much to repaint: 1 replaces the area fully (the default); about 0.6 for a          subtle change, such as slightly or a bit.",
+        "How much to repaint: 1 replaces the area fully (the default); about 0.6 for a \
+         subtle change, such as slightly or a bit.",
     ),
 ];
 
@@ -369,6 +357,21 @@ mod tests {
             schema(Tool::Upscale)["properties"]["refine"]["type"],
             "boolean"
         );
+    }
+
+    #[test]
+    fn descriptions_have_no_stray_spaces() {
+        for tool in Tool::ALL {
+            let texts = std::iter::once(tool.description())
+                .chain(tool.params().iter().map(|param| param.description));
+            for text in texts {
+                assert!(
+                    !text.contains("  ") && text.trim() == text,
+                    "{}: {text:?}",
+                    tool.name()
+                );
+            }
+        }
     }
 
     #[test]

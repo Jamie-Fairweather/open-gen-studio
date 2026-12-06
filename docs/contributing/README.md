@@ -16,7 +16,7 @@ How to build, change and release Open Gen Studio. Product words (Blueprint, Cata
 | [LoRA packs](../../content/loras/README.md)                      | The LoRA manifest: helper LoRAs and Mine packs                                                     |
 | [Blueprint thumbnail prompts](../blueprint-thumbnail-prompts.md) | Example prompts for each Official Blueprint's `thumbnail.png`                                      |
 | [MSIX / Microsoft Store](../../packaging/msix/README.md)         | Packing the unsigned Store package; [sideloading a test build](../local-sign.md)                   |
-| [Decision records](../adr/)                                      | Short notes on why the Catalog and Registry are shaped the way they are                            |
+| [Decision records](../adr/)                                      | Short notes on why the Catalog, the Registry and chat's input storage are shaped as they are       |
 | [Audits](../audit/README.md)                                     | Dated snapshots of past audits (history, not current docs)                                         |
 
 ## Branches and commits

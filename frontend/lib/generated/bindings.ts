@@ -509,6 +509,49 @@ export const commands = {
    */
   runPromptEnhance: (args: RunPromptEnhanceArgs) =>
     __TAURI_INVOKE<Job>("run_prompt_enhance", { args }),
+  /**
+   *  Start an empty chat thread. `blueprint_id` is the Image tab's active Blueprint, which the
+   *  thread makes new pictures with; `None` (or blank) when there is none. The thread is
+   *  untitled until its first message names it.
+   */
+  chatCreateThread: (blueprintId: string | null) =>
+    __TAURI_INVOKE<ChatThread>("chat_create_thread", { blueprintId }),
+  /**
+   *  The chat threads the thread list shows (archived ones aren't), most recently active
+   *  first.
+   */
+  chatListThreads: () => __TAURI_INVOKE<ChatThread[]>("chat_list_threads"),
+  /**
+   *  Chat thread `id` with the branch on screen: each message with its place among its
+   *  versions and its pictures (a gallery picture that was deleted reads `deleted: true`).
+   *  Fails when the thread is gone.
+   */
+  chatGetThread: (id: string) =>
+    __TAURI_INVOKE<ChatThreadView>("chat_get_thread", { id }),
+  /**
+   *  Show version `message_id` of a message in thread `thread_id` (the `‹ 2 / 3 ›` switcher):
+   *  the head moves to the newest message at or below it. Returns the thread as it now reads.
+   */
+  chatSwitchBranch: (threadId: string, messageId: string) =>
+    __TAURI_INVOKE<ChatThreadView>("chat_switch_branch", {
+      threadId,
+      messageId,
+    }),
+  /**
+   *  Delete chat thread `id`: its messages and its `chat/<thread>/` folder. Its gallery
+   *  pictures stay. A thread that is already gone is not an error. Can't be undone: the
+   *  screens ask first.
+   */
+  chatDeleteThread: (id: string) =>
+    __TAURI_INVOKE<null>("chat_delete_thread", { id }),
+  /**
+   *  Delete chat message `message_id` and everything below it, with their files in
+   *  `chat/<thread>/`. Gallery pictures stay. When the head was in the branch it moves to the
+   *  branch's parent. Returns the thread as it now reads. Can't be undone: the screens ask
+   *  first.
+   */
+  chatDeleteBranch: (messageId: string) =>
+    __TAURI_INVOKE<ChatThreadView>("chat_delete_branch", { messageId }),
   /**  Where this copy gets its updates. Only `direct` (a release NSIS install) checks the feed. */
   getUpdateChannel: () => __TAURI_INVOKE<UpdateChannel>("get_update_channel"),
   /**  What a running GPU job or download means for installing an update now. */
@@ -535,6 +578,7 @@ export const events = {
   blueprintsSizes: makeEvent<BlueprintSizes>("blueprints://sizes"),
   blueprintsUpdated: makeEvent<BlueprintsUpdated>("blueprints://updated"),
   catalogProgress: makeEvent<CatalogProgress>("catalog://progress"),
+  chatThreadUpdated: makeEvent<ChatThreadUpdated>("chat://thread-updated"),
   customNodesUpdated: makeEvent<CustomNodesUpdated>("custom-nodes://updated"),
   dataDirCloseBlocked: makeEvent<DataDirCloseBlocked>(
     "data-dir://close-blocked"
@@ -795,6 +839,22 @@ export type ArchVariant = {
   capabilities: ArchCapabilities | null
 }
 
+/**
+ *  What a picture is to the message that lists it (`chat_message_assets.role`). Only the
+ *  host writes these, so any other text is a read error.
+ */
+export type AssetRole =
+  /**  A picture the user dropped in, pasted or picked. */
+  | "input"
+  /**  A picture the turn made. */
+  | "output"
+  /**  A mask a tool used (inpaint's area). */
+  | "mask"
+  /**  What "keep untouched areas" found changed. */
+  | "change_mask"
+  /**  An Edit's picture before "keep untouched areas" blended it. */
+  | "raw_edit"
+
 /**  A newer version the update feed offers. */
 export type AvailableUpdate = {
   /**  The new version, e.g. `0.3.0`. */
@@ -977,12 +1037,162 @@ export type CatalogProgress = {
   message: string
 }
 
+/**  One picture a message lists, as the screens show it. */
+export type ChatAssetView = {
+  /**  Its place in the message's list, from 0. */
+  idx: number
+  /**  What it is to the message. */
+  role: AssetRole
+  /**  Its gallery row, while the picture is in the gallery. */
+  galleryItem: GalleryItem | null
+  /**  Its file, for one outside the gallery (a copied input, a mask). */
+  path: string | null
+  /**  Anything else about it, as JSON. */
+  metaJson: string
+  /**
+   *  Nothing is left to show: its gallery picture was deleted, or its file is gone. The
+   *  screens show a "This picture was deleted" placeholder.
+   */
+  deleted: boolean
+}
+
 /**  Which chat message a job or a picture belongs to. */
 export type ChatJobRef = {
   /**  The thread (`chat_threads.id`). */
   threadId: string
   /**  The assistant message whose turn queued the job (`chat_messages.id`). */
   messageId: string
+}
+
+/**  One message in a thread (`chat_messages`). */
+export type ChatMessage = {
+  /**  Its id (a uuid). */
+  id: string
+  /**  The thread it belongs to. */
+  threadId: string
+  /**
+   *  The message it follows; `None` for a first message. Messages with the same parent
+   *  are branches.
+   */
+  parentId: string | null
+  /**  Who wrote it. */
+  role: ChatRole
+  /**  Where its turn is. */
+  status: ChatStatus
+  /**  The text shown. */
+  content: string
+  /**
+   *  Tool calls and results, reasoning and the prompts sent, as JSON. It names pictures by
+   *  handle only, never by file path: this JSON isn't stored relative to the library.
+   */
+  partsJson: string
+  /**  Why the turn failed, in plain words. */
+  error: string | null
+  /**  When it was written (unix seconds). */
+  createdAt: number
+  /**  When it last changed (unix seconds). */
+  updatedAt: number
+}
+
+/**  One message of the branch on screen. */
+export type ChatMessageView = {
+  /**  The message. */
+  message: ChatMessage
+  /**
+   *  Its place among its versions (the messages with the same parent), from 0, oldest
+   *  first: the `‹ 2 / 3 ›` switcher shows `sibling_index + 1`.
+   */
+  siblingIndex: number
+  /**  How many versions there are, itself included. */
+  siblingCount: number
+  /**  The pictures it lists, in order. */
+  assets: ChatAssetView[]
+}
+
+/**
+ *  Who wrote a chat message (`chat_messages.role`). Only the host writes messages, so any
+ *  other text is a read error.
+ */
+export type ChatRole =
+  /**  The person using the app. */
+  | "user"
+  /**  The agent's reply. */
+  | "assistant"
+  /**  A tool's result, handed back to the agent. */
+  | "tool"
+
+/**  Where a chat message's turn is (`chat_messages.status`). */
+export type ChatStatus =
+  /**  Written, but its turn hasn't started (waiting for the queue). */
+  | "pending"
+  /**  Its turn is running: the chat model or a tool Job. */
+  | "running"
+  /**  Finished. */
+  | "done"
+  /**  Stopped with an error; the message's `error` says why. */
+  | "failed"
+  /**  Stopped by the user. */
+  | "cancelled"
+  /**  Was still pending or running when the app closed. */
+  | "interrupted"
+
+/**  One chat thread (`chat_threads`). */
+export type ChatThread = {
+  /**  Its id (a uuid). */
+  id: string
+  /**  Shown in the thread list; empty until one is given. */
+  title: string
+  /**  The tip of the branch on screen; `None` before the first message. */
+  headMessageId: string | null
+  /**  The thread's settings (default Blueprint, keep-untouched values) as JSON. */
+  settingsJson: string
+  /**  Hidden from the thread list. */
+  archived: boolean
+  /**  When it was made (unix seconds). */
+  createdAt: number
+  /**  When a message was last added or the head last moved (unix seconds). */
+  updatedAt: number
+}
+
+/**
+ *  A thread's settings (`chat_threads.settings_json`), stored as
+ *  `{"blueprintId": "…" | null, "keepUntouched": true | false}`. A field the stored JSON
+ *  lacks (a thread an older build made, or `{}`) takes its default, and JSON that can't be
+ *  read gives all the defaults ([`Self::parse`]). The screens always get every field.
+ */
+export type ChatThreadSettings = {
+  /**
+   *  The Blueprint the thread makes new pictures with: the Image tab's active one when the
+   *  thread was made. `None` when there was none; the agent then picks one.
+   */
+  blueprintId: string | null
+  /**  Run "keep untouched areas" after each Edit. On by default. */
+  keepUntouched: boolean
+}
+
+/**
+ *  `chat://thread-updated` payload: a chat thread was made, changed (its head moved, a
+ *  branch was deleted) or deleted. The screens read it again with `chat_get_thread`, or drop
+ *  it when `deleted`.
+ */
+export type ChatThreadUpdated = {
+  /**  The thread (`chat_threads.id`). */
+  threadId: string
+  /**  The thread is gone. */
+  deleted: boolean
+}
+
+/**  A thread with the branch on screen, as `chat_get_thread` returns it. */
+export type ChatThreadView = {
+  /**  The thread's row. */
+  thread: ChatThread
+  /**  Its settings, read from `thread.settings_json`. */
+  settings: ChatThreadSettings
+  /**
+   *  The branch that ends at the thread's head, first message first. Empty before the
+   *  first message.
+   */
+  messages: ChatMessageView[]
 }
 
 /**  One downloadable file suggested for a RecipeArch (latest published version). */

@@ -16,9 +16,12 @@ mod workflows;
 
 pub(crate) use ensure::{check_tool_nodes_loaded, download_files};
 pub use ensure::{http_files, list_models, model_for_run, model_ready, set_active_model};
+/// The upload sweep's view of a library, for chat's sweep tests.
+#[cfg(test)]
+pub(crate) use io::unused_library_uploads;
 pub use io::{discard_upload, paste_clipboard_image, save_temp_image, sweep as sweep_uploads};
 pub(crate) use io::{
-    displayed_size, is_saved_upload, leftover_files as leftover_uploads, stage_controlnet_input,
+    displayed_size, is_library_upload, leftover_files as leftover_uploads, stage_controlnet_input,
     stage_img2img_input, stage_mask_input, stage_segment_input, stage_style_input,
     stage_upscale_input, StagedInput,
 };

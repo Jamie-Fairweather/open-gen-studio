@@ -8,12 +8,14 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
 /// Data-folder subfolders the UI loads images from: generated images, their
-/// thumbnails, live previews, image-to-prompt uploads, and Mine pack thumbnails.
+/// thumbnails, live previews, image-to-prompt uploads, chat threads' copied inputs and
+/// masks, and Mine pack thumbnails.
 const IMAGE_FOLDERS: &[&str] = &[
     "gallery",
     "previews",
     "tmp",
     "prompt-tools",
+    "chat",
     "blueprints/user",
     "loras/user",
 ];

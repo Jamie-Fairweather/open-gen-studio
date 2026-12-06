@@ -89,6 +89,7 @@ pub(crate) const MIGRATE_NAMES: &[&str] = &[
     "blueprints",
     "loras",
     "prompt-tools",
+    "chat",
     "downloads",
     "tmp",
     "remote-size-cache.json",

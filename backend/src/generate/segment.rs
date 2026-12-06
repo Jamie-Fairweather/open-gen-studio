@@ -13,7 +13,7 @@
 //! while it is missing, so a job that would fail is never queued.
 
 use super::gallery::ensure_under_gallery;
-use super::img2img::input_image_file;
+use super::img2img::input_image_in;
 use super::run::{run_workflow, save_run_images, JobRun};
 use super::upscale::SourceRecord;
 use super::GenerateOutput;
@@ -65,11 +65,17 @@ fn clip_name() -> &'static str {
     crate::control_models::segmentation_file().filename
 }
 
-/// The picture a Select by name job masks: the mask editor's start image, a gallery image or
-/// an upload (see [`input_image_file`]).
+/// The picture a Select by name job masks: the mask editor's start image or a chat
+/// thread's picture, so a gallery image, an upload or a chat input (see
+/// [`super::img2img::input_image_file`]).
 fn select_image_file(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
-    input_image_file(
-        app,
+    select_image_in(&crate::app_paths::app_data_dir(app)?, path)
+}
+
+/// [`select_image_file`] in the library at `library`.
+fn select_image_in(library: &Path, path: &str) -> Result<PathBuf, String> {
+    input_image_in(
+        library,
         path,
         "The picture to select in is gone. Pick it again.",
         "Select by name only works on a gallery image or an image you dropped, pasted or \
@@ -350,6 +356,32 @@ mod tests {
         let mut out = std::io::Cursor::new(Vec::new());
         image.into().write_to(&mut out, ImageFormat::Png).unwrap();
         out.into_inner()
+    }
+
+    #[test]
+    fn select_by_name_may_read_a_chat_input_but_no_other_file() {
+        use super::super::img2img::tests::{at, library_with};
+        let thread = "6f1c2a8e-4b1d-4c55-9a43-0c2d7e9b1f10";
+        let input = format!("chat/{thread}/inputs/input_a.png");
+        let library = library_with(&[
+            &input,
+            "gallery/2026-12-06/a.png",
+            "prompt-tools/upload_a.png",
+            "secret.png",
+            "chat/not-a-thread/inputs/a.png",
+        ]);
+        for ok in [
+            input.as_str(),
+            "gallery/2026-12-06/a.png",
+            "prompt-tools/upload_a.png",
+        ] {
+            assert!(select_image_in(&library, &at(&library, ok)).is_ok(), "{ok}");
+        }
+        for refused in ["secret.png", "chat/not-a-thread/inputs/a.png"] {
+            let err = select_image_in(&library, &at(&library, refused)).unwrap_err();
+            assert!(err.contains("only works on"), "{refused}: {err}");
+        }
+        let _ = std::fs::remove_dir_all(&library);
     }
 
     #[test]

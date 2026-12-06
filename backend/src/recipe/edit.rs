@@ -111,6 +111,29 @@ const KONTEXT_SIZES: [(u32, u32); 17] = [
 /// First node id an edit adds (style references start at 500).
 const EDIT_FIRST_NODE: u64 = 600;
 
+/// The way a Blueprint of `profile`'s arch and `flow_type` edits a picture, whatever the job
+/// asks: the capability half of [`check_edit`], which Chat also uses to find the Blueprints
+/// that can edit (`chat::choice::edit_supported`).
+///
+/// # Errors
+/// When the arch can't edit, or edits only with a model trained to
+/// ([`ArchProfile::edit_needs_edit_flow`]) and this is no edit Blueprint.
+pub(crate) fn edit_method(profile: &ArchProfile, flow_type: &str) -> Result<EditMethod, String> {
+    let method = profile.edit.ok_or_else(|| {
+        format!(
+            "Edit doesn't work with {} models yet. Switch the picture back to Vary, or pick a Blueprint that can edit.",
+            profile.label
+        )
+    })?;
+    if profile.edit_needs_edit_flow && RecipeFlow::parse(flow_type) != Some(RecipeFlow::Edit) {
+        return Err(format!(
+            "This {} Blueprint can't edit: only one made to edit can. Switch the picture back to Vary, or pick a Blueprint that can edit.",
+            profile.label
+        ));
+    }
+    Ok(method)
+}
+
 /// The way a Blueprint of `profile`'s arch and `flow_type` edits, when `values` asks for an
 /// edit; `None` when it doesn't.
 ///
@@ -126,18 +149,7 @@ pub(crate) fn check_edit(
     if !read_img2img(values)?.is_some_and(|r| r.edit) {
         return Ok(None);
     }
-    let method = profile.edit.ok_or_else(|| {
-        format!(
-            "Edit doesn't work with {} models yet. Switch the picture back to Vary, or pick a Blueprint that can edit.",
-            profile.label
-        )
-    })?;
-    if profile.edit_needs_edit_flow && RecipeFlow::parse(flow_type) != Some(RecipeFlow::Edit) {
-        return Err(format!(
-            "This {} Blueprint can't edit: only one made to edit can. Switch the picture back to Vary, or pick a Blueprint that can edit.",
-            profile.label
-        ));
-    }
+    let method = edit_method(profile, flow_type)?;
     if read_controlnet(values)?.is_some() {
         return Err(
             "Edit can't use a ControlNet image yet. Remove it, or switch the picture back to Vary."

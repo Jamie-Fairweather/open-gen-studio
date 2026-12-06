@@ -250,6 +250,20 @@ pub struct ChatThreadUpdated {
     pub deleted: bool,
 }
 
+/// `chat://message-updated` payload: a running turn wrote its message (its status, text,
+/// parts or error) or listed a new picture on it. Sent once per step, never per token. The
+/// screens show `message` as it is, and read the thread again with `chat_get_thread` for
+/// its pictures.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Event)]
+#[tauri_specta(event_name = "chat://message-updated")]
+#[serde(rename_all = "camelCase")]
+pub struct ChatMessageUpdated {
+    /// The thread (`chat_threads.id`).
+    pub thread_id: String,
+    /// The message as it now reads.
+    pub message: crate::db::ChatMessage,
+}
+
 /// What a generate job stores in `jobs.params_json`: the Blueprint and the control values the
 /// Studio sent. The seed is resolved before the job is stored, and the upscale request is
 /// filled in (filename, scale, kind) once the run starts.

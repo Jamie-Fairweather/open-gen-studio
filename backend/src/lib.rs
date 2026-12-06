@@ -236,6 +236,9 @@ pub fn run() {
 
             // Stale live-preview frames from crashed/interrupted jobs.
             generate::clear_live_previews(app.handle());
+            // Chat turns run in the background, driven by job endings: listen before the
+            // worker starts any job, so no ending is missed.
+            chat::turn::driver::listen(app.handle().clone());
             // After the stale previews are gone: a job it starts writes fresh ones.
             gpu_jobs::start_worker(app.handle().clone());
 

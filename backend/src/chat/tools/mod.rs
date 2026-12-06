@@ -1,5 +1,6 @@
 //! Chat's five v1 agent tools (spec #391, section 5): a parsed tool call becomes queued jobs
-//! or a plain tool result. There is no turn loop here (#410 drives it).
+//! or a plain tool result. There is no turn loop here: the turn driver
+//! ([`crate::chat::turn::driver`]) runs it.
 //!
 //! 1. [`plan`] checks the call's arguments ([`args`]), resolves its picture handle through
 //!    the thread's [`HandleTable`], asks the [`ToolHost`] what is installed, and says what to
@@ -69,7 +70,7 @@ pub(crate) enum ToolStep {
     QueueThen {
         /// The job to queue now.
         first: JobSpec,
-        /// What to queue when `first` is done (#410 queues it).
+        /// What to queue when `first` is done (the turn driver queues it).
         then: FollowUp,
     },
     /// Queue nothing: pass this result on.

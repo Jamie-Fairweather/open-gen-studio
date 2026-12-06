@@ -31,10 +31,14 @@ const INPUTS_DIR: &str = "inputs";
 const TITLE_MAX_CHARS: usize = 60;
 
 /// Said when a thread asked for is gone.
-const THREAD_GONE: &str = "That chat thread no longer exists.";
+pub(crate) const THREAD_GONE: &str = "That chat thread no longer exists.";
 
 /// Said when a message asked for is gone.
-const MESSAGE_GONE: &str = "That chat message no longer exists.";
+pub(crate) const MESSAGE_GONE: &str = "That chat message no longer exists.";
+
+/// The setting that holds Chat's thinking switch, for every thread (decision 7):
+/// `"true"` or `"false"`. Unset means on.
+pub(crate) const SETTING_CHAT_THINKING: &str = "chat_thinking";
 
 /// A thread's settings (`chat_threads.settings_json`), stored as
 /// `{"blueprintId": "…" | null, "keepUntouched": true | false}`. A field the stored JSON
@@ -194,10 +198,6 @@ pub(crate) fn chat_input_file(library: &Path, file: &Path) -> Option<PathBuf> {
 /// # Errors
 /// When `src` isn't a gallery image, an upload or a chat input, isn't a PNG, JPEG or WebP
 /// image up to 50 MB, or the copy can't be written.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the chat turn loop (#410) copies inputs in")
-)]
 pub(crate) fn import_input(
     library: &Path,
     thread_id: &str,
@@ -246,19 +246,29 @@ pub(crate) fn title_from_message(text: &str) -> String {
 ///
 /// # Errors
 /// When the DB can't be written.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the chat turn loop (#410) names a thread when it sends the first message"
-    )
-)]
 pub(crate) fn name_thread(db: &Db, thread_id: &str, text: &str) -> Result<bool, String> {
     let title = title_from_message(text);
     if title.is_empty() {
         return Ok(false);
     }
     db.set_chat_title_if_empty(thread_id, &title)
+}
+
+/// Whether the chat model thinks before it answers: Chat's thinking switch, on unless it
+/// was turned off ([`SETTING_CHAT_THINKING`]).
+///
+/// # Errors
+/// When the DB can't be read.
+pub(crate) fn thinking(db: &Db) -> Result<bool, String> {
+    Ok(db.get_setting(SETTING_CHAT_THINKING)?.as_deref() != Some("false"))
+}
+
+/// Turn Chat's thinking switch on or off, for every thread.
+///
+/// # Errors
+/// When the DB can't be written.
+pub(crate) fn set_thinking(db: &Db, on: bool) -> Result<(), String> {
+    db.set_setting(SETTING_CHAT_THINKING, if on { "true" } else { "false" })
 }
 
 /// Start an empty thread that makes pictures with `blueprint_id` (the Image tab's active
@@ -523,6 +533,21 @@ mod tests {
             None
         );
         assert_eq!(thread_view(db, "gone").unwrap_err(), THREAD_GONE);
+    }
+
+    #[test]
+    fn thinking_is_on_until_turned_off_and_the_choice_persists() {
+        let mut t = temp_db();
+        assert!(thinking(&t.db).unwrap(), "decision 7: on by default");
+        set_thinking(&t.db, false).unwrap();
+        assert!(!thinking(&t.db).unwrap());
+        // A library setting: still off after a restart.
+        let dir = t.dir().to_path_buf();
+        t.db.close_disk().unwrap();
+        t.db = Db::open(&dir).unwrap();
+        assert!(!thinking(&t.db).unwrap());
+        set_thinking(&t.db, true).unwrap();
+        assert!(thinking(&t.db).unwrap());
     }
 
     #[test]

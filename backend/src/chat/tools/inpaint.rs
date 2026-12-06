@@ -3,7 +3,7 @@
 //! It takes two jobs that can't be queued at once: the mask only exists once the Select by
 //! name job finishes (its `done` event carries `maskPath`). So the plan is a
 //! [`ToolStep::QueueThen`]: first the Select by name job, then
-//! [`FollowUp::InpaintAfterMask`], which #410 turns into the inpaint job with
+//! [`FollowUp::InpaintAfterMask`], which the turn driver turns into the inpaint job with
 //! [`InpaintAfterMask::job_spec`] once the mask is there. The pair counts as one tool call.
 //!
 //! The inpaint runs on the thread's Blueprint ([`thread_blueprint`]): every model family can

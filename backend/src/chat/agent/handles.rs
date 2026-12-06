@@ -81,6 +81,7 @@ pub(crate) struct HandleTable {
 
 impl HandleTable {
     /// An empty table.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the app starts from `Default`"))]
     pub(crate) fn new() -> Self {
         Self::default()
     }
@@ -114,6 +115,13 @@ impl HandleTable {
     }
 
     /// Make `handle` the latest picture. False when there is no such handle.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "a picture listed again becomes the latest through `add`"
+        )
+    )]
     pub(crate) fn set_latest(&mut self, handle: &str) -> bool {
         match self.entries.iter().position(|e| e.handle == handle.trim()) {
             Some(index) => {

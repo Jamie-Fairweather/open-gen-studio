@@ -1,9 +1,14 @@
-//! Chat threads: make, list, read, switch branch and delete. Sending messages and running
-//! turns come with the turn loop (#410). Every change sends `chat://thread-updated`.
+//! Chat threads: make, list, read, switch branch and delete; send, retry and edit messages,
+//! which start a turn; and the thinking switch. Every change to a thread sends
+//! `chat://thread-updated`; a running turn sends `chat://message-updated` as it goes.
 
 use super::util::run_blocking;
 use super::AppState;
 use crate::chat::store::{self, ChatThreadView};
+use crate::chat::turn::driver::{with_driver, AppDriverHost};
+use crate::chat::turn::start::{
+    self, ChatImageInput, ChatPictureRef, ChatTurnStarted, SendRequest,
+};
 use crate::db::ChatThread;
 use crate::ipc::ChatThreadUpdated;
 use tauri::{AppHandle, Manager};
@@ -121,6 +126,98 @@ pub async fn chat_delete_branch(
         emit_updated(&app, &thread_id, false);
         let db = state.db.lock().map_err(|e| e.to_string())?;
         store::thread_view(&db, &thread_id)
+    })
+    .await
+}
+
+/// Send a message and start the turn that answers it. `thread_id` `None` starts a new
+/// thread. The message follows `parent_id`, else the thread's head; with `continue_from`
+/// ("Continue from here") it follows the message listing that picture, and the picture
+/// becomes the latest one. Dropped or pasted `images` are copied into the thread's folder.
+/// `approved_blueprint_id` answers a licence question. Returns at once: the turn runs in
+/// the background and reports on `chat://message-updated`.
+#[tauri::command]
+#[specta::specta]
+pub async fn chat_send_message(
+    app: AppHandle,
+    thread_id: Option<String>,
+    parent_id: Option<String>,
+    text: String,
+    images: Vec<ChatImageInput>,
+    continue_from: Option<ChatPictureRef>,
+    approved_blueprint_id: Option<String>,
+) -> Result<ChatTurnStarted, String> {
+    run_blocking(move || {
+        let req = SendRequest {
+            thread_id,
+            parent_id,
+            text,
+            images,
+            continue_from,
+            approved_blueprint_id,
+        };
+        let host = AppDriverHost::new(&app);
+        let started = with_driver(|driver| start::send_message(driver, &host, req))?;
+        emit_updated(&app, &started.thread_id, false);
+        Ok(started)
+    })
+    .await
+}
+
+/// Retry reply `message_id`: a new reply beside it answers the same message again, and
+/// the `‹ 2 / 2 ›` switcher shows both. The old reply stays.
+#[tauri::command]
+#[specta::specta]
+pub async fn chat_retry(app: AppHandle, message_id: String) -> Result<ChatTurnStarted, String> {
+    run_blocking(move || {
+        let host = AppDriverHost::new(&app);
+        let started = with_driver(|driver| start::retry(driver, &host, &message_id))?;
+        emit_updated(&app, &started.thread_id, false);
+        Ok(started)
+    })
+    .await
+}
+
+/// Edit user message `message_id` to say `text`: a new message beside it, with the same
+/// pictures, and a turn that answers it. The old message and its replies stay.
+#[tauri::command]
+#[specta::specta]
+pub async fn chat_edit_message(
+    app: AppHandle,
+    message_id: String,
+    text: String,
+) -> Result<ChatTurnStarted, String> {
+    run_blocking(move || {
+        let host = AppDriverHost::new(&app);
+        let started = with_driver(|driver| start::edit_message(driver, &host, &message_id, &text))?;
+        emit_updated(&app, &started.thread_id, false);
+        Ok(started)
+    })
+    .await
+}
+
+/// Whether Chat's model thinks before it answers, for every thread. On until turned off
+/// (decision 7).
+#[tauri::command]
+#[specta::specta]
+pub async fn chat_get_thinking(app: AppHandle) -> Result<bool, String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        store::thinking(&db)
+    })
+    .await
+}
+
+/// Turn Chat's thinking on or off, for every thread. Off answers sooner; a turn already
+/// running keeps the choice it started with.
+#[tauri::command]
+#[specta::specta]
+pub async fn chat_set_thinking(app: AppHandle, on: bool) -> Result<(), String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        store::set_thinking(&db, on)
     })
     .await
 }

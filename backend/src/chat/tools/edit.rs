@@ -12,7 +12,8 @@
 //!   falls back to Vary.
 //!
 //! The job's spec carries "keep untouched areas" with the thread's setting
-//! ([`KeepUntouchedParams::on`]); #410 passes it to the queue once #407 adds the field.
+//! ([`KeepUntouchedParams::on`]), and the host passes it to the queue
+//! ([`super::host::queue_request`]).
 //!
 //! [`NO_EDIT_BLUEPRINT`]: crate::chat::choice::blueprint::NO_EDIT_BLUEPRINT
 

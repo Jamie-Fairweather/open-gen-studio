@@ -4,11 +4,21 @@
 //!   decides what happens next: call the model, run a tool, queue an inpaint after its
 //!   mask, or end the turn. It holds no app state, so its tests run with a fake model and
 //!   fake jobs.
+//! - [`driver`]: runs the machine against the real queue, driven by job endings, and
+//!   writes the message as the turn goes.
+//! - [`start`]: send, retry and edit write the messages a turn needs and start it.
+//! - [`history`]: a branch as the agent reads it: turns, picture handles and files.
+//! - [`parts`]: what a message's turn did (`parts_json`).
 //!
-//! The driver that runs the machine against the real queue is #410; the stop, pause and
-//! library-move wiring is #413.
+//! The stop, pause and library-move wiring is #413.
 
+pub(crate) mod driver;
+pub(crate) mod history;
 pub(crate) mod machine;
+pub(crate) mod parts;
+pub(crate) mod start;
 
+#[cfg(test)]
+mod driver_tests;
 #[cfg(test)]
 mod tests;

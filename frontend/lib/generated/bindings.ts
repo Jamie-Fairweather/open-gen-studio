@@ -553,6 +553,58 @@ export const commands = {
    */
   chatDeleteBranch: (messageId: string) =>
     __TAURI_INVOKE<ChatThreadView>("chat_delete_branch", { messageId }),
+  /**
+   *  Send a message and start the turn that answers it. `thread_id` `None` starts a new
+   *  thread. The message follows `parent_id`, else the thread's head; with `continue_from`
+   *  ("Continue from here") it follows the message listing that picture, and the picture
+   *  becomes the latest one. Dropped or pasted `images` are copied into the thread's folder.
+   *  `approved_blueprint_id` answers a licence question. Returns at once: the turn runs in
+   *  the background and reports on `chat://message-updated`.
+   */
+  chatSendMessage: (
+    threadId: string | null,
+    parentId: string | null,
+    text: string,
+    images: ChatImageInput[],
+    continueFrom: {
+      /**  The message that lists it. */
+      messageId: string
+      /**  Its place in that message's list (`ChatAssetView.idx`). */
+      idx: number
+    } | null,
+    approvedBlueprintId: string | null
+  ) =>
+    __TAURI_INVOKE<ChatTurnStarted>("chat_send_message", {
+      threadId,
+      parentId,
+      text,
+      images,
+      continueFrom,
+      approvedBlueprintId,
+    }),
+  /**
+   *  Retry reply `message_id`: a new reply beside it answers the same message again, and
+   *  the `‹ 2 / 2 ›` switcher shows both. The old reply stays.
+   */
+  chatRetry: (messageId: string) =>
+    __TAURI_INVOKE<ChatTurnStarted>("chat_retry", { messageId }),
+  /**
+   *  Edit user message `message_id` to say `text`: a new message beside it, with the same
+   *  pictures, and a turn that answers it. The old message and its replies stay.
+   */
+  chatEditMessage: (messageId: string, text: string) =>
+    __TAURI_INVOKE<ChatTurnStarted>("chat_edit_message", { messageId, text }),
+  /**
+   *  Whether Chat's model thinks before it answers, for every thread. On until turned off
+   *  (decision 7).
+   */
+  chatGetThinking: () => __TAURI_INVOKE<boolean>("chat_get_thinking"),
+  /**
+   *  Turn Chat's thinking on or off, for every thread. Off answers sooner; a turn already
+   *  running keeps the choice it started with.
+   */
+  chatSetThinking: (on: boolean) =>
+    __TAURI_INVOKE<null>("chat_set_thinking", { on }),
   /**  Where this copy gets its updates. Only `direct` (a release NSIS install) checks the feed. */
   getUpdateChannel: () => __TAURI_INVOKE<UpdateChannel>("get_update_channel"),
   /**  What a running GPU job or download means for installing an update now. */
@@ -579,6 +631,7 @@ export const events = {
   blueprintsSizes: makeEvent<BlueprintSizes>("blueprints://sizes"),
   blueprintsUpdated: makeEvent<BlueprintsUpdated>("blueprints://updated"),
   catalogProgress: makeEvent<CatalogProgress>("catalog://progress"),
+  chatMessageUpdated: makeEvent<ChatMessageUpdated>("chat://message-updated"),
   chatThreadUpdated: makeEvent<ChatThreadUpdated>("chat://thread-updated"),
   customNodesUpdated: makeEvent<CustomNodesUpdated>("custom-nodes://updated"),
   dataDirCloseBlocked: makeEvent<DataDirCloseBlocked>(
@@ -610,6 +663,12 @@ export type AcceptanceGate = {
   pageUrl: string
   /**  The file asked for (with the user's token) to check acceptance. */
   checkUrl: string
+}
+
+/**  [`ChatPart::Approval`]. */
+export type ApprovalPart = {
+  /**  The Blueprint the user said yes to. */
+  blueprintId: string
 }
 
 /**  What a Blueprint of this arch can do. The Creator writes these into new Blueprints. */
@@ -1057,6 +1116,24 @@ export type ChatAssetView = {
   deleted: boolean
 }
 
+/**  A picture the user added to a message. */
+export type ChatImageInput =
+  /**  A Gallery picture, by its id. It stays a Gallery picture, so every tool works on it. */
+  | {
+      kind: "gallery"
+      /**  The Gallery item's id. */
+      id: string
+    }
+  /**
+   *  A picture file the user dropped, pasted or picked (an upload). It is copied into the
+   *  thread's folder, so it outlives the upload sweep.
+   */
+  | {
+      kind: "file"
+      /**  The file. */
+      path: string
+    }
+
 /**  Which chat message a job or a picture belongs to. */
 export type ChatJobRef = {
   /**  The thread (`chat_threads.id`). */
@@ -1095,6 +1172,19 @@ export type ChatMessage = {
   updatedAt: number
 }
 
+/**
+ *  `chat://message-updated` payload: a running turn wrote its message (its status, text,
+ *  parts or error) or listed a new picture on it. Sent once per step, never per token. The
+ *  screens show `message` as it is, and read the thread again with `chat_get_thread` for
+ *  its pictures.
+ */
+export type ChatMessageUpdated = {
+  /**  The thread (`chat_threads.id`). */
+  threadId: string
+  /**  The message as it now reads. */
+  message: ChatMessage
+}
+
 /**  One message of the branch on screen. */
 export type ChatMessageView = {
   /**  The message. */
@@ -1108,6 +1198,42 @@ export type ChatMessageView = {
   siblingCount: number
   /**  The pictures it lists, in order. */
   assets: ChatAssetView[]
+}
+
+/**
+ *  One part of a chat message. As JSON: `{"type": "reply", …}`, with the part's fields
+ *  beside the tag.
+ */
+export type ChatPart =
+  /**  On a user message: it answers a licence question, so Edits may run on this Blueprint. */
+  | ({
+      type: "approval"
+    } & ApprovalPart)
+  /**  One model answer. */
+  | ({
+      type: "reply"
+    } & ReplyPart)
+  /**
+   *  What came of a tool call, or of an answer that couldn't be used, as sent back to the
+   *  model.
+   */
+  | ({
+      type: "toolResult"
+    } & ToolResultPart)
+  /**
+   *  An Edit waits for the user's yes before it moves the picture onto stricter licence
+   *  terms. The message that says yes carries `to` as its approved Blueprint.
+   */
+  | ({
+      type: "confirm"
+    } & ConfirmPart)
+
+/**  A picture a message lists, for "Continue from here". */
+export type ChatPictureRef = {
+  /**  The message that lists it. */
+  messageId: string
+  /**  Its place in that message's list (`ChatAssetView.idx`). */
+  idx: number
 }
 
 /**
@@ -1194,6 +1320,16 @@ export type ChatThreadView = {
    *  first message.
    */
   messages: ChatMessageView[]
+}
+
+/**  The messages a started turn wrote. */
+export type ChatTurnStarted = {
+  /**  The thread. */
+  threadId: string
+  /**  The user's message the turn answers. */
+  userMessageId: string
+  /**  The assistant message the turn writes. */
+  messageId: string
 }
 
 /**  One downloadable file suggested for a RecipeArch (latest published version). */
@@ -1299,6 +1435,21 @@ export type CommercialUse =
   | "revenueCap"
   /**  The license's wording leaves it unclear. */
   | "unclear"
+
+/**  [`ChatPart::Confirm`]. */
+export type ConfirmPart = {
+  /**  The thread's Blueprint. */
+  from: string
+  /**  The Blueprint the Edit would run on. */
+  to: string
+  /**
+   *  `from`'s commercial terms; `None` for the user's own model (a Mine Blueprint with no
+   *  licence).
+   */
+  fromTerms: CommercialUse | null
+  /**  `to`'s commercial terms, stricter than `from_terms`. */
+  toTerms: CommercialUse | null
+}
 
 /**  One catalog row as the Studio shows it. */
 export type ControlModelInfo = {
@@ -2836,6 +2987,21 @@ export type RemoveBackgroundParams = {
   instruction?: string | null
 }
 
+/**  [`ChatPart::Reply`]. */
+export type ReplyPart = {
+  /**  The reply text, without the tool call. */
+  text: string
+  /**  The model's reasoning, when it thought first. */
+  reasoning: string | null
+  /**  The tool it called, if any. */
+  call: ToolCall | null
+  /**
+   *  The answer exactly as the model wrote it, up to its first `</tool_call>`, so the
+   *  model reads its own words back.
+   */
+  echo: string
+}
+
 export type ResolvedModelUrl = {
   /**  The host that takes a token, or `None` for a plain file link. */
   provider: ProviderKind | null
@@ -3277,6 +3443,34 @@ export type TokenSaveCheck =
    *  unchecked; a wrong token still shows up when a download starts.
    */
   | "unverified"
+
+/**
+ *  A tool call the model made: `<function=NAME>` with its `<parameter=KEY>` values. As
+ *  JSON its arguments are `[[key, value], …]`, so their order survives.
+ */
+export type ToolCall = {
+  /**  The tool's name. */
+  name: string
+  /**
+   *  Each parameter and its value, in the order the model wrote them. Values stay text
+   *  (a count arrives as `"2"`); the tool's schema decides their types.
+   */
+  arguments: [string, string][]
+}
+
+/**  [`ChatPart::ToolResult`]. */
+export type ToolResultPart = {
+  /**  The tool, as the model called it; `None` for an answer that couldn't be read at all. */
+  tool: string | null
+  /**  The Blueprint its job ran on, for a tool that makes pictures with one. */
+  blueprintId: string | null
+  /**  It worked. */
+  ok: boolean
+  /**  The handles of the pictures it made, in order. */
+  images: string[]
+  /**  The JSON text the model got in its `<tool_response>`, kept as written. */
+  response: string
+}
 
 /**  What an Uninstall or Delete did with the pack's model files. */
 export type UninstallSummary = {

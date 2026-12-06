@@ -4,7 +4,7 @@
 //! ([`crate::gpu_jobs::job_chat_ref`]): a chat model call with its reply, or a generate,
 //! upscale, Select by name or Remove background job a tool asked for. Cancelling a waiting
 //! or paused one sends one too. Nothing goes to the screens here: they follow the job's own
-//! `jobs://progress` events, and the turn driver (#410) writes the thread.
+//! `jobs://progress` events, and the turn driver (`chat::turn::driver`) writes the thread.
 //!
 //! Anyone may [`subscribe`]; an event nobody listens for is dropped.
 
@@ -15,8 +15,6 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Mutex;
 
 /// How a job a chat turn queued ended.
-// Only tests read it until the turn driver lands (#410).
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ChatJobEnding {
     /// A chat model call answered. The reply carries the reasoning, which goes nowhere
@@ -43,8 +41,6 @@ pub(crate) enum ChatJobEnding {
 }
 
 /// How one chat job ended, sent on the channel.
-// Only tests read it until the turn driver lands (#410).
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ChatJobEnded {
     /// The job.
@@ -74,8 +70,6 @@ impl ChatJobEnded {
 static LISTENERS: Mutex<Vec<Sender<ChatJobEnded>>> = Mutex::new(Vec::new());
 
 /// Listen for chat jobs ending from now on.
-// Only tests listen until the turn driver lands (#410).
-#[allow(dead_code)]
 pub(crate) fn subscribe() -> Receiver<ChatJobEnded> {
     let (tx, rx) = channel();
     LISTENERS

@@ -1,6 +1,7 @@
 "use client"
 
 import type { ChatAssetView, ChatMessage } from "@/lib/host"
+import { ResultCardActions } from "./result-card"
 
 /** Props for {@link PictureActions}. */
 export type PictureActionsProps = {
@@ -12,10 +13,9 @@ export type PictureActionsProps = {
 
 /**
  * The slot under each picture in the conversation, for what can be done with it: the
- * keep-untouched chip and the Image-mode hand-offs (#416), and Continue from here (#417).
- * Each adds its component here in one line. Empty for now.
+ * Image-mode hand-offs (#416; the keep-untouched chip sits with the picture in its result
+ * card), and Continue from here (#417). Each adds its component here in one line.
  */
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- the props are the slot's contract, read by what fills it
-export function PictureActions(_props: PictureActionsProps) {
-  return null
+export function PictureActions({ asset }: PictureActionsProps) {
+  return <ResultCardActions asset={asset} />
 }

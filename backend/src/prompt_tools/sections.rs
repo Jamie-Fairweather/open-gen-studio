@@ -107,6 +107,16 @@ pub(crate) fn json_key_list() -> String {
         .join(", ")
 }
 
+/// What a picture prompt can cover, as one lower-case list of every section's label in
+/// display order (`medium, subject, pose, …`). Chat's guidance on writing prompts names it.
+pub(crate) fn prompt_checklist() -> String {
+    IMAGE_TO_PROMPT_SECTIONS
+        .iter()
+        .map(|s| s.label.to_lowercase())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// TypeScript `IMAGE_TO_PROMPT_SECTIONS` const appended to the generated bindings.
 pub fn typescript_sections_const() -> String {
     let items = IMAGE_TO_PROMPT_SECTIONS
@@ -167,6 +177,20 @@ mod tests {
             );
         }
         assert!(prompt.contains("camera_shot"));
+    }
+
+    #[test]
+    fn the_prompt_checklist_names_every_section_in_order() {
+        let checklist = prompt_checklist();
+        assert!(
+            checklist.starts_with("medium, subject, pose"),
+            "{checklist}"
+        );
+        assert!(checklist.ends_with(", details"), "{checklist}");
+        assert_eq!(
+            checklist.split(", ").count(),
+            IMAGE_TO_PROMPT_SECTIONS.len()
+        );
     }
 
     /// Contract: the frontend parser reads the same list the prompts are built from.

@@ -32,6 +32,7 @@ describe("queue-labels", () => {
     expect(kindLabel("upscale")).toBe("Upscale")
     expect(kindLabel("select-mask")).toBe("Select by name")
     expect(kindLabel("remove-background")).toBe("Remove background")
+    expect(kindLabel("chat")).toBe("Chat")
     expect(kindLabel("other")).toBe("other")
   })
 
@@ -88,6 +89,8 @@ describe("queue-labels", () => {
     expect(container.querySelector("svg")).toBeTruthy()
     rerender(<KindGlyph kind="upscale" />)
     expect(container.querySelector("svg.lucide-scaling")).toBeTruthy()
+    rerender(<KindGlyph kind="chat" />)
+    expect(container.querySelector("svg.lucide-message-square")).toBeTruthy()
     expect(screen.queryByRole("img")).toBeNull()
   })
 })

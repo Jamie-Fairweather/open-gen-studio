@@ -125,6 +125,9 @@ pub enum JobKind {
     SelectMask,
     /// Remove background: save a copy of a gallery image with only its subject kept.
     RemoveBackground,
+    /// One reply of Chat mode's language model. Hidden from History (the thread shows what
+    /// the agent did); the pictures it asks for are ordinary jobs of the kinds above.
+    Chat,
 }
 
 impl JobKind {
@@ -136,6 +139,7 @@ impl JobKind {
             Self::Upscale => "upscale",
             Self::SelectMask => "select-mask",
             Self::RemoveBackground => "remove-background",
+            Self::Chat => "chat",
         }
     }
 
@@ -147,6 +151,7 @@ impl JobKind {
             "upscale" => Some(Self::Upscale),
             "select-mask" => Some(Self::SelectMask),
             "remove-background" => Some(Self::RemoveBackground),
+            "chat" => Some(Self::Chat),
             _ => None,
         }
     }

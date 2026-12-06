@@ -1,5 +1,6 @@
 import type { Announcements, ScreenReaderInstructions } from "@dnd-kit/core"
 import {
+  MessageSquareIcon,
   ScissorsIcon,
   ScalingIcon,
   SparklesIcon,
@@ -9,8 +10,8 @@ import {
 import type { JobQueueItem } from "@/lib/host"
 
 /**
- * Tiny icon telling generate, upscale, Prompt Tools, Select by name and Remove
- * background jobs apart.
+ * Tiny icon telling generate, upscale, Prompt Tools, Select by name, Remove background
+ * and chat jobs apart.
  */
 export function KindGlyph({ kind }: { kind: string }) {
   if (kind === "generate") {
@@ -27,6 +28,9 @@ export function KindGlyph({ kind }: { kind: string }) {
   if (kind === "remove-background") {
     return <ScissorsIcon className="size-3 text-muted-foreground" />
   }
+  if (kind === "chat") {
+    return <MessageSquareIcon className="size-3 text-muted-foreground" />
+  }
   return <WandSparklesIcon className="size-3 text-muted-foreground" />
 }
 
@@ -37,6 +41,7 @@ export function kindLabel(kind: string): string {
   if (kind === "prompt-tools") return "Prompt Tools"
   if (kind === "select-mask") return "Select by name"
   if (kind === "remove-background") return "Remove background"
+  if (kind === "chat") return "Chat"
   return kind
 }
 

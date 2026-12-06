@@ -154,6 +154,9 @@ impl SourceRecord {
             source_id: Some(source_id.to_string()),
             background_removed: false,
             model_sha256: self.model_sha256.clone(),
+            instruction: None,
+            keep_untouched: None,
+            chat: None,
         }
     }
 }

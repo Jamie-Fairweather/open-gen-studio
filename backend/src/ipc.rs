@@ -403,6 +403,56 @@ pub struct GalleryMetadata {
     /// which Civitai links to the model. Each LoRA's hash is in its `values.loras` entry.
     #[serde(default)]
     pub model_sha256: Option<String>,
+    /// The user's own words, when Chat mode's agent rewrote them into `prompt`.
+    #[serde(default)]
+    pub instruction: Option<String>,
+    /// How the "keep untouched areas" pass went on a chat Edit: blended against the
+    /// original, or skipped and why.
+    #[serde(default)]
+    pub keep_untouched: Option<KeepUntouchedRecord>,
+    /// The chat message that made this picture. `gallery_items.chat_thread_id` is generated
+    /// from `chat.threadId` (V18).
+    #[serde(default)]
+    pub chat: Option<ChatJobRef>,
+}
+
+/// Which chat message a job or a picture belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatJobRef {
+    /// The thread (`chat_threads.id`).
+    pub thread_id: String,
+    /// The assistant message whose turn queued the job (`chat_messages.id`).
+    pub message_id: String,
+}
+
+/// What the "keep untouched areas" pass did to a chat Edit's picture
+/// ([`GalleryMetadata::keep_untouched`]). A pass that skipped early has no measurements.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct KeepUntouchedRecord {
+    /// The original's pixels were put back outside what changed. False when it skipped.
+    pub applied: bool,
+    /// Why it skipped, in the words the screens show ("the picture moved"). `None` when
+    /// applied.
+    #[serde(default)]
+    pub skipped_reason: Option<String>,
+    /// Share of the picture marked changed, 0 to 1.
+    #[serde(default)]
+    pub changed_fraction: Option<f64>,
+    /// Colour difference (ΔE) above which a pixel counted as changed.
+    #[serde(default)]
+    pub threshold: Option<f64>,
+    /// How far the change mask was grown, in pixels at the original's size.
+    #[serde(default)]
+    pub grow: Option<f64>,
+    /// How far the mask's edge was softened, in pixels at the original's size.
+    #[serde(default)]
+    pub feather: Option<f64>,
+    /// The gallery picture it compared against: the first picture of the Edit chain. `None`
+    /// when that was a dropped-in upload with no gallery row.
+    #[serde(default)]
+    pub original_id: Option<String>,
 }
 
 /// Version written into [`GalleryMetadata::version`].
@@ -841,6 +891,70 @@ mod wire_tests {
         let old = GenerateParams::parse(r#"{"blueprintId":"x","values":{"steps":4}}"#).unwrap();
         assert_eq!(old.values.0["steps"], json!(4));
         assert!(GenerateParams::parse(r#"{"values":{}}"#).is_err());
+    }
+
+    /// A record as builds before Chat mode wrote it: none of the chat fields.
+    const OLD_GALLERY_RECORD: &str = r#"{"version":1,"blueprintId":"bp","blueprintName":"Portrait","category":"image","runtime":"comfyui","prompt":"a fox","promptId":"p1","filename":"bp_00001_.png","upscaleModel":null,"usduEnabled":false,"values":{"seed":7}}"#;
+
+    #[test]
+    fn a_gallery_record_from_before_chat_still_reads() {
+        let old: GalleryMetadata = serde_json::from_str(OLD_GALLERY_RECORD).unwrap();
+        assert_eq!(old.prompt, "a fox");
+        assert_eq!(old.instruction, None);
+        assert_eq!(old.keep_untouched, None);
+        assert_eq!(old.chat, None);
+    }
+
+    #[test]
+    fn a_chat_pictures_record_round_trips() {
+        let mut record: GalleryMetadata = serde_json::from_str(OLD_GALLERY_RECORD).unwrap();
+        record.instruction = Some("make the raincoat red".into());
+        record.chat = Some(ChatJobRef {
+            thread_id: "t1".into(),
+            message_id: "m1".into(),
+        });
+        record.keep_untouched = Some(KeepUntouchedRecord {
+            applied: true,
+            skipped_reason: None,
+            changed_fraction: Some(0.14),
+            threshold: Some(6.5),
+            grow: Some(12.0),
+            feather: Some(6.0),
+            original_id: Some("g0".into()),
+        });
+        let stored = serde_json::to_value(&record).unwrap();
+        // The keys V18's generated `gallery_items.chat_thread_id` column and the screens read.
+        assert_eq!(stored.pointer("/chat/threadId"), Some(&json!("t1")));
+        assert_eq!(stored.pointer("/chat/messageId"), Some(&json!("m1")));
+        assert_eq!(
+            stored["keepUntouched"],
+            json!({
+                "applied": true,
+                "skippedReason": null,
+                "changedFraction": 0.14,
+                "threshold": 6.5,
+                "grow": 12.0,
+                "feather": 6.0,
+                "originalId": "g0",
+            })
+        );
+        let back: GalleryMetadata = serde_json::from_value(stored.clone()).unwrap();
+        assert_eq!(back.instruction, record.instruction);
+        assert_eq!(back.chat, record.chat);
+        assert_eq!(back.keep_untouched, record.keep_untouched);
+        assert_eq!(serde_json::to_value(&back).unwrap(), stored);
+
+        // A pass that skipped before measuring anything keeps only its reason.
+        let skipped: KeepUntouchedRecord =
+            serde_json::from_str(r#"{"applied":false,"skippedReason":"the original was deleted"}"#)
+                .unwrap();
+        assert!(!skipped.applied);
+        assert_eq!(
+            skipped.skipped_reason.as_deref(),
+            Some("the original was deleted")
+        );
+        assert_eq!(skipped.changed_fraction, None);
+        assert_eq!(skipped.original_id, None);
     }
 }
 

@@ -272,6 +272,9 @@ fn pause_and_drain(
         WorkerProbe::new("background removal", || {
             host.running_job_kind() != Some(JobKind::RemoveBackground)
         }),
+        WorkerProbe::new("a chat reply", || {
+            host.running_job_kind() != Some(JobKind::Chat)
+        }),
         WorkerProbe::new("ComfyUI start-up", || !host.comfy_starting()),
     ];
     let drained = relocating::drain(&mut probes, drain_timeout, DRAIN_POLL);

@@ -337,7 +337,12 @@ describe("registerHostListeners", () => {
     cbs.jobProgress.emit({ stage: "preview" })
     cbs.jobProgress.emit({ stage: "done", jobId: "g" })
     cbs.jobProgress.emit({ stage: "cancelled", jobId: "g", message: "c" })
-    cbs.jobProgress.emit({ stage: "error", jobId: "g", message: "e" })
+    cbs.jobProgress.emit({
+      stage: "error",
+      jobId: "g",
+      kind: "generate",
+      message: "e",
+    })
     expect(notifyHostError).toHaveBeenLastCalledWith("e", "Generation failed", {
       id: "job-error:g",
     })
@@ -668,6 +673,11 @@ describe("registerHostListeners", () => {
     )
     expect(laneCancelledMessage("upscale")).toBe("Upscale was cancelled")
     expect(laneCancelledMessage("generate")).toBe("Generation was cancelled")
+  })
+
+  it("names a failed or cancelled chat reply as such", () => {
+    expect(laneFailureTitle("chat")).toBe("Chat failed")
+    expect(laneCancelledMessage("chat")).toBe("Chat was cancelled")
   })
 
   it("keeps image and Prompt Tools jobs apart while both run", async () => {

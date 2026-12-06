@@ -119,22 +119,22 @@ enum Retry {
 /// The params to queue `job` again with: only a failed or cancelled image job (generate,
 /// upscale or Remove background) can be retried.
 fn retry_params(job: &Job) -> Result<Retry, String> {
-    if !matches!(
-        job.kind,
-        JobKind::Generate | JobKind::Upscale | JobKind::RemoveBackground
-    ) {
-        return Err("Only image jobs can be retried.".into());
-    }
+    let parse: fn(&str) -> Result<Retry, String> = match job.kind {
+        JobKind::Generate => |p| GenerateParams::parse(p).map(Retry::Generate),
+        JobKind::Upscale => |p| UpscaleImageParams::parse(p).map(Retry::Upscale),
+        JobKind::RemoveBackground => {
+            |p| RemoveBackgroundParams::parse(p).map(Retry::RemoveBackground)
+        }
+        // Prompt Tools and Select by name hand their result to a screen, and a chat reply
+        // belongs to its turn: none of them has anything to queue again from History.
+        JobKind::PromptTools | JobKind::SelectMask | JobKind::Chat => {
+            return Err("Only image jobs can be retried.".into());
+        }
+    };
     if !matches!(job.status, JobStatus::Failed | JobStatus::Cancelled) {
         return Err("Only a failed or cancelled job can be retried.".into());
     }
-    match job.kind {
-        JobKind::Upscale => UpscaleImageParams::parse(&job.params_json).map(Retry::Upscale),
-        JobKind::RemoveBackground => {
-            RemoveBackgroundParams::parse(&job.params_json).map(Retry::RemoveBackground)
-        }
-        _ => GenerateParams::parse(&job.params_json).map(Retry::Generate),
-    }
+    parse(&job.params_json)
 }
 
 /// Cancel a queued, running or paused GPU job. A finished job is returned unchanged.
@@ -288,5 +288,14 @@ mod tests {
         // Select by name hands its mask to the editor: nothing to retry from History.
         let select = r#"{"imagePath":"a.png","query":"the dog"}"#;
         assert!(retry_params(&job(JobKind::SelectMask, JobStatus::Failed, select)).is_err());
+    }
+
+    #[test]
+    fn a_chat_reply_is_never_retried() {
+        // Not even with params a generate could read: it belongs to its turn.
+        for status in [JobStatus::Failed, JobStatus::Cancelled] {
+            let err = retry_params(&job(JobKind::Chat, status, PARAMS)).unwrap_err();
+            assert_eq!(err, "Only image jobs can be retried.");
+        }
     }
 }

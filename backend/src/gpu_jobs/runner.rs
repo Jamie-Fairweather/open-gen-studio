@@ -254,6 +254,8 @@ fn dispatch(app: &AppHandle, job: &Job, cancel: &CancelToken) -> Result<JobOutpu
             )
             .map(JobOutput::Images)
         }
+        // Nothing queues one yet: Chat mode's runner comes with the turn loop.
+        JobKind::Chat => Err("Chat jobs are not available yet".into()),
     }
 }
 

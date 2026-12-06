@@ -972,6 +972,14 @@ export type CatalogProgress = {
   message: string
 }
 
+/**  Which chat message a job or a picture belongs to. */
+export type ChatJobRef = {
+  /**  The thread (`chat_threads.id`). */
+  threadId: string
+  /**  The assistant message whose turn queued the job (`chat_messages.id`). */
+  messageId: string
+}
+
 /**  One downloadable file suggested for a RecipeArch (latest published version). */
 export type CivitaiExpandedVariant = {
   arch: RecipeArch
@@ -1591,6 +1599,18 @@ export type GalleryMetadata = {
    *  which Civitai links to the model. Each LoRA's hash is in its `values.loras` entry.
    */
   modelSha256?: string | null
+  /**  The user's own words, when Chat mode's agent rewrote them into `prompt`. */
+  instruction?: string | null
+  /**
+   *  How the "keep untouched areas" pass went on a chat Edit: blended against the
+   *  original, or skipped and why.
+   */
+  keepUntouched?: KeepUntouchedRecord | null
+  /**
+   *  The chat message that made this picture. `gallery_items.chat_thread_id` is generated
+   *  from `chat.threadId` (V18).
+   */
+  chat?: ChatJobRef | null
 }
 
 /**  One page of the gallery (`list_gallery`), newest first. */
@@ -1893,6 +1913,11 @@ export type JobKind =
   | "select-mask"
   /**  Remove background: save a copy of a gallery image with only its subject kept. */
   | "remove-background"
+  /**
+   *  One reply of Chat mode's language model. Hidden from History (the thread shows what
+   *  the agent did); the pictures it asks for are ordinary jobs of the kinds above.
+   */
+  | "chat"
 
 /**
  *  `jobs://progress` payload (generate, upscale, Prompt Tools, Select by name and Remove
@@ -2045,6 +2070,33 @@ export type JobStopRequest =
 
 /**  `jobs://updated` payload: a GPU job row after its status or fields changed. */
 export type JobUpdated = Job
+
+/**
+ *  What the "keep untouched areas" pass did to a chat Edit's picture
+ *  ([`GalleryMetadata::keep_untouched`]). A pass that skipped early has no measurements.
+ */
+export type KeepUntouchedRecord = {
+  /**  The original's pixels were put back outside what changed. False when it skipped. */
+  applied: boolean
+  /**
+   *  Why it skipped, in the words the screens show ("the picture moved"). `None` when
+   *  applied.
+   */
+  skippedReason?: string | null
+  /**  Share of the picture marked changed, 0 to 1. */
+  changedFraction?: number | null
+  /**  Colour difference (ΔE) above which a pixel counted as changed. */
+  threshold?: number | null
+  /**  How far the change mask was grown, in pixels at the original's size. */
+  grow?: number | null
+  /**  How far the mask's edge was softened, in pixels at the original's size. */
+  feather?: number | null
+  /**
+   *  The gallery picture it compared against: the first picture of the Edit chain. `None`
+   *  when that was a dropped-in upload with no gallery row.
+   */
+  originalId?: string | null
+}
 
 /**  ComfyUI start-up options from Settings. The default is ComfyUI's own behaviour. */
 export type LaunchOptions = {

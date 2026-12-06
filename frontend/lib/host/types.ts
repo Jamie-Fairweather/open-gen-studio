@@ -57,6 +57,7 @@ export type {
   JobQueueSnapshot,
   JobStage,
   JobStatus,
+  JobUpdated,
   LoraPack,
   LoraVariantInfo,
   MediaCategory,

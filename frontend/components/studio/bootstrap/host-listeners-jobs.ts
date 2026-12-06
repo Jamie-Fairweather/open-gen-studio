@@ -10,9 +10,14 @@ import {
   planGenerateJobUpdate,
   planGenerateProgress,
 } from "@/lib/generate-lane"
+import { isChatJob } from "@/lib/chat/job-origin"
 import { explainError } from "@/lib/explain-error"
 import { errorActions, notifyHostError } from "@/lib/host-error"
 import { notify, notifyInfo, notifyProgress, notifyDismiss } from "@/lib/notify"
+import {
+  routeChatJobProgress,
+  routeChatJobUpdate,
+} from "@/components/studio/bootstrap/host-listeners-chat"
 import type {
   GetStore,
   HostListenerHandles,
@@ -61,13 +66,21 @@ export function laneCancelledMessage(kind: JobKind): string {
   }
 }
 
-/** Bind job-updated, job-progress, and job-queue host events; writes generate-lane state into the store. */
+/**
+ * Bind job-updated, job-progress, and job-queue host events; writes generate-lane state into
+ * the store. Events of Jobs Chat queued go to `host-listeners-chat.ts` before any Image
+ * handler sees them.
+ */
 export function registerJobListeners(
   handles: HostListenerHandles,
   getStore: GetStore
 ) {
   handles.add(
     onJobsUpdated((job) => {
+      if (isChatJob(job)) {
+        routeChatJobUpdate(getStore, job)
+        return
+      }
       const plan = planGenerateJobUpdate(job)
       if (plan.action === "ignore") return
       if (plan.action === "prune") {
@@ -97,6 +110,12 @@ export function registerJobListeners(
 
   handles.add(
     onJobProgress((p) => {
+      // A Job Chat queued reports to the chat, whatever its kind: never to the stage,
+      // the mask editor or Tools.
+      if (isChatJob(p)) {
+        routeChatJobProgress(getStore, p)
+        return
+      }
       // Routed on the job's kind, not on the ids the tools hold: a Prompt Tools event
       // never reaches the generate lane, even before its tool knows the job id.
       if (p.kind === "prompt-tools") {

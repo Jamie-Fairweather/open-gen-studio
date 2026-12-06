@@ -8,6 +8,7 @@ import { Spinner } from "@/components/ui/spinner"
 import {
   jobActionLabel,
   kindLabel,
+  queueLabel,
   statusLabel,
 } from "@/components/jobs/queue-labels"
 import { cancelJob, pauseJob, resumeJob, type JobQueueItem } from "@/lib/host"
@@ -85,7 +86,7 @@ export function SortableActiveRow({
       </div>
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium tracking-tight">
-          {item.label}
+          {queueLabel(item)}
         </p>
         <p className="mt-0.5 truncate font-mono text-2xs text-muted-foreground">
           {metaLine}

@@ -2315,8 +2315,17 @@ export type JobStopRequest =
   /**  Cancel: recorded as `cancelled` once the work stops. */
   | "cancel"
 
-/**  `jobs://updated` payload: a GPU job row after its status or fields changed. */
-export type JobUpdated = Job
+/**
+ *  `jobs://updated` payload: a GPU job row after its status or fields changed, with the
+ *  job's chat marker beside its fields.
+ */
+export type JobUpdated = {
+  /**
+   *  The chat message whose turn queued the job, from its params. `None` for a job the
+   *  Image screens queued. The screens route a marked update to the chat, never to Image.
+   */
+  chat?: ChatJobRef | null
+} & Job
 
 /**
  *  What the "keep untouched areas" pass did to a chat Edit's picture

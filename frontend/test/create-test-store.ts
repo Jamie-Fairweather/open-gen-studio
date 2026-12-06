@@ -1,5 +1,6 @@
 import { create } from "zustand"
 import { createCatalogSlice } from "@/components/studio/slices/catalog"
+import { createChatSlice } from "@/components/studio/slices/chat"
 import { createControlNetSlice } from "@/components/studio/slices/controlnet"
 import { createDownloadsSlice } from "@/components/studio/slices/downloads"
 import { createGallerySlice } from "@/components/studio/slices/gallery"
@@ -29,6 +30,7 @@ export function createTestStudioStore() {
     ...createSegmentSlice(...a),
     ...createSettingsSlice(...a),
     ...createToolsSlice(...a),
+    ...createChatSlice(...a),
     ...createUiSlice(...a),
   }))
 }

@@ -85,6 +85,30 @@ const item = (id: string, createdAt = 0, category: MediaCategory = "image") =>
 /** A row on the Video tab. */
 const video = (id: string, createdAt = 0) => item(id, createdAt, "video")
 
+/** The real metadata reader, for tests about what a stored row carries. */
+const { parseGalleryRecipe: readStoredRecipe } =
+  await vi.importActual<typeof import("@/lib/host/gallery")>(
+    "@/lib/host/gallery"
+  )
+
+/** A picture a chat Edit saved: its message, the user's words and the blend record. */
+const chatPicture = (id: string, createdAt = 0): GalleryItem => ({
+  ...(item(id, createdAt) as GalleryItem),
+  metadataJson: JSON.stringify({
+    version: 1,
+    blueprintId: "img1",
+    blueprintName: "Img",
+    category: "image",
+    runtime: "comfyui",
+    prompt: "a fox in a red leather raincoat",
+    values: { seed: 1234, steps: 30 },
+    sourceId: "g0",
+    instruction: "make the raincoat red leather",
+    keepUntouched: { applied: true, changedFraction: 0.14, originalId: "g0" },
+    chat: { threadId: "t1", messageId: "m1" },
+  }),
+})
+
 type Page = Awaited<ReturnType<HostFns["listGallery"]>>
 
 /** A host page; `total` defaults to just these rows. */
@@ -312,6 +336,34 @@ describe("new and updated images", () => {
     store.getState().patchGalleryItem(item("g4"))
     expect(ids(store)).toEqual(["g2"])
   })
+
+  it("a chat picture joins the rail but never takes the stage from Image mode", () => {
+    host.parseGalleryRecipe.mockImplementation(readStoredRecipe)
+    const store = createTestStudioStore()
+    store.setState({
+      gallery: [item("old", 1)],
+      followLive: true,
+      selectedGalleryId: "old",
+      livePreviewSrc: "live.png",
+      genStep: { jobId: "j1", step: 3, max: 8 },
+    })
+
+    store.getState().ingestGalleryItem(chatPicture("chat1", 2))
+    expect(ids(store)).toEqual(["chat1", "old"])
+    expect(store.getState()).toMatchObject({
+      selectedGalleryId: "old",
+      followLive: true,
+      livePreviewSrc: "live.png",
+      genStep: { jobId: "j1", step: 3, max: 8 },
+    })
+
+    // Image mode's own next picture still lands on stage.
+    store.getState().ingestGalleryItem(item("g2", 3))
+    expect(ids(store)).toEqual(["g2", "chat1", "old"])
+    expect(store.getState().selectedGalleryId).toBe("g2")
+    host.parseGalleryRecipe.mockReset()
+    host.parseGalleryRecipe.mockReturnValue(null)
+  })
 })
 
 describe("show in folder and copy", () => {
@@ -475,6 +527,34 @@ describe("reuse all settings", () => {
       expect.stringContaining("Seed 1234 is now locked"),
       "reuse"
     )
+  })
+
+  it("reuses a chat picture's Blueprint and settings, never its chat marker, words or blend", () => {
+    host.parseGalleryRecipe.mockImplementation(readStoredRecipe)
+    const store = createTestStudioStore()
+    store.setState({
+      studioTab: "image",
+      blueprintsLoaded: true,
+      blueprints: [bp("img1")],
+      selectedId: "img1",
+      detail: {
+        id: "img1",
+        arch: "flux",
+        controls: [{ id: "seed" }, { id: "steps", default: 20 }],
+      } as never,
+    })
+
+    store.getState().handleReuseGallerySettings(chatPicture("chat1"))
+
+    // Generate sends the Blueprint and these values only, so nothing else can reach
+    // the new job's params.
+    expect(store.getState().controlValues).toEqual({ seed: 1234, steps: 30 })
+    expect(store.getState().prompt).toBe("a fox in a red leather raincoat")
+    for (const key of ["chat", "instruction", "keepUntouched"]) {
+      expect(store.getState().controlValues).not.toHaveProperty(key)
+    }
+    host.parseGalleryRecipe.mockReset()
+    host.parseGalleryRecipe.mockReturnValue(null)
   })
 
   it("reuses an image made with a retired LoRA without it, and says so", () => {

@@ -5,6 +5,7 @@ import { finishGenerateJob, finishGenerateLane } from "./finish"
 import {
   gpuLaneHolder,
   onGenerateLane,
+  onImageLane,
   readGenerateLane,
   viewGenerateLane,
 } from "./lane-state"
@@ -329,6 +330,53 @@ describe("readGenerateLane", () => {
       ])
     ).toEqual({ state: "idle", jobId: null })
     expect(readGenerateLane([])).toEqual({ state: "idle", jobId: null })
+  })
+})
+
+describe("jobs Chat queued", () => {
+  const chat = { threadId: "t1", messageId: "m1" }
+
+  it("are never on the stage's lane, though they hold the GPU", () => {
+    for (const kind of ["generate", "upscale", "remove-background"] as const) {
+      expect(onImageLane({ kind })).toBe(true)
+      expect(onImageLane({ kind, chat })).toBe(false)
+    }
+    expect(onImageLane({ kind: "chat" })).toBe(false)
+
+    const step = item({ jobId: "c", kind: "generate", status: "running", chat })
+    expect(readGenerateLane([step])).toEqual({ state: "idle", jobId: null })
+    expect(
+      readGenerateLane([
+        item({ jobId: "c", kind: "upscale", status: "paused", chat }),
+      ])
+    ).toEqual({ state: "idle", jobId: null })
+    expect(
+      readGenerateLane([item({ jobId: "c", kind: "generate", chat })])
+    ).toEqual({ state: "idle", jobId: null })
+    // Image's own generate waits behind the chat step, like behind any other job.
+    expect(
+      readGenerateLane([step, item({ jobId: "g", kind: "generate" })])
+    ).toEqual({ state: "queued", jobId: null })
+    expect(gpuLaneHolder([step])).toBe(step)
+    expect(
+      viewGenerateLane({
+        queue: [step],
+        genStep: { jobId: "c", step: 3, max: 8 },
+        genStatus: { jobId: "c", message: "Making…" },
+      })
+    ).toEqual({ state: "idle", message: null, step: null, max: null })
+  })
+
+  it("don't keep the live preview once Image's last generate finishes", () => {
+    expect(
+      finishGenerateLane({
+        jobId: "g",
+        queue: [
+          item({ jobId: "g", kind: "generate" }),
+          item({ jobId: "c", kind: "generate", chat }),
+        ],
+      }).clearPreview
+    ).toBe(true)
   })
 })
 

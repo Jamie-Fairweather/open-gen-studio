@@ -314,6 +314,32 @@ describe("JobQueueRail", () => {
     expect(screen.getAllByText("Waiting")).toHaveLength(3)
   })
 
+  it("labels every job Chat queued Chat, beside Image mode's own", () => {
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+      configurable: true,
+      get() {
+        return 2000
+      },
+    })
+    const chat = { threadId: "t1", messageId: "m1" }
+    useStudioStore.setState({
+      jobQueue: [
+        q({ jobId: "turn", kind: "chat", label: "Chat", status: "running" }),
+        q({ jobId: "a", label: "Krea 2 Turbo", prompt: "a red fox", chat }),
+        q({ jobId: "b", label: "Krea 2 Turbo", prompt: "a blue whale" }),
+      ],
+    })
+    render(<JobQueueRail />)
+    resizeCallback?.([], {} as ResizeObserver)
+    expect(screen.getByText("a red fox")).toBeTruthy()
+    // The chat model's turn (no prompt) and the chat's picture step.
+    expect(screen.getAllByText("Chat")).toHaveLength(2)
+    expect(screen.getAllByText("Krea 2 Turbo")).toHaveLength(1)
+    expect(
+      screen.getByRole("button", { name: "Drag to reorder, Chat: a red fox" })
+    ).toBeTruthy()
+  })
+
   it("clears a lone waiting job without asking", async () => {
     const user = userEvent.setup()
     useStudioStore.setState({ jobQueue: [q({ jobId: "only" })] })

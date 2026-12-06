@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils"
 import {
   BLOCKED_BY_PAUSED_HINT,
   jobActionLabel,
+  queueLabel,
   statusLabel,
 } from "@/components/jobs/queue-labels"
 
@@ -35,10 +36,11 @@ export function statusSlotCh(maxSteps: number): number {
 
 /**
  * A chip's main line: the job's prompt snippet, so queued runs of one Blueprint tell apart,
- * else its label. The label then shows on a smaller second line.
+ * else its label ("Chat" for a job Chat queued). The label then shows on a smaller second
+ * line.
  */
 export function chipText(item: JobQueueItem): string {
-  return item.prompt ?? item.label
+  return item.prompt ?? queueLabel(item)
 }
 
 /** Shared label column width in ch, capped so one long name doesn't dominate. */
@@ -90,6 +92,7 @@ export function SortableChip({
   // Asked to pause or cancel, but it holds the GPU until its run has stopped.
   const stopping = running ? item.stopping : null
   const isBlocked = waiting && blocked
+  const label = queueLabel(item)
   const {
     attributes,
     listeners,
@@ -141,14 +144,14 @@ export function SortableChip({
         <span
           className="flex min-w-0 flex-col"
           style={{ width: `${labelCh}ch` }}
-          title={item.prompt ? `${item.label}\n${item.prompt}` : item.label}
+          title={item.prompt ? `${label}\n${item.prompt}` : label}
         >
           <span className="truncate leading-[14px] font-medium">
             {chipText(item)}
           </span>
           {item.prompt ? (
             <span className="truncate text-3xs leading-[12px] text-muted-foreground">
-              {item.label}
+              {label}
             </span>
           ) : null}
         </span>

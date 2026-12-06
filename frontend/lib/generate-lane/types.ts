@@ -107,7 +107,10 @@ export type FinishGenerateLaneResult = {
 }
 
 /** The `jobs://queue` fields the generate lane reads. */
-export type GenerateQueueItem = Pick<JobQueueItem, "jobId" | "kind" | "status">
+export type GenerateQueueItem = Pick<
+  JobQueueItem,
+  "jobId" | "kind" | "status" | "chat"
+>
 
 /**
  * Where the generate lane is: `running` or `paused` when a generate Job holds

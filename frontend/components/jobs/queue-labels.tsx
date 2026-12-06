@@ -7,6 +7,7 @@ import {
   SquareDashedMousePointerIcon,
   WandSparklesIcon,
 } from "lucide-react"
+import { isChatJob } from "@/lib/chat/job-origin"
 import type { JobQueueItem } from "@/lib/host"
 
 /**
@@ -87,12 +88,26 @@ export function statusTone(status: string): string {
   return "text-muted-foreground"
 }
 
+/** The label fields of a queued job that `queueLabel` reads. */
+type LabelledJob = Pick<JobQueueItem, "kind" | "label" | "chat">
+
+/**
+ * A queued job's label: "Chat" for any job Chat queued, so its picture steps read apart
+ * from Image mode's work; otherwise the host's label (the Blueprint's name, Upscale, …).
+ */
+export function queueLabel(item: LabelledJob): string {
+  return isChatJob(item) ? kindLabel("chat") : item.label
+}
+
 /**
  * What a screen reader calls a queued job: its label, plus the prompt snippet when there is
  * one, so several runs of one Blueprint can be told apart. Never the job id.
  */
-export function jobName(item: Pick<JobQueueItem, "label" | "prompt">): string {
-  return item.prompt ? `${item.label}: ${item.prompt}` : item.label
+export function jobName(
+  item: LabelledJob & Pick<JobQueueItem, "prompt">
+): string {
+  const label = queueLabel(item)
+  return item.prompt ? `${label}: ${item.prompt}` : label
 }
 
 /**
@@ -101,7 +116,7 @@ export function jobName(item: Pick<JobQueueItem, "label" | "prompt">): string {
  */
 export function jobActionLabel(
   action: string,
-  item: Pick<JobQueueItem, "label" | "prompt">
+  item: LabelledJob & Pick<JobQueueItem, "prompt">
 ): string {
   return `${action}, ${jobName(item)}`
 }

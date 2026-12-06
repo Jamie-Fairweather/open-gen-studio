@@ -1,4 +1,4 @@
-import { gpuLaneHolder } from "@/lib/generate-lane"
+import { gpuLaneHolder, onImageLane } from "@/lib/generate-lane"
 import {
   parseGalleryRecipe,
   type GalleryItem,
@@ -16,12 +16,15 @@ export type BatchSlot = GalleryItem | "live" | "paused" | "queued" | "empty"
 
 /**
  * The batch the stage is about: while following a generate, the batch of the job
- * holding the lane (none for a single image); otherwise the batch of the image on stage.
+ * holding the lane (none for a single image, or for a job Chat queued); otherwise the
+ * batch of the image on stage.
  */
 export function selectStageBatch(s: StudioStore): GenerateBatch | null {
   if (s.followLive) {
     const holder = gpuLaneHolder(s.jobQueue)
-    if (holder?.kind === "generate") return holder.batch ?? null
+    if (holder?.kind === "generate" && onImageLane(holder)) {
+      return holder.batch ?? null
+    }
   }
   const item = selectPreviewItem(s)
   return item ? (parseGalleryRecipe(item)?.batch ?? null) : null

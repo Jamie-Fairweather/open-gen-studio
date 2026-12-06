@@ -1,5 +1,5 @@
 import type { JobQueueItem } from "@/lib/host"
-import { onGenerateLane } from "./lane-state"
+import { onImageLane } from "./lane-state"
 import type { FinishGenerateLaneInput, FinishGenerateLaneResult } from "./types"
 
 /** Store slice `finishGenerateJob` writes (queue, the Job's progress, live preview). */
@@ -19,7 +19,7 @@ export function finishGenerateLane(
   const queue = input.queue.filter((item) => item.jobId !== input.jobId)
   return {
     queue,
-    clearPreview: !queue.some((item) => onGenerateLane(item.kind)),
+    clearPreview: !queue.some(onImageLane),
   }
 }
 

@@ -247,6 +247,40 @@ describe("Select by name", () => {
     )
   })
 
+  it("never discards a finished chat select-mask, which the chat's inpaint reads next", async () => {
+    const chat = { threadId: "t1", messageId: "m1" }
+    const chatMask = (jobId: string, maskPath: string) =>
+      progress({ jobId, stage: "done", maskPath, chat })
+
+    // No Select by name of its own: a chat mask used to count as a given-up job's.
+    const idle = editorStore()
+    idle
+      .getState()
+      .handleSelectMaskProgress(
+        chatMask("chat1", "C:/data/prompt-tools/upload_chat1.png")
+      )
+
+    // One of its own on its way: a chat mask held as unclaimed was dropped once it answered.
+    const asking = editorStore()
+    let answer: (job: { id: string }) => void = () => {}
+    host.selectMaskByName.mockImplementationOnce(
+      () => new Promise((resolve) => (answer = resolve as never))
+    )
+    const asked = asking.getState().handleSelectByName("the dog")
+    asking
+      .getState()
+      .handleSelectMaskProgress(
+        chatMask("chat2", "C:/data/prompt-tools/upload_chat2.png")
+      )
+    answer({ id: "sel1" })
+    await asked
+
+    expect(host.discardTempToolImage).not.toHaveBeenCalled()
+    expect(idle.getState().selectedMask).toBeNull()
+    expect(asking.getState().selectedMask).toBeNull()
+    expect(asking.getState().selectMask?.jobId).toBe("sel1")
+  })
+
   it("drops what it found when the start image changes", async () => {
     const store = editorStore()
     await store.getState().handleSelectByName("the dog")

@@ -105,6 +105,22 @@ describe("select-batch", () => {
     expect(selectStageBatchSlots(paused)).toEqual(["empty", "paused", "empty"])
   })
 
+  it("never follows the batch of a chat step holding the lane", () => {
+    const s = store({
+      followLive: true,
+      gallery: [image("a", batch("b1", 0))],
+      selectedGalleryId: "a",
+      jobQueue: [
+        {
+          ...job("c1", "running", batch("chat-b", 1, 3)),
+          chat: { threadId: "t1", messageId: "m1" },
+        },
+      ],
+    })
+    // The image on stage decides, as with no generate on the lane.
+    expect(selectStageBatch(s)).toEqual(batch("b1", 0))
+  })
+
   it("shows no grid while following a single image, whatever is selected", () => {
     const s = store({
       followLive: true,

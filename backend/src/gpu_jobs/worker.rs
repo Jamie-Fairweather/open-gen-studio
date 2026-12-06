@@ -30,7 +30,7 @@ pub fn start_worker(app: AppHandle) {
                 // time it empties, not one per job.
                 let mut generations = GenerationRun::default();
                 while let Some((job, cancel)) = lane.take_next(&state.db) {
-                    let _ = JobUpdated(job.clone()).emit(&app);
+                    let _ = JobUpdated::new(job.clone()).emit(&app);
                     emit_snapshot(&app);
                     // The runner catches the job's own panics; this keeps the worker alive
                     // even if recording the ending panics.

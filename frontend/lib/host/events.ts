@@ -7,9 +7,9 @@ import type {
   DownloadProgress,
   DownloadSnapshot,
   GalleryItem,
-  Job,
   JobProgress,
   JobQueueSnapshot,
+  JobUpdated,
   OfficialBlueprint,
   RuntimeInstall,
   RuntimeProgress,
@@ -26,9 +26,12 @@ export function onGalleryDeleted(
   return events.galleryDeleted.listen((e) => handler(e.payload))
 }
 
-/** Fired on `jobs://updated` when a single job's status or fields change. */
+/**
+ * Fired on `jobs://updated` when a single job's status or fields change. The row comes with
+ * its chat marker, so a listener routes a job Chat queued without reading its params.
+ */
 export function onJobsUpdated(
-  handler: (job: Job) => void
+  handler: (job: JobUpdated) => void
 ): Promise<UnlistenFn> {
   return events.jobsUpdated.listen((e) => handler(e.payload))
 }

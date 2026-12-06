@@ -89,6 +89,11 @@ export type UiSlice = {
   /** Job id that just landed on the lane (chip entrance). */
   lastQueuedJobId: string | null
   toolsHandoff: ToolsHandoff | null
+  /**
+   * The whole GPU queue, Jobs Chat queued included: the Job rail lists every Job and
+   * reorders by place in it. The generate lane skips Chat's (`onImageLane`), so the
+   * stage never shows them.
+   */
   jobQueue: JobQueueItem[]
   /** `seq` of the newest host queue snapshot shown; `receiveJobQueue` drops older ones. */
   jobQueueSeq: number

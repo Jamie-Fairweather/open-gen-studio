@@ -9,6 +9,7 @@ import {
   kindLabel,
   queueBlockedByPause,
   queueDragAccessibility,
+  queueLabel,
   statusLabel,
   statusTone,
 } from "./queue-labels"
@@ -104,6 +105,22 @@ describe("screen-reader names for queued jobs", () => {
     expect(
       jobActionLabel("Cancel job", item({ label: "Portrait", prompt: "fox" }))
     ).toBe("Cancel job, Portrait: fox")
+  })
+
+  it("names a job Chat queued Chat, whatever the host labelled it", () => {
+    const chat = { threadId: "t1", messageId: "m1" }
+    expect(queueLabel(item({ label: "Portrait" }))).toBe("Portrait")
+    expect(queueLabel(item({ label: "Portrait", chat }))).toBe("Chat")
+    expect(queueLabel(item({ kind: "upscale", label: "Upscale", chat }))).toBe(
+      "Chat"
+    )
+    expect(queueLabel(item({ kind: "chat", label: "Chat" }))).toBe("Chat")
+    expect(
+      jobActionLabel(
+        "Cancel job",
+        item({ label: "Portrait", prompt: "fox", chat })
+      )
+    ).toBe("Cancel job, Chat: fox")
   })
 
   it("reads drag-to-reorder steps with job names and places", () => {

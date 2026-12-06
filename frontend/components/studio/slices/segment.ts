@@ -15,6 +15,7 @@ import {
   planGenerateLane,
   readGenerateLane,
 } from "@/lib/generate-lane"
+import { isChatJob } from "@/lib/chat/job-origin"
 import { notifyHostError } from "@/lib/host-error"
 import { notify, notifyInfo } from "@/lib/notify"
 import type { StudioStore } from "../studio-store-types"
@@ -72,7 +73,10 @@ export type SegmentSlice = {
    * start image, or for an empty phrase; says so when the model isn't installed.
    */
   handleSelectByName: (query: string) => Promise<void>
-  /** Route a `select-mask` job's progress (from `jobs://progress`) to the editor. */
+  /**
+   * Route a `select-mask` job's progress (from `jobs://progress`) to the editor. A job
+   * Chat queued is ignored: its mask is never taken or deleted here.
+   */
   handleSelectMaskProgress: (p: JobProgress) => void
   /** The editor took `selectedMask` (or can't use it): forget it and delete its upload. */
   takeSelectedMask: () => void
@@ -219,6 +223,9 @@ export const createSegmentSlice: StateCreator<
     },
 
     handleSelectMaskProgress: (p) => {
+      // A chat step's mask, which the chat's inpaint job reads next: never hold or
+      // delete it. The listener already sends these to the chat; this backs it up.
+      if (isChatJob(p)) return
       const run = get().selectMask
       if (run && run.jobId === p.jobId) {
         apply(run, p)

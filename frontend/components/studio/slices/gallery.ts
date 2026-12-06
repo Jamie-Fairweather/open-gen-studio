@@ -196,7 +196,11 @@ export type GallerySlice = {
   setSelectedGalleryId: Dispatch<SetStateAction<string | null>>
   /** Select a real gallery item and leave follow-live stage mode. */
   selectGalleryItem: (id: string | null) => void
-  /** Insert result and drop live preview in one update so Live never overlaps it. */
+  /**
+   * Insert result and drop live preview in one update so Live never overlaps it. A
+   * picture Chat made only joins the rail: the stage, its selection and its live
+   * preview belong to Image mode's own jobs.
+   */
   ingestGalleryItem: (item: GalleryItem) => void
   /** Patch an existing row (e.g. async thumb backfill) without touching live preview. */
   patchGalleryItem: (item: GalleryItem) => void
@@ -467,10 +471,13 @@ export const createGallerySlice: StateCreator<
     // A late host event (e.g. thumb backfill) must not resurrect an image
     // that is waiting out its Undo window.
     if (isDeletePending(galleryDeleteKey(item.id))) return
+    const fromChat = parseGalleryRecipe(item)?.chat != null
     set((s) => {
       const gallery = s.gallery.some((x) => x.id === item.id)
         ? s.gallery
         : [item, ...s.gallery]
+      // Following live means following Image mode's generate, never a chat step.
+      if (fromChat) return { gallery }
       return {
         gallery,
         selectedGalleryId: s.followLive ? item.id : s.selectedGalleryId,
@@ -479,7 +486,7 @@ export const createGallerySlice: StateCreator<
         genStep: null,
       }
     })
-    if (get().followLive) flushPersistImageSession()
+    if (!fromChat && get().followLive) flushPersistImageSession()
   },
 
   patchGalleryItem: (item) => {

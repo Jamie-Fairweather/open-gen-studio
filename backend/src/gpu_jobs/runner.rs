@@ -300,14 +300,14 @@ fn finish(app: &AppHandle, job: &Job, ending: Ending<JobOutput>) {
         }
         Ending::Paused => {
             // Parked, not finished: History does not change.
-            let _ = JobUpdated(updated).emit(app);
+            let _ = JobUpdated::new(updated).emit(app);
             let _ = JobProgress::new(job, JobStage::Paused, "Paused").emit(app);
             return;
         }
         Ending::Cancelled => JobProgress::new(job, JobStage::Cancelled, "Cancelled"),
     };
     let _ = progress.emit(app);
-    let _ = JobUpdated(updated).emit(app);
+    let _ = JobUpdated::new(updated).emit(app);
     emit_history_changed(app);
 }
 

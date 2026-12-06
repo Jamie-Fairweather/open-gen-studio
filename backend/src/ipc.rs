@@ -610,10 +610,29 @@ pub struct JobQueueSnapshot {
     pub items: Vec<JobQueueItem>,
 }
 
-/// `jobs://updated` payload: a GPU job row after its status or fields changed.
+/// `jobs://updated` payload: a GPU job row after its status or fields changed, with the
+/// job's chat marker beside its fields.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 #[tauri_specta(event_name = "jobs://updated")]
-pub struct JobUpdated(pub Job);
+#[serde(rename_all = "camelCase")]
+pub struct JobUpdated {
+    /// The job row, its fields sent at the top level.
+    #[serde(flatten)]
+    pub job: Job,
+    /// The chat message whose turn queued the job, from its params. `None` for a job the
+    /// Image screens queued. The screens route a marked update to the chat, never to Image.
+    #[serde(default)]
+    pub chat: Option<ChatJobRef>,
+}
+
+impl JobUpdated {
+    /// Update event for `job`. It carries the job's chat marker
+    /// ([`crate::gpu_jobs::job_chat_ref`]), like every [`JobProgress`] of the job.
+    pub fn new(job: Job) -> Self {
+        let chat = crate::gpu_jobs::job_chat_ref(&job);
+        Self { job, chat }
+    }
+}
 
 /// `jobs://history` (no payload): finished jobs changed, so History should reload.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
@@ -970,6 +989,36 @@ mod wire_tests {
                 "{params}"
             );
         }
+    }
+
+    #[test]
+    fn a_job_update_sends_the_row_flat_with_its_chat_marker() {
+        let marked = job(
+            "j1",
+            JobKind::Generate,
+            r#"{"blueprintId":"b","values":{},"chat":{"threadId":"t1","messageId":"m1"}}"#,
+        );
+        let v = json!(JobUpdated::new(marked));
+        // The row's own fields stay at the top level, where the screens read them.
+        assert_eq!(v["id"], "j1");
+        assert_eq!(v["kind"], "generate");
+        assert!(v["paramsJson"].is_string());
+        assert!(v.get("job").is_none());
+        assert_eq!(v["chat"], json!({ "threadId": "t1", "messageId": "m1" }));
+
+        let plain = job(
+            "j2",
+            JobKind::Upscale,
+            r#"{"sourceId":"g1","sourcePath":"a.png","upscale":{"modelId":"x"}}"#,
+        );
+        let update = JobUpdated::new(plain);
+        assert_eq!(update.chat, None);
+        assert_eq!(json!(update)["chat"], json!(null));
+
+        // The chat model's own turn is a Chat job with no picture marker.
+        let turn = JobUpdated::new(job("j3", JobKind::Chat, "{}"));
+        assert_eq!(turn.chat, None);
+        assert_eq!(json!(turn)["kind"], "chat");
     }
 
     #[test]

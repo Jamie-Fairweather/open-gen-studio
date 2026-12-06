@@ -3,6 +3,7 @@
 import { create } from "zustand"
 import { useShallow } from "zustand/react/shallow"
 import { createCatalogSlice } from "./slices/catalog"
+import { createChatSlice } from "./slices/chat"
 import { createControlNetSlice } from "./slices/controlnet"
 import { createGenerationSlice } from "./slices/generation"
 import { createGallerySlice } from "./slices/gallery"
@@ -33,6 +34,7 @@ export const useStudioStore = create<StudioStore>()((...a) => ({
   ...createSegmentSlice(...a),
   ...createSettingsSlice(...a),
   ...createToolsSlice(...a),
+  ...createChatSlice(...a),
   ...createUiSlice(...a),
 }))
 

@@ -121,7 +121,7 @@ fn enqueue_at(
     let jobs = create(&*lock_db(&state.db)?)?;
     for job in &jobs {
         labels().insert(job.id.clone(), label.clone());
-        let _ = JobUpdated(job.clone()).emit(app);
+        let _ = JobUpdated::new(job.clone()).emit(app);
     }
     emit_snapshot(app);
     global().wake();
@@ -295,7 +295,7 @@ pub fn cancel(app: &AppHandle, id: &str) -> Result<Job, String> {
             Ok(job)
         }
         StopOutcome::Moved(job) => {
-            let _ = JobUpdated(job.clone()).emit(app);
+            let _ = JobUpdated::new(job.clone()).emit(app);
             emit_history_changed(app);
             let _ = JobProgress::new(&job, JobStage::Cancelled, "Cancelled").emit(app);
             emit_snapshot(app);
@@ -351,7 +351,7 @@ pub fn resume(app: &AppHandle, id: &str) -> Result<Job, String> {
     relocating::ensure_not_relocating()?;
     let state = app.state::<AppState>();
     let job = resume_in(global(), &state.db, id)?;
-    let _ = JobUpdated(job.clone()).emit(app);
+    let _ = JobUpdated::new(job.clone()).emit(app);
     emit_snapshot(app);
     global().wake();
     Ok(job)
@@ -391,7 +391,7 @@ pub fn clear(app: &AppHandle, waiting_only: bool) -> Result<JobQueueSnapshot, St
     let state = app.state::<AppState>();
     let (asked, cancelled) = clear_in(global(), &state.db, waiting_only)?;
     for job in &cancelled {
-        let _ = JobUpdated(job.clone()).emit(app);
+        let _ = JobUpdated::new(job.clone()).emit(app);
         let _ = JobProgress::new(job, JobStage::Cancelled, "Cancelled").emit(app);
     }
     if !cancelled.is_empty() {

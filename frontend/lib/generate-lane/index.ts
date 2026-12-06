@@ -41,6 +41,7 @@ export type { GenerateLaneHost } from "./finish"
 export {
   gpuLaneHolder,
   onGenerateLane,
+  onImageLane,
   readGenerateLane,
   viewGenerateLane,
 } from "./lane-state"

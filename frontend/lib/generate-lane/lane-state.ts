@@ -1,3 +1,4 @@
+import { isChatJob } from "@/lib/chat/job-origin"
 import type { JobKind } from "@/lib/host"
 import type {
   GenerateLane,
@@ -17,6 +18,17 @@ export function onGenerateLane(kind: JobKind): boolean {
   )
 }
 
+/**
+ * A queued Job the Image stage follows: a generate-lane kind the Image screens queued.
+ * Chat's picture steps run the same pipelines but report to the chat, so the stage never
+ * shows them (they still hold the GPU, and still show on the Job rail).
+ */
+export function onImageLane(
+  item: Pick<GenerateQueueItem, "kind" | "chat">
+): boolean {
+  return onGenerateLane(item.kind) && !isChatJob(item)
+}
+
 /** The Job holding the GPU lane (running, or paused until resumed), if any. */
 export function gpuLaneHolder<T extends GenerateQueueItem>(
   items: readonly T[]
@@ -29,18 +41,19 @@ export function gpuLaneHolder<T extends GenerateQueueItem>(
 /**
  * Read the generate lane from a GPU-queue snapshot. The queue is the only
  * source: a paused generate Job is `paused`, not running, and generate Jobs
- * waiting behind another kind of Job are `queued`.
+ * waiting behind another kind of Job are `queued`. Jobs Chat queued are not
+ * on it (`onImageLane`): one holding the GPU is like any other kind of Job.
  */
 export function readGenerateLane(
   items: readonly GenerateQueueItem[]
 ): GenerateLane {
   const holder = gpuLaneHolder(items)
-  if (holder && onGenerateLane(holder.kind)) {
+  if (holder && onImageLane(holder)) {
     return holder.status === "paused"
       ? { state: "paused", jobId: holder.jobId }
       : { state: "running", jobId: holder.jobId }
   }
-  if (items.some((item) => onGenerateLane(item.kind))) {
+  if (items.some(onImageLane)) {
     return { state: "queued", jobId: null }
   }
   return { state: "idle", jobId: null }

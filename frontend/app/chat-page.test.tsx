@@ -67,7 +67,12 @@ vi.mock(
 
 import { useStudioStore } from "@/components/studio/store"
 import { expectNoAxeViolations } from "@/test/axe"
-import { makeBlueprint, makePromptToolsModels } from "@/test/fixtures"
+import {
+  makeBlueprint,
+  makeChatThread,
+  makeChatThreadView,
+  makePromptToolsModels,
+} from "@/test/fixtures"
 import ChatPage from "./(studio)/chat/page"
 
 const initial = useStudioStore.getState()
@@ -115,6 +120,25 @@ describe("chat page", () => {
     ).not.toHaveAttribute("aria-current")
     // The image Gallery rail stays on the right.
     expect(screen.getByText(/^Image Gallery/)).toBeInTheDocument()
+  })
+
+  it("says the chat is opening, not 'start a new chat', while an unlisted thread loads", async () => {
+    // A thread the list doesn't show yet, whose read is still on its way.
+    let open: (view: ChatThreadView) => void = () => {}
+    host.getChatThread.mockImplementationOnce(
+      () => new Promise<ChatThreadView>((resolve) => (open = resolve))
+    )
+    query.thread = "t9"
+    render(<ChatPage />)
+    await waitFor(() => expect(host.getChatThread).toHaveBeenCalledWith("t9"))
+    expect(screen.getByText("Opening the chat…")).toBeInTheDocument()
+    expect(
+      screen.queryByText("Start a new chat, or open one from the list.")
+    ).not.toBeInTheDocument()
+    open(makeChatThreadView(makeChatThread({ id: "t9", title: "New fox" })))
+    expect(
+      await within(screen.getByRole("main")).findByText("No messages yet.")
+    ).toBeInTheDocument()
   })
 
   it("lands on Image while Chat is off", () => {

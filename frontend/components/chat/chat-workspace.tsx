@@ -73,7 +73,7 @@ export function ChatWorkspace() {
               </h2>
             </header>
           ) : null}
-          <Conversation hasThread={activeThread !== null} />
+          <Conversation hasThread={activeId !== null} />
         </main>
       </div>
 

@@ -217,6 +217,11 @@ pub fn run() {
             if let Err(e) = gpu_jobs::restore_on_startup(app.handle()) {
                 log::warn!("GPU job restore: {e}");
             }
+            // Chat turns the app closed during are marked interrupted and their leftover
+            // jobs cancelled: after the restore, before the sweep frees what only they read.
+            if let Err(e) = chat::turn::recover::recover_on_startup(app.handle()) {
+                log::warn!("chat turn recovery: {e}");
+            }
             // Image-to-Prompt copies from earlier sessions; uploads a restored job reads stay.
             prompt_tools::sweep_uploads(app.handle());
 

@@ -1,5 +1,5 @@
 //! Chat threads: make, list, read, switch branch and delete; send, retry and edit messages,
-//! which start a turn; and the thinking switch. Every change to a thread sends
+//! which start a turn; stop a turn; and the thinking switch. Every change to a thread sends
 //! `chat://thread-updated`; a running turn sends `chat://message-updated` as it goes.
 
 use super::util::run_blocking;
@@ -11,6 +11,7 @@ use crate::chat::turn::start::{
 };
 use crate::db::ChatThread;
 use crate::ipc::ChatThreadUpdated;
+use crate::relocating;
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 
@@ -156,6 +157,8 @@ pub async fn chat_send_message(
             continue_from,
             approved_blueprint_id,
         };
+        // A turn started now could only wait: its first step is held until the move ends.
+        relocating::ensure_not_relocating()?;
         let host = AppDriverHost::new(&app);
         let started = with_driver(|driver| start::send_message(driver, &host, req))?;
         emit_updated(&app, &started.thread_id, false);
@@ -170,6 +173,8 @@ pub async fn chat_send_message(
 #[specta::specta]
 pub async fn chat_retry(app: AppHandle, message_id: String) -> Result<ChatTurnStarted, String> {
     run_blocking(move || {
+        // A turn started now could only wait: its first step is held until the move ends.
+        relocating::ensure_not_relocating()?;
         let host = AppDriverHost::new(&app);
         let started = with_driver(|driver| start::retry(driver, &host, &message_id))?;
         emit_updated(&app, &started.thread_id, false);
@@ -188,10 +193,29 @@ pub async fn chat_edit_message(
     text: String,
 ) -> Result<ChatTurnStarted, String> {
     run_blocking(move || {
+        // A turn started now could only wait: its first step is held until the move ends.
+        relocating::ensure_not_relocating()?;
         let host = AppDriverHost::new(&app);
         let started = with_driver(|driver| start::edit_message(driver, &host, &message_id, &text))?;
         emit_updated(&app, &started.thread_id, false);
         Ok(started)
+    })
+    .await
+}
+
+/// Stop thread `thread_id`'s turn: the job running for it (the chat model thinking or a
+/// picture being made) and its waiting jobs are cancelled, and its reply ends as cancelled.
+/// Pictures it already made stay in the thread. Does nothing when no turn of the thread is
+/// running. Refused while the library moves: every turn is held then, and a move that
+/// works restarts the app, which ends them.
+#[tauri::command]
+#[specta::specta]
+pub async fn chat_stop(app: AppHandle, thread_id: String) -> Result<(), String> {
+    run_blocking(move || {
+        relocating::ensure_not_relocating()?;
+        let host = AppDriverHost::new(&app);
+        with_driver(|driver| driver.stop(&host, &thread_id));
+        Ok(())
     })
     .await
 }

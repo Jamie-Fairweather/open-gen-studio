@@ -5,7 +5,7 @@
 //! running them. A test plays the GPU worker: it ends a job by sending its
 //! [`ChatJobEnded`], after adding the gallery rows a real run would save.
 
-use super::driver::{Driver, DriverHost, CHAT_JOB_LABEL};
+use super::driver::{open_turn_jobs, Driver, DriverHost, CHAT_JOB_LABEL};
 use super::history::History;
 use super::machine::uninstalled_line;
 use super::parts::{parse_parts, ChatPart, ReplyPart, ToolResultPart};
@@ -21,14 +21,16 @@ use crate::chat::tools::host::{BlueprintSize, ToolHost};
 use crate::chat::tools::tests::FakeHost;
 use crate::chat::tools::{GenerateSpec, JobSpec};
 use crate::db::job_tests::{shared_db_with, SharedTempDb};
-use crate::db::{AssetRole, ChatAsset, ChatMessage, ChatRole, ChatStatus, Db, Job, JobKind};
+use crate::db::{
+    AssetRole, ChatAsset, ChatMessage, ChatRole, ChatStatus, Db, Job, JobKind, JobStatus,
+};
 use crate::image_bytes::tests::encoded;
 use crate::ipc::ChatJobRef;
 use crate::prompt_tools::PromptToolsModelId;
 use crate::upscale::{UpscaleModelInfo, UpscaleRequest};
 use image::ImageFormat;
 use serde_json::{json, Value};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
@@ -50,6 +52,8 @@ struct Fake {
     cancelled: RefCell<Vec<String>>,
     /// Every message the screens were told about, in order.
     updates: RefCell<Vec<ChatMessage>>,
+    /// A library move holds the gate.
+    relocating: Cell<bool>,
 }
 
 impl Fake {
@@ -62,6 +66,51 @@ impl Fake {
             mask_listed_at_queue: RefCell::new(Vec::new()),
             cancelled: RefCell::new(Vec::new()),
             updates: RefCell::new(Vec::new()),
+            relocating: Cell::new(false),
+        }
+    }
+
+    /// Job `id`'s status.
+    fn status(&self, id: &str) -> JobStatus {
+        self.db().get_job(id).unwrap().unwrap().status
+    }
+
+    /// The jobs of message `id`'s turn that are still waiting, running or paused.
+    fn open_jobs(&self, id: &str) -> Vec<String> {
+        open_turn_jobs(&self.db(), id)
+            .unwrap()
+            .into_iter()
+            .map(|job| job.id)
+            .collect()
+    }
+
+    /// Move job `id` the way the GPU worker would before sending `ending`.
+    fn play(&self, id: &str, ending: &ChatJobEnding) {
+        let to = match ending {
+            ChatJobEnding::Reply(_)
+            | ChatJobEnding::BadReply(_)
+            | ChatJobEnding::Completed { .. } => JobStatus::Completed,
+            ChatJobEnding::Failed(_) => JobStatus::Failed,
+            ChatJobEnding::Paused => JobStatus::Paused,
+            ChatJobEnding::Cancelled => JobStatus::Cancelled,
+        };
+        let db = self.db();
+        let Ok(Some(job)) = db.get_job(id) else {
+            return;
+        };
+        let mut path = Vec::new();
+        if to != JobStatus::Cancelled {
+            // A paused job is resumed, then runs again.
+            if job.status == JobStatus::Paused {
+                path.push(JobStatus::Queued);
+            }
+            if matches!(job.status, JobStatus::Queued | JobStatus::Paused) {
+                path.push(JobStatus::Running);
+            }
+        }
+        path.push(to);
+        for to in path {
+            let _ = db.transition_job(id, to, None);
         }
     }
 
@@ -296,10 +345,22 @@ impl DriverHost for Fake {
 
     fn cancel_job(&self, job_id: &str) {
         self.cancelled.borrow_mut().push(job_id.into());
+        // As the queue does: a waiting or paused job is cancelled at once; the running one
+        // is only asked to stop.
+        let db = self.db();
+        if let Ok(Some(job)) = db.get_job(job_id) {
+            if matches!(job.status, JobStatus::Queued | JobStatus::Paused) {
+                let _ = db.transition_job(job_id, JobStatus::Cancelled, None);
+            }
+        }
     }
 
     fn message_updated(&self, message: &ChatMessage) {
         self.updates.borrow_mut().push(message.clone());
+    }
+
+    fn relocating(&self) -> bool {
+        self.relocating.get()
     }
 }
 
@@ -330,6 +391,7 @@ fn end_job(
     kind: JobKind,
     ending: ChatJobEnding,
 ) {
+    fake.play(job_id, &ending);
     let event = ChatJobEnded {
         job_id: job_id.into(),
         kind,
@@ -817,11 +879,7 @@ fn chat_jobs_go_ahead_of_waiting_image_work() {
     };
     assert_eq!(
         order(&fake),
-        [
-            model_job.clone(),
-            image_work[0].clone(),
-            image_work[1].clone()
-        ]
+        [model_job, image_work[0].clone(), image_work[1].clone()]
     );
 
     answer(
@@ -830,10 +888,11 @@ fn chat_jobs_go_ahead_of_waiting_image_work() {
         &started,
         &call("Making a fox.", "generate_image", &[("prompt", "a fox")]),
     );
+    // The model job finished; the tool job it asked for goes ahead of the image work too.
     let tool_job = fake.last_tool_job();
     let queue = order(&fake);
-    assert_eq!(queue[..2], [tool_job, model_job]);
-    assert_eq!(queue[2..], image_work[..]);
+    assert_eq!(queue[..1], [tool_job]);
+    assert_eq!(queue[1..], image_work[..]);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1084,6 +1143,388 @@ fn a_cancel_from_the_queue_stops_the_turn_and_cancels_the_rest() {
     // The finished picture stays.
     assert_eq!(fake.assets(&started.message_id).len(), 1);
     assert!(!driver.is_running(&thread));
+}
+
+/// The ids of the tool jobs queued so far.
+fn tool_job_ids(fake: &Fake) -> Vec<String> {
+    fake.tool_jobs
+        .borrow()
+        .iter()
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
+/// The chat model jobs message `id`'s turn queued.
+fn model_calls(fake: &Fake, id: &str) -> usize {
+    fake.turn_jobs(id)
+        .iter()
+        .filter(|job| job.kind == JobKind::Chat)
+        .count()
+}
+
+/// Send "Make two foxes" and let the model ask for two pictures.
+fn making_two_foxes(driver: &mut Driver, fake: &Fake, thread: &str) -> ChatTurnStarted {
+    let started = send(driver, fake, thread, "Make two foxes");
+    answer(
+        driver,
+        fake,
+        &started,
+        &call(
+            "Making two foxes.",
+            "generate_image",
+            &[("prompt", "a fox"), ("count", "2")],
+        ),
+    );
+    started
+}
+
+#[test]
+fn stop_while_thinking_cancels_the_model_call_and_ends_the_turn() {
+    let fake = Fake::new();
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let started = send(&mut driver, &fake, &thread, "Make a fox");
+    let (model_job, _) = fake.model_job(&started.message_id);
+
+    driver.stop(&fake, &thread);
+
+    assert!(!driver.is_running(&thread));
+    let message = fake.message(&started.message_id);
+    assert_eq!(message.status, ChatStatus::Cancelled);
+    assert_eq!(message.error, None);
+    assert_eq!(*fake.cancelled.borrow(), [model_job]);
+    assert!(fake.open_jobs(&started.message_id).is_empty());
+
+    // The model's late answer (it was mid-write) wakes nothing.
+    answer(
+        &mut driver,
+        &fake,
+        &started,
+        &call("Making a fox.", "generate_image", &[("prompt", "a fox")]),
+    );
+    assert!(fake.tool_specs().is_empty());
+    assert_eq!(
+        fake.message(&started.message_id).status,
+        ChatStatus::Cancelled
+    );
+}
+
+#[test]
+fn stop_while_making_keeps_finished_pictures_and_cancels_the_rest() {
+    let fake = Fake::new();
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let started = making_two_foxes(&mut driver, &fake, &thread);
+    let jobs = tool_job_ids(&fake);
+    fake.gallery(Some(&jobs[0]), "gallery/2026-12-06/fox1.png", json!({}));
+    end_job(
+        &mut driver,
+        &fake,
+        &started,
+        &jobs[0],
+        JobKind::Generate,
+        completed(None),
+    );
+
+    driver.stop(&fake, &thread);
+
+    assert!(!driver.is_running(&thread));
+    let message = fake.message(&started.message_id);
+    assert_eq!(message.status, ChatStatus::Cancelled);
+    assert_eq!(*fake.cancelled.borrow(), [jobs[1].clone()]);
+    assert_eq!(fake.status(&jobs[1]), JobStatus::Cancelled);
+    assert!(fake.open_jobs(&started.message_id).is_empty());
+    // The finished picture stays, and the step's result names it.
+    let outputs = fake.assets(&started.message_id);
+    assert_eq!(outputs.len(), 1);
+    assert_eq!(outputs[0].role, AssetRole::Output);
+    let parts = fake.parts(&started.message_id);
+    let result = results(&parts)[0];
+    assert!(!result.ok);
+    assert_eq!(result.images.len(), 1);
+    assert_eq!(response(result)["error"], "Stopped by the user.");
+    assert_eq!(
+        model_calls(&fake, &started.message_id),
+        1,
+        "no model call follows a stop"
+    );
+}
+
+#[test]
+fn stop_cancels_every_open_job_the_turn_listed() {
+    let fake = Fake::new();
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let started = making_two_foxes(&mut driver, &fake, &thread);
+    // A job listed for the turn that its current step doesn't know about.
+    let stray = {
+        let db = fake.db();
+        let job = db.create_job(JobKind::Upscale, "{}").unwrap();
+        db.add_chat_turn_job(&started.message_id, &job.id).unwrap();
+        job.id
+    };
+
+    driver.stop(&fake, &thread);
+
+    let mut cancelled = fake.cancelled.borrow().clone();
+    cancelled.sort();
+    let mut want = tool_job_ids(&fake);
+    want.push(stray);
+    want.sort();
+    assert_eq!(cancelled, want);
+    assert!(fake.open_jobs(&started.message_id).is_empty());
+}
+
+#[test]
+fn stop_does_nothing_without_a_running_turn() {
+    let fake = Fake::new();
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let other = fake.thread(Some("z-image-turbo"));
+    let started = send(&mut driver, &fake, &thread, "Make a fox");
+
+    driver.stop(&fake, &other);
+
+    assert!(driver.is_running(&thread));
+    assert!(fake.cancelled.borrow().is_empty());
+    assert_eq!(
+        fake.message(&started.message_id).status,
+        ChatStatus::Running
+    );
+}
+
+#[test]
+fn clearing_the_queue_counts_as_stop() {
+    let fake = Fake::new();
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let started = making_two_foxes(&mut driver, &fake, &thread);
+    let jobs = tool_job_ids(&fake);
+    // A clear cancels every waiting job and tells the chat about each.
+    for job in &jobs {
+        end_job(
+            &mut driver,
+            &fake,
+            &started,
+            job,
+            JobKind::Generate,
+            ChatJobEnding::Cancelled,
+        );
+    }
+    assert!(!driver.is_running(&thread));
+    assert_eq!(
+        fake.message(&started.message_id).status,
+        ChatStatus::Cancelled
+    );
+    assert_eq!(model_calls(&fake, &started.message_id), 1);
+    assert!(fake.open_jobs(&started.message_id).is_empty());
+
+    // A clear while the model thinks stops the turn the same way.
+    let thread = fake.thread(Some("z-image-turbo"));
+    let started = send(&mut driver, &fake, &thread, "Make a fox");
+    let (model_job, _) = fake.model_job(&started.message_id);
+    end_job(
+        &mut driver,
+        &fake,
+        &started,
+        &model_job,
+        JobKind::Chat,
+        ChatJobEnding::Cancelled,
+    );
+    assert!(!driver.is_running(&thread));
+    assert_eq!(
+        fake.message(&started.message_id).status,
+        ChatStatus::Cancelled
+    );
+}
+
+#[test]
+fn a_paused_picture_job_holds_the_turn_until_it_is_resumed() {
+    let fake = Fake::new();
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let started = send(&mut driver, &fake, &thread, "Make a fox");
+    answer(
+        &mut driver,
+        &fake,
+        &started,
+        &call("Making a fox.", "generate_image", &[("prompt", "a fox")]),
+    );
+    let job = fake.last_tool_job();
+    end_job(
+        &mut driver,
+        &fake,
+        &started,
+        &job,
+        JobKind::Generate,
+        ChatJobEnding::Paused,
+    );
+    assert!(driver.is_running(&thread));
+    assert_eq!(
+        fake.message(&started.message_id).status,
+        ChatStatus::Running
+    );
+    assert!(fake.cancelled.borrow().is_empty(), "a pause is not a stop");
+
+    // Resumed, it finishes, and the turn ends with its answer.
+    fake.gallery(Some(&job), "gallery/2026-12-06/fox.png", json!({}));
+    end_job(
+        &mut driver,
+        &fake,
+        &started,
+        &job,
+        JobKind::Generate,
+        completed(None),
+    );
+    assert!(!driver.is_running(&thread));
+    let message = fake.message(&started.message_id);
+    assert_eq!(message.status, ChatStatus::Done);
+    assert_eq!(message.content, "Making a fox.");
+}
+
+#[test]
+fn stopping_a_paused_turn_cancels_the_paused_job() {
+    let fake = Fake::new();
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let started = send(&mut driver, &fake, &thread, "Make a fox");
+    answer(
+        &mut driver,
+        &fake,
+        &started,
+        &call("Making a fox.", "generate_image", &[("prompt", "a fox")]),
+    );
+    let job = fake.last_tool_job();
+    end_job(
+        &mut driver,
+        &fake,
+        &started,
+        &job,
+        JobKind::Generate,
+        ChatJobEnding::Paused,
+    );
+
+    driver.stop(&fake, &thread);
+
+    assert_eq!(fake.status(&job), JobStatus::Cancelled);
+    assert_eq!(
+        fake.message(&started.message_id).status,
+        ChatStatus::Cancelled
+    );
+    assert!(!driver.is_running(&thread));
+}
+
+#[test]
+fn a_library_move_holds_the_next_step_and_the_turn_carries_on_after() {
+    let fake = Fake::new();
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let started = send(&mut driver, &fake, &thread, "Make a fox");
+
+    // The move shuts the gate while the model is writing; its drain waits for the turns.
+    fake.relocating.set(true);
+    driver.hold_for_move();
+    answer(
+        &mut driver,
+        &fake,
+        &started,
+        &call("Making a fox.", "generate_image", &[("prompt", "a fox")]),
+    );
+    assert!(fake.tool_specs().is_empty(), "no step starts during a move");
+    assert!(driver.is_running(&thread));
+    let message = fake.message(&started.message_id);
+    assert_eq!(message.status, ChatStatus::Running);
+
+    // Still held: nothing moves on.
+    driver.carry_on_after_move(&fake);
+    assert!(fake.tool_specs().is_empty());
+
+    // The move failed and the gate opened again: the held step runs, and the turn finishes.
+    fake.relocating.set(false);
+    driver.carry_on_after_move(&fake);
+    assert_eq!(fake.tool_specs().len(), 1);
+    let job = fake.last_tool_job();
+    fake.gallery(Some(&job), "gallery/2026-12-06/fox.png", json!({}));
+    end_job(
+        &mut driver,
+        &fake,
+        &started,
+        &job,
+        JobKind::Generate,
+        completed(None),
+    );
+    assert!(!driver.is_running(&thread));
+    assert_eq!(fake.message(&started.message_id).status, ChatStatus::Done);
+}
+
+#[test]
+fn a_step_due_while_the_gate_is_held_waits_without_the_drain() {
+    let fake = Fake::new();
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let started = send(&mut driver, &fake, &thread, "Make a fox");
+
+    // The model answers after the gate shut but before the drain reached the turns.
+    fake.relocating.set(true);
+    answer(
+        &mut driver,
+        &fake,
+        &started,
+        &call("Making a fox.", "generate_image", &[("prompt", "a fox")]),
+    );
+    assert!(
+        fake.tool_specs().is_empty(),
+        "the step waits instead of meeting the queue's refusal"
+    );
+    assert_eq!(
+        fake.message(&started.message_id).status,
+        ChatStatus::Running
+    );
+
+    fake.relocating.set(false);
+    driver.carry_on_after_move(&fake);
+    assert_eq!(fake.tool_specs().len(), 1);
+}
+
+#[test]
+fn a_library_move_that_restarts_the_app_leaves_an_interrupted_turn_and_no_jobs() {
+    let fake = Fake::new();
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let started = making_two_foxes(&mut driver, &fake, &thread);
+    let jobs = tool_job_ids(&fake);
+    fake.gallery(Some(&jobs[0]), "gallery/2026-12-06/fox1.png", json!({}));
+    end_job(
+        &mut driver,
+        &fake,
+        &started,
+        &jobs[0],
+        JobKind::Generate,
+        completed(None),
+    );
+    fake.relocating.set(true);
+    driver.hold_for_move();
+    // The move worked: the app restarts with the gate still held, and launch recovers.
+    drop(driver);
+
+    let recovered = super::recover::recover(&fake.db()).unwrap();
+    assert_eq!(
+        recovered.messages,
+        std::slice::from_ref(&started.message_id)
+    );
+    assert_eq!(recovered.jobs, [jobs[1].clone()]);
+    let message = fake.message(&started.message_id);
+    assert_eq!(message.status, ChatStatus::Interrupted);
+    assert_eq!(
+        message.error.as_deref(),
+        Some(super::recover::APP_CLOSED_LINE)
+    );
+    assert!(fake.open_jobs(&started.message_id).is_empty());
+    assert_eq!(
+        fake.assets(&started.message_id).len(),
+        1,
+        "the picture stays"
+    );
 }
 
 // ---------------------------------------------------------------------------------------

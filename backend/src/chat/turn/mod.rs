@@ -9,13 +9,16 @@
 //! - [`start`]: send, retry and edit write the messages a turn needs and start it.
 //! - [`history`]: a branch as the agent reads it: turns, picture handles and files.
 //! - [`parts`]: what a message's turn did (`parts_json`).
+//! - [`recover`]: at launch, marks the turns the app closed during as interrupted and
+//!   cancels their leftover jobs.
 //!
-//! The stop, pause and library-move wiring is #413.
+//! Stop, pause and library moves reach a running turn through the driver.
 
 pub(crate) mod driver;
 pub(crate) mod history;
 pub(crate) mod machine;
 pub(crate) mod parts;
+pub(crate) mod recover;
 pub(crate) mod start;
 
 #[cfg(test)]

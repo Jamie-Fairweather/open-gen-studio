@@ -794,13 +794,6 @@ impl Db {
     }
 
     /// The Jobs message `message_id`'s turn queued, in order.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "Stop and startup recovery (#413) read a turn's jobs"
-        )
-    )]
     pub fn list_chat_turn_jobs(&self, message_id: &str) -> Result<Vec<ChatTurnJob>, String> {
         let mut stmt = self
             .conn
@@ -840,10 +833,6 @@ impl Db {
 
     /// Messages whose turn is still pending or running, oldest first. At launch these are
     /// the turns the app closed during: nothing is running them any more.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "startup recovery (#413) marks these interrupted")
-    )]
     pub fn unfinished_chat_messages(&self) -> Result<Vec<ChatMessage>, String> {
         self.query_messages(
             &format!(

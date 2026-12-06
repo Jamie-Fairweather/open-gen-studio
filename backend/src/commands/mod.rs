@@ -146,6 +146,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             chat::chat_send_message,
             chat::chat_retry,
             chat::chat_edit_message,
+            chat::chat_stop,
             chat::chat_get_thinking,
             chat::chat_set_thinking,
             updater::get_update_channel,

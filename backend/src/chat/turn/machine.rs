@@ -48,7 +48,8 @@
 //!
 //! # Stop, pause and moving the library
 //!
-//! These are pure transitions here; #413 wires them to real events.
+//! These are pure transitions here; the driver ([`super::driver`]) feeds them from real
+//! events.
 //! - [`Input::Stop`] ends the turn as cancelled. Finished results are kept
 //!   ([`TurnEnd::results`]) and every open job is cancelled.
 //! - [`Input::Pause`] holds the turn: the next step waits until [`Input::Resume`].
@@ -176,13 +177,18 @@ pub(crate) enum Input {
     /// The paused job was resumed.
     Resume,
     /// A library move started: start no new step.
-    #[cfg_attr(not(test), expect(dead_code, reason = "#413 wires library moves"))]
     RelocationStarted,
     /// The library move finished: carry on.
-    #[cfg_attr(not(test), expect(dead_code, reason = "#413 wires library moves"))]
     RelocationEnded,
     /// End the turn as interrupted (a library move that can't let it finish).
-    #[cfg_attr(not(test), expect(dead_code, reason = "#413 wires library moves"))]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "a move that worked restarts the app with the library closed, so startup \
+                      recovery (`turn::recover`) marks its turns interrupted instead"
+        )
+    )]
     Interrupt,
 }
 

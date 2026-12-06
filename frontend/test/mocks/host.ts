@@ -292,7 +292,26 @@ function defaultImpls() {
       makeChatThreadView(makeChatThread({ id: threadId })),
     deleteChatThread: async () => {},
     deleteChatBranch: async () => makeChatThreadView(),
+    sendChatMessage: async (req: Host.ChatSendRequest) => ({
+      threadId: req.threadId ?? "t1",
+      userMessageId: "u1",
+      messageId: "m1",
+    }),
+    retryChatMessage: async () => ({
+      threadId: "t1",
+      userMessageId: "u1",
+      messageId: "m2",
+    }),
+    editChatMessage: async () => ({
+      threadId: "t1",
+      userMessageId: "u2",
+      messageId: "m2",
+    }),
+    stopChatTurn: async () => {},
+    getChatThinking: async () => true,
+    setChatThinking: async () => {},
     onChatThreadUpdated: unlisten,
+    onChatMessageUpdated: unlisten,
   } satisfies Partial<HostFns>
 }
 

@@ -2,13 +2,21 @@ import type { StateCreator } from "zustand"
 import {
   createChatThread,
   deleteChatThread,
+  getChatThinking,
   getChatThread,
   listChatThreads,
+  sendChatMessage,
+  setChatThinking,
+  stopChatTurn,
   switchChatBranch,
+  type ChatImageInput,
   type ChatJobRef,
+  type ChatMessageUpdated,
+  type ChatPictureRef,
   type ChatThread,
   type ChatThreadUpdated,
   type ChatThreadView,
+  type ChatTurnStarted,
   type JobKind,
   type JobProgress,
   type JobStage,
@@ -44,6 +52,23 @@ export type ChatJobLive = {
   max: number | null
   /** The latest live-preview frame. */
   previewPath: string | null
+  /**
+   * Counts preview frames. The host writes each frame to the same file, so the screen
+   * adds this to the frame's URL to load the new one.
+   */
+  previewRev: number
+}
+
+/** What one Send carries from the composer. */
+export type ChatDraft = {
+  /** The user's words. */
+  text: string
+  /** Pictures dropped, pasted, uploaded or picked from the Gallery, in order. */
+  images: ChatImageInput[]
+  /** "Continue from here": branch from this picture. */
+  continueFrom?: ChatPictureRef | null
+  /** The Blueprint the message approves, when it answers a licence question. */
+  approvedBlueprintId?: string | null
 }
 
 /**
@@ -65,6 +90,23 @@ export type ChatSlice = {
   chatThreadView: ChatThreadView | null
   /** Running chat Jobs by job id. */
   chatJobs: Record<string, ChatJobLive>
+  /** Chat's thinking switch, as the host keeps it; null until it has been read. */
+  chatThinking: boolean | null
+  /** Read the thinking switch from the host. Shows its own failure. */
+  loadChatThinking: () => Promise<void>
+  /**
+   * Turn thinking on or off. The switch moves at once and moves back when the host
+   * refuses (shown as a toast).
+   */
+  changeChatThinking: (on: boolean) => Promise<void>
+  /**
+   * Send `draft` in the open thread, or in a new thread (then opened) when none is open.
+   * Resolves to true once the turn started; false when the host refused (shown as a
+   * toast), so the composer keeps the draft.
+   */
+  submitChatMessage: (draft: ChatDraft) => Promise<boolean>
+  /** Stop the open thread's running turn (`chat_stop`). Shows its own failure. */
+  stopChat: () => Promise<void>
   /** Load the thread list. Shows its own failure. */
   loadChatThreads: () => Promise<void>
   /**
@@ -86,6 +128,11 @@ export type ChatSlice = {
   showChatBranch: (messageId: string) => Promise<void>
   /** A `chat://thread-updated` event: refresh the list and the open thread, or drop it. */
   handleChatThreadUpdated: (update: ChatThreadUpdated) => void
+  /**
+   * A `chat://message-updated` event: the open thread shows the message as it now reads
+   * at once, then reads the thread again for the pictures it lists.
+   */
+  handleChatMessageUpdated: (update: ChatMessageUpdated) => void
   /** A `jobs://progress` event of a Job Chat queued (`isChatJob`). */
   handleChatJobProgress: (p: JobProgress) => void
   /** A `jobs://updated` event of a Job Chat queued (`isChatJob`). */
@@ -105,6 +152,7 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
   // Each read bumps its counter, so an answer that a newer read overtook is dropped.
   let listSeq = 0
   let viewSeq = 0
+  let thinkingSeq = 0
 
   /** Thread `id` with its threads row first in the list, or added at the top. */
   function withThread(threads: ChatThread[], thread: ChatThread): ChatThread[] {
@@ -141,6 +189,61 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
     activeChatThreadId: null,
     chatThreadView: null,
     chatJobs: {},
+    chatThinking: null,
+
+    loadChatThinking: async () => {
+      const seq = ++thinkingSeq
+      try {
+        const on = await getChatThinking()
+        if (seq === thinkingSeq) set({ chatThinking: on })
+      } catch (e) {
+        if (seq === thinkingSeq) notifyHostError(e, "Couldn't read Thinking")
+      }
+    },
+
+    changeChatThinking: async (on) => {
+      const seq = ++thinkingSeq
+      const was = get().chatThinking
+      set({ chatThinking: on })
+      try {
+        await setChatThinking(on)
+      } catch (e) {
+        if (seq === thinkingSeq) set({ chatThinking: was })
+        notifyHostError(e, "Couldn't change Thinking")
+      }
+    },
+
+    submitChatMessage: async (draft) => {
+      const threadId = get().activeChatThreadId
+      let started: ChatTurnStarted
+      try {
+        started = await sendChatMessage({ threadId, ...draft })
+      } catch (e) {
+        notifyHostError(e, "Couldn't send the message")
+        return false
+      }
+      if (threadId === null) {
+        // A new thread: open it, and list it once the list has loaded.
+        if (get().activeChatThreadId === null) {
+          await get().openChatThread(started.threadId)
+        }
+        if (get().chatThreadsLoaded) await get().loadChatThreads()
+      } else if (get().activeChatThreadId === started.threadId) {
+        // The message and its (empty) reply, before the first event lands.
+        await readView(started.threadId, "Couldn't refresh the chat")
+      }
+      return true
+    },
+
+    stopChat: async () => {
+      const id = get().activeChatThreadId
+      if (!id) return
+      try {
+        await stopChatTurn(id)
+      } catch (e) {
+        notifyHostError(e, "Couldn't stop the chat")
+      }
+    },
 
     loadChatThreads: async () => {
       const seq = ++listSeq
@@ -232,6 +335,24 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
       }
     },
 
+    handleChatMessageUpdated: ({ threadId, message }) => {
+      if (get().activeChatThreadId !== threadId) return
+      set((s) => {
+        const view = s.chatThreadView
+        if (!view?.messages.some((m) => m.message.id === message.id)) return {}
+        return {
+          chatThreadView: {
+            ...view,
+            messages: view.messages.map((m) =>
+              m.message.id === message.id ? { ...m, message } : m
+            ),
+          },
+        }
+      })
+      // readView shows its own failure.
+      readView(threadId, "Couldn't refresh the chat").catch(() => {})
+    },
+
     handleChatJobProgress: (p) => {
       set((s) => {
         const was = s.chatJobs[p.jobId]
@@ -248,6 +369,7 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
             p.stage === "preview"
               ? (p.previewPath ?? null)
               : (was?.previewPath ?? null),
+          previewRev: (was?.previewRev ?? 0) + (p.stage === "preview" ? 1 : 0),
         }
         return { chatJobs: { ...s.chatJobs, [p.jobId]: live } }
       })
@@ -272,6 +394,7 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
           step: was?.step ?? null,
           max: was?.max ?? null,
           previewPath: was?.previewPath ?? null,
+          previewRev: was?.previewRev ?? 0,
         }
         return { chatJobs: { ...s.chatJobs, [job.id]: live } }
       })

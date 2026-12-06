@@ -4,6 +4,9 @@ import type {
   Blueprint,
   BlueprintControl,
   BlueprintDetail,
+  ChatAssetView,
+  ChatMessage,
+  ChatMessageView,
   ChatThread,
   ChatThreadView,
   DownloadJobView,
@@ -195,14 +198,62 @@ export function makeChatThread(partial: Partial<ChatThread> = {}): ChatThread {
   }
 }
 
-/** A `ChatThreadView` of `thread` (default `makeChatThread()`) with no messages yet. */
+/** A `ChatThreadView` of `thread` (default `makeChatThread()`), with `messages` (none by default). */
 export function makeChatThreadView(
-  thread: ChatThread = makeChatThread()
+  thread: ChatThread = makeChatThread(),
+  messages: ChatMessageView[] = []
 ): ChatThreadView {
   return {
     thread,
     settings: { blueprintId: null, keepUntouched: true },
-    messages: [],
+    messages,
+  }
+}
+
+/** A finished assistant `ChatMessage` in thread `t1`; pass only the fields a test cares about. */
+export function makeChatMessage(
+  partial: Partial<ChatMessage> = {}
+): ChatMessage {
+  return {
+    id: "m1",
+    threadId: "t1",
+    parentId: null,
+    role: "assistant",
+    status: "done",
+    content: "",
+    partsJson: "[]",
+    error: null,
+    createdAt: 0,
+    updatedAt: 0,
+    ...partial,
+  }
+}
+
+/** An output picture a message lists, from Gallery item `g1`; pass only the fields a test cares about. */
+export function makeChatAsset(
+  partial: Partial<ChatAssetView> = {}
+): ChatAssetView {
+  return {
+    idx: 0,
+    role: "output",
+    galleryItem: makeGalleryItem(),
+    path: null,
+    metaJson: "{}",
+    deleted: false,
+    ...partial,
+  }
+}
+
+/** `message` as the branch on screen lists it: its only version, with `assets`. */
+export function makeChatMessageView(
+  message: Partial<ChatMessage> = {},
+  assets: ChatAssetView[] = []
+): ChatMessageView {
+  return {
+    message: makeChatMessage(message),
+    siblingIndex: 0,
+    siblingCount: 1,
+    assets,
   }
 }
 

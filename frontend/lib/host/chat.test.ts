@@ -1,12 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-const { commands, events, listen } = vi.hoisted(() => {
+const { commands, events, listen, listenMessage } = vi.hoisted(() => {
   const listen = vi.fn(async (handler: (e: { payload: unknown }) => void) => {
     handler({ payload: { threadId: "t1", deleted: true } })
     return () => {}
   })
+  const listenMessage = vi.fn(
+    async (handler: (e: { payload: unknown }) => void) => {
+      handler({ payload: { threadId: "t1", message: { id: "m1" } } })
+      return () => {}
+    }
+  )
+  const started = { threadId: "t1", userMessageId: "u1", messageId: "m1" }
   return {
     listen,
+    listenMessage,
     commands: {
       chatCreateThread: vi.fn(async () => ({ id: "t1" })),
       chatListThreads: vi.fn(async () => [{ id: "t1" }]),
@@ -14,8 +22,17 @@ const { commands, events, listen } = vi.hoisted(() => {
       chatSwitchBranch: vi.fn(async () => ({ thread: { id: "t1" } })),
       chatDeleteThread: vi.fn(async () => null),
       chatDeleteBranch: vi.fn(async () => ({ thread: { id: "t1" } })),
+      chatSendMessage: vi.fn(async () => started),
+      chatRetry: vi.fn(async () => started),
+      chatEditMessage: vi.fn(async () => started),
+      chatStop: vi.fn(async () => null),
+      chatGetThinking: vi.fn(async () => true),
+      chatSetThinking: vi.fn(async () => null),
     },
-    events: { chatThreadUpdated: { listen } },
+    events: {
+      chatThreadUpdated: { listen },
+      chatMessageUpdated: { listen: listenMessage },
+    },
   }
 })
 
@@ -25,9 +42,16 @@ import {
   createChatThread,
   deleteChatBranch,
   deleteChatThread,
+  editChatMessage,
+  getChatThinking,
   getChatThread,
   listChatThreads,
+  onChatMessageUpdated,
   onChatThreadUpdated,
+  retryChatMessage,
+  sendChatMessage,
+  setChatThinking,
+  stopChatTurn,
   switchChatBranch,
 } from "./chat"
 
@@ -53,10 +77,69 @@ describe("chat host calls", () => {
     expect(commands.chatDeleteThread).toHaveBeenCalledWith("t1")
   })
 
+  it("sends with the optional fields left null", async () => {
+    await expect(
+      sendChatMessage({
+        threadId: null,
+        text: "a fox",
+        images: [{ kind: "gallery", id: "g1" }],
+      })
+    ).resolves.toEqual({ threadId: "t1", userMessageId: "u1", messageId: "m1" })
+    expect(commands.chatSendMessage).toHaveBeenCalledWith(
+      null,
+      null,
+      "a fox",
+      [{ kind: "gallery", id: "g1" }],
+      null,
+      null
+    )
+    await sendChatMessage({
+      threadId: "t1",
+      parentId: "p1",
+      text: "yes",
+      images: [],
+      continueFrom: { messageId: "m0", idx: 1 },
+      approvedBlueprintId: "bp2",
+    })
+    expect(commands.chatSendMessage).toHaveBeenLastCalledWith(
+      "t1",
+      "p1",
+      "yes",
+      [],
+      { messageId: "m0", idx: 1 },
+      "bp2"
+    )
+  })
+
+  it("retries, edits and stops", async () => {
+    await retryChatMessage("m1")
+    expect(commands.chatRetry).toHaveBeenCalledWith("m1")
+    await editChatMessage("u1", "a cat")
+    expect(commands.chatEditMessage).toHaveBeenCalledWith("u1", "a cat")
+    await expect(stopChatTurn("t1")).resolves.toBeUndefined()
+    expect(commands.chatStop).toHaveBeenCalledWith("t1")
+  })
+
+  it("reads and writes the thinking switch", async () => {
+    await expect(getChatThinking()).resolves.toBe(true)
+    await expect(setChatThinking(false)).resolves.toBeUndefined()
+    expect(commands.chatSetThinking).toHaveBeenCalledWith(false)
+  })
+
   it("hands chat://thread-updated payloads to the handler", async () => {
     const handler = vi.fn()
     await onChatThreadUpdated(handler)
     expect(listen).toHaveBeenCalledOnce()
     expect(handler).toHaveBeenCalledWith({ threadId: "t1", deleted: true })
+  })
+
+  it("hands chat://message-updated payloads to the handler", async () => {
+    const handler = vi.fn()
+    await onChatMessageUpdated(handler)
+    expect(listenMessage).toHaveBeenCalledOnce()
+    expect(handler).toHaveBeenCalledWith({
+      threadId: "t1",
+      message: { id: "m1" },
+    })
   })
 })

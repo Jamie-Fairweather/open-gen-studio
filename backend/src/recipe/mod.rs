@@ -40,6 +40,7 @@ pub use controlnet::{
 pub(crate) use controls::{check_values, SEED_MAX};
 pub use controls::{synthetic_controls, typescript_saved_default_ranges_const, SavedDefaultRange};
 pub use defaults::{typescript_defaults_consts, ArchDefaults};
+pub(crate) use edit::edit_method;
 pub use edit::EditMethod;
 pub use img2img::{
     inpaint_output_size, read_img2img, set_img2img_image, set_img2img_mask,

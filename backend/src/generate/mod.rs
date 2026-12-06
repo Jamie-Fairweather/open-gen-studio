@@ -4,6 +4,7 @@ mod comfy_error;
 mod controlnet;
 mod gallery;
 mod img2img;
+mod queue;
 mod reuse;
 mod run;
 mod segment;
@@ -22,6 +23,9 @@ pub use gallery::{
     ensure_gallery_thumbnails, gallery_dir, thumbnails_dir, write_gallery_thumbnail,
 };
 pub(crate) use img2img::is_input_image;
+pub use queue::{queue_generate, QueueGenerate};
+#[cfg(test)]
+pub(crate) use queue::{queue_generate_on, tests as queue_tests};
 pub use reuse::find_reuse_images;
 pub use run::{check_before_queue, resolve_random_seeds, run_generate, GenerateOutput};
 pub use segment::{

@@ -1,10 +1,10 @@
 use super::state::AppState;
 use super::util::run_blocking;
-use crate::blueprints;
-use crate::db::{Job, JobStatus};
-use crate::generate;
+use crate::db::{Db, Job, JobStatus};
+use crate::generate::{self, QueueGenerate};
 use crate::gpu_jobs::{self, JobKind};
 use crate::ipc::{GenerateParams, RemoveBackgroundParams, UpscaleImageParams};
+use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 
 /// Queue `count` generate jobs (a batch count from the prompt bar), each with its own seed
@@ -20,25 +20,42 @@ pub async fn generate_images(
     count: u32,
 ) -> Result<Vec<Job>, String> {
     run_blocking(move || {
-        // Read before the jobs expand the wildcards: the library keeps what was typed.
-        let (prompt, negative) = (
-            text_value(&values, "prompt"),
-            text_value(&values, "negative"),
-        );
-        let jobs = queue_generate(&app, blueprint_id, values, count)?;
-        let recorded = app
-            .state::<AppState>()
-            .db
-            .lock()
-            .map_err(|e| e.to_string())
-            .and_then(|db| db.record_prompt(&prompt, &negative));
-        // The jobs are queued: a library that can't be written must not fail the Generate.
-        if let Err(e) = recorded {
-            log::warn!("could not add the prompt to the recent list: {e}");
-        }
-        Ok(jobs)
+        let req = QueueGenerate {
+            blueprint_id,
+            values,
+            count,
+            wildcards: true,
+        };
+        queue_and_record(&app.state::<AppState>().db, req, |req| {
+            generate::queue_generate(&app, req)
+        })
     })
     .await
+}
+
+/// The body of [`generate_images`]: queue `req` with `queue`, then put its prompt and
+/// negative, as typed, at the top of the prompt library's recent list. Only Image mode's
+/// Generate records its prompt; [`generate::queue_generate`] itself never does.
+fn queue_and_record(
+    db: &Mutex<Db>,
+    req: QueueGenerate,
+    queue: impl FnOnce(QueueGenerate) -> Result<Vec<Job>, String>,
+) -> Result<Vec<Job>, String> {
+    // Read before the jobs expand the wildcards: the library keeps what was typed.
+    let (prompt, negative) = (
+        text_value(&req.values, "prompt"),
+        text_value(&req.values, "negative"),
+    );
+    let jobs = queue(req)?;
+    let recorded = db
+        .lock()
+        .map_err(|e| e.to_string())
+        .and_then(|db| db.record_prompt(&prompt, &negative));
+    // The jobs are queued: a library that can't be written must not fail the Generate.
+    if let Err(e) = recorded {
+        log::warn!("could not add the prompt to the recent list: {e}");
+    }
+    Ok(jobs)
 }
 
 /// The text value `key` of a Generate's values, or empty when it is missing or not text.
@@ -49,47 +66,6 @@ fn text_value(values: &crate::JsonMap, key: &str) -> String {
         .and_then(|v| v.as_str())
         .unwrap_or_default()
         .to_string()
-}
-
-fn queue_generate(
-    app: &AppHandle,
-    blueprint_id: String,
-    values: crate::JsonMap,
-    count: u32,
-) -> Result<Vec<Job>, String> {
-    // Resolve seed:0 → concrete seeds before the jobs are stored, so queue chips and
-    // pause/resume use the seeds the runs will.
-    let jobs = generate::plan_batch(values.0, count)?;
-
-    let detail = blueprints::get_detail(app, &blueprint_id)?;
-    if detail.model_count > 0 && detail.models_ready < detail.model_count {
-        return Err(format!(
-            "Install blueprint models first ({}/{})",
-            detail.models_ready, detail.model_count
-        ));
-    }
-    // A bad setting or a missing LoRA or upscaler would fail only once the job's turn came.
-    // Check every job before queuing any, so a batch is queued whole or not at all.
-    for job in &jobs {
-        generate::check_before_queue(app, &blueprint_id, &job.values)?;
-    }
-
-    let label = if detail.name.is_empty() {
-        "Generate image".to_string()
-    } else {
-        detail.name
-    };
-    jobs.into_iter()
-        .map(|job| {
-            let params = GenerateParams {
-                blueprint_id: blueprint_id.clone(),
-                values: job.values.into(),
-                batch: job.batch,
-            }
-            .to_json();
-            gpu_jobs::enqueue(app, JobKind::Generate, &params, label.clone())
-        })
-        .collect()
 }
 
 /// Queue a failed or cancelled generate or upscale job again, as a new job with the same
@@ -108,9 +84,17 @@ pub async fn retry_job(app: AppHandle, id: String) -> Result<Job, String> {
         };
         match retry_params(&job)? {
             // One job with the stored values: not part of the old job's batch any more.
-            Retry::Generate(params) => queue_generate(&app, params.blueprint_id, params.values, 1)?
-                .pop()
-                .ok_or_else(|| "Nothing was queued.".to_string()),
+            Retry::Generate(params) => generate::queue_generate(
+                &app,
+                QueueGenerate {
+                    blueprint_id: params.blueprint_id,
+                    values: params.values,
+                    count: 1,
+                    wildcards: true,
+                },
+            )?
+            .pop()
+            .ok_or_else(|| "Nothing was queued.".to_string()),
             Retry::Upscale(params) => {
                 generate::queue_upscale(&app, &params.source_id, params.upscale)
             }
@@ -208,6 +192,57 @@ mod tests {
         // Missing or not text: nothing to record.
         assert_eq!(text_value(&values, "seed"), "");
         assert_eq!(text_value(&values, "style"), "");
+    }
+
+    #[test]
+    fn generate_images_records_the_typed_prompt_and_expands_its_wildcards() {
+        use generate::queue_tests::{library, queued_prompts, TestHost};
+        let (t, _) = crate::db::job_tests::shared_db_with(&[]);
+        let values: crate::JsonMap =
+            serde_json::from_str(r#"{"prompt":"a {red|blue} fox","negative":"blur","seed":3}"#)
+                .unwrap();
+        let req = QueueGenerate {
+            blueprint_id: "b".into(),
+            values,
+            count: 4,
+            wildcards: true,
+        };
+        let jobs = queue_and_record(&t.db, req, |req| {
+            generate::queue_generate_on(&TestHost::new(&t.db), req)
+        })
+        .unwrap();
+        assert_eq!(jobs.len(), 4);
+        // Each job runs one pick; the recent list keeps the prompt as typed.
+        let prompts = queued_prompts(&t.db);
+        assert_eq!(prompts.len(), 4);
+        assert!(
+            prompts
+                .iter()
+                .all(|p| p == "a red fox" || p == "a blue fox"),
+            "{prompts:?}"
+        );
+        assert_eq!(library(&t.db), vec!["a {red|blue} fox"]);
+        let recent =
+            t.db.lock()
+                .unwrap()
+                .list_prompts(crate::db::PromptList::Recent, "", 10)
+                .unwrap();
+        assert_eq!(recent[0].negative, "blur");
+    }
+
+    #[test]
+    fn a_generate_that_queues_nothing_records_nothing() {
+        let (t, _) = crate::db::job_tests::shared_db_with(&[]);
+        let values: crate::JsonMap = serde_json::from_str(r#"{"prompt":"a fox"}"#).unwrap();
+        let req = QueueGenerate {
+            blueprint_id: "b".into(),
+            values,
+            count: 1,
+            wildcards: true,
+        };
+        let err = queue_and_record(&t.db, req, |_| Err("no".into())).unwrap_err();
+        assert_eq!(err, "no");
+        assert!(generate::queue_tests::library(&t.db).is_empty());
     }
 
     #[test]

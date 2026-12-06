@@ -20,8 +20,8 @@ mod worker;
 
 pub use crate::db::JobKind;
 pub use control::{
-    cancel, clear, emit_history_changed, enqueue, enqueue_next, pause, pause_running, reorder,
-    restore_on_startup, resume, snapshot,
+    cancel, clear, emit_history_changed, enqueue, enqueue_all_next, enqueue_next, pause,
+    pause_running, reorder, restore_on_startup, resume, snapshot,
 };
 pub use lane::{
     has_running_job, is_running, running_kind, set_hold, wait_for_running_job, CancelToken,

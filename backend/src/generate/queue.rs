@@ -6,7 +6,7 @@
 use super::{check_before_queue, plan_batch};
 use crate::blueprints;
 use crate::db::Job;
-use crate::gpu_jobs::JobKind;
+use crate::gpu_jobs::{self, JobKind};
 use crate::ipc::{ChatJobRef, GenerateParams};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -62,9 +62,11 @@ pub(crate) trait QueueHost {
     fn blueprint(&self, blueprint_id: &str) -> Result<QueueBlueprint, String>;
     /// Refuse a job that would fail once its turn came (see [`check_before_queue`]).
     fn check(&self, blueprint_id: &str, values: &HashMap<String, Value>) -> Result<(), String>;
-    /// Put one generate job on the queue: at the back, or with `next`, first in line
-    /// ([`crate::gpu_jobs::enqueue_next`]).
-    fn enqueue(&self, params_json: &str, label: String, next: bool) -> Result<Job, String>;
+    /// Put one generate job at the back of the queue.
+    fn enqueue(&self, params_json: &str, label: String) -> Result<Job, String>;
+    /// Put a chat batch first in line, in batch order, all at once
+    /// ([`crate::gpu_jobs::enqueue_all_next`]).
+    fn enqueue_all_next(&self, params_json: &[&str], label: String) -> Result<Vec<Job>, String>;
 }
 
 impl QueueHost for AppHandle {
@@ -81,8 +83,12 @@ impl QueueHost for AppHandle {
         check_before_queue(self, blueprint_id, values)
     }
 
-    fn enqueue(&self, params_json: &str, label: String, next: bool) -> Result<Job, String> {
-        super::enqueue_job(self, JobKind::Generate, params_json, label, next)
+    fn enqueue(&self, params_json: &str, label: String) -> Result<Job, String> {
+        gpu_jobs::enqueue(self, JobKind::Generate, params_json, label)
+    }
+
+    fn enqueue_all_next(&self, params_json: &[&str], label: String) -> Result<Vec<Job>, String> {
+        gpu_jobs::enqueue_all_next(self, JobKind::Generate, params_json, label)
     }
 }
 
@@ -128,21 +134,16 @@ pub(crate) fn queue_generate_on(
             .to_json()
         })
         .collect();
-    if !next {
-        return params
-            .iter()
-            .map(|params| host.enqueue(params, label.clone(), false))
-            .collect();
+    if next {
+        // One insert for the whole batch, so the worker can't start a later job of it before
+        // the earlier ones are queued ahead of it.
+        let params: Vec<&str> = params.iter().map(String::as_str).collect();
+        return host.enqueue_all_next(&params, label);
     }
-    // Each job queued next goes ahead of the one before it, so queue the batch last to first
-    // to keep it in batch order.
-    let mut queued = params
+    params
         .iter()
-        .rev()
-        .map(|params| host.enqueue(params, label.clone(), true))
-        .collect::<Result<Vec<Job>, String>>()?;
-    queued.reverse();
-    Ok(queued)
+        .map(|params| host.enqueue(params, label.clone()))
+        .collect()
 }
 
 #[cfg(test)]
@@ -188,13 +189,18 @@ pub(crate) mod tests {
             }
         }
 
-        fn enqueue(&self, params_json: &str, _: String, next: bool) -> Result<Job, String> {
-            let db = self.db.lock().unwrap();
-            if next {
-                db.create_job_next(JobKind::Generate, params_json)
-            } else {
-                db.create_job(JobKind::Generate, params_json)
-            }
+        fn enqueue(&self, params_json: &str, _: String) -> Result<Job, String> {
+            self.db
+                .lock()
+                .unwrap()
+                .create_job(JobKind::Generate, params_json)
+        }
+
+        fn enqueue_all_next(&self, params_json: &[&str], _: String) -> Result<Vec<Job>, String> {
+            self.db
+                .lock()
+                .unwrap()
+                .create_jobs_next(JobKind::Generate, params_json)
         }
     }
 

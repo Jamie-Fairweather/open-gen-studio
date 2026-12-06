@@ -70,13 +70,15 @@ pub fn enqueue(
     params_json: &str,
     label: String,
 ) -> Result<Job, String> {
-    enqueue_at(app, label, |db| db.create_job(kind, params_json))
+    enqueue_at(app, label, |db| Ok(vec![db.create_job(kind, params_json)?]))?
+        .pop()
+        .ok_or_else(|| "no job was queued".to_string())
 }
 
 /// Queue a new job first in line: right after the job holding the lane (running or paused),
 /// ahead of every waiting job, and wake the worker. Chat's steps go here, so a turn never
-/// waits behind an Image-mode batch; the batch carries on afterwards. Each call goes first,
-/// so a caller queuing several jobs that must keep their order queues them last to first.
+/// waits behind an Image-mode batch; the batch carries on afterwards. Each call goes first;
+/// several jobs that must keep their order go through [`enqueue_all_next`].
 ///
 /// # Errors
 /// While the data folder moves, when ComfyUI can't run jobs, or on a DB error.
@@ -86,25 +88,44 @@ pub fn enqueue_next(
     params_json: &str,
     label: String,
 ) -> Result<Job, String> {
-    enqueue_at(app, label, |db| db.create_job_next(kind, params_json))
+    enqueue_all_next(app, kind, &[params_json], label)?
+        .pop()
+        .ok_or_else(|| "no job was queued".to_string())
 }
 
-/// The body of [`enqueue`] and [`enqueue_next`]: `create` inserts the job's row, under the DB
-/// lock, once the queue can take jobs.
+/// [`enqueue_next`] for several jobs at once (a chat batch): they go first in line together,
+/// in the order given, under one DB lock, so the worker can't start one before the rest are
+/// in place. All of them are queued or none.
+///
+/// # Errors
+/// While the data folder moves, when ComfyUI can't run jobs, or on a DB error.
+pub fn enqueue_all_next(
+    app: &AppHandle,
+    kind: JobKind,
+    params_json: &[&str],
+    label: String,
+) -> Result<Vec<Job>, String> {
+    enqueue_at(app, label, |db| db.create_jobs_next(kind, params_json))
+}
+
+/// The body of [`enqueue`] and [`enqueue_all_next`]: `create` inserts the jobs' rows, under
+/// the DB lock, once the queue can take jobs.
 fn enqueue_at(
     app: &AppHandle,
     label: String,
-    create: impl FnOnce(&Db) -> Result<Job, String>,
-) -> Result<Job, String> {
+    create: impl FnOnce(&Db) -> Result<Vec<Job>, String>,
+) -> Result<Vec<Job>, String> {
     relocating::ensure_not_relocating()?;
     let state = app.state::<AppState>();
     installed_runtime(&state.db)?;
-    let job = create(&*lock_db(&state.db)?)?;
-    labels().insert(job.id.clone(), label);
-    let _ = JobUpdated(job.clone()).emit(app);
+    let jobs = create(&*lock_db(&state.db)?)?;
+    for job in &jobs {
+        labels().insert(job.id.clone(), label.clone());
+        let _ = JobUpdated(job.clone()).emit(app);
+    }
     emit_snapshot(app);
     global().wake();
-    Ok(job)
+    Ok(jobs)
 }
 
 /// Stop ComfyUI's current prompt. `/interrupt` is global, so only call this for the job the
@@ -820,6 +841,14 @@ mod tests {
         assert_eq!(shared_status(db, &ids[0]), JobStatus::Paused);
     }
 
+    /// Queue one job first in line, as [`enqueue_next`] does.
+    fn queue_next(db: &Db, kind: JobKind, params_json: &str) -> Job {
+        db.create_jobs_next(kind, &[params_json])
+            .unwrap()
+            .pop()
+            .unwrap()
+    }
+
     fn shown(db: &Db) -> Vec<String> {
         display_order(db.list_active_jobs().unwrap())
             .into_iter()
@@ -835,11 +864,7 @@ mod tests {
         let (running, token) = lane.take_next(db).unwrap();
         assert_eq!(running.id, ids[0]);
 
-        let next = db
-            .lock()
-            .unwrap()
-            .create_job_next(JobKind::Upscale, "{}")
-            .unwrap();
+        let next = queue_next(&db.lock().unwrap(), JobKind::Upscale, "{}");
         assert_eq!(next.status, JobStatus::Queued);
         assert_eq!(
             shown(&db.lock().unwrap()),
@@ -863,13 +888,32 @@ mod tests {
     }
 
     #[test]
+    fn a_batch_queued_next_lands_together_in_its_own_order() {
+        let lane = Lane::new();
+        let (t, ids) = shared_db_with(&[JobKind::Generate, JobKind::Generate]);
+        let db = &t.db;
+        let (running, _token) = lane.take_next(db).unwrap();
+
+        let batch = db
+            .lock()
+            .unwrap()
+            .create_jobs_next(JobKind::Generate, &["{}", "{}", "{}"])
+            .unwrap();
+        let batch: Vec<String> = batch.into_iter().map(|j| j.id).collect();
+        let mut expected = vec![running.id.clone()];
+        expected.extend(batch.iter().cloned());
+        expected.push(ids[1].clone());
+        assert_eq!(shown(&db.lock().unwrap()), expected);
+    }
+
+    #[test]
     fn a_paused_job_keeps_its_place_in_the_lane_when_a_job_is_queued_next() {
         let t = temp_db();
         let paused = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
         let waiting = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
         walk(&t.db, &paused, &[JobStatus::Running, JobStatus::Paused]);
 
-        let next = t.db.create_job_next(JobKind::Generate, "{}").unwrap().id;
+        let next = queue_next(&t.db, JobKind::Generate, "{}").id;
         assert_eq!(
             shown(&t.db),
             [paused.clone(), next.clone(), waiting.clone()]
@@ -891,13 +935,11 @@ mod tests {
     #[test]
     fn a_queue_item_carries_the_chat_message_of_a_chat_job_only() {
         let t = temp_db();
-        let chat = t
-            .db
-            .create_job_next(
-                JobKind::RemoveBackground,
-                r#"{"sourceId":"g1","sourcePath":"a.png","chat":{"threadId":"t1","messageId":"m1"}}"#,
-            )
-            .unwrap();
+        let chat = queue_next(
+            &t.db,
+            JobKind::RemoveBackground,
+            r#"{"sourceId":"g1","sourcePath":"a.png","chat":{"threadId":"t1","messageId":"m1"}}"#,
+        );
         let image =
             t.db.create_job(
                 JobKind::RemoveBackground,

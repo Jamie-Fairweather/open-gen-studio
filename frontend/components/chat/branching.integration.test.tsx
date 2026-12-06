@@ -446,8 +446,12 @@ describe("branching", () => {
     )
     expect(host.deleteChatBranch).toHaveBeenCalledWith(retried)
     expect(tree.ids()).toEqual(before.filter((id) => id !== retried))
-    // The host moved the head to the branch's parent: the old reply is one switch away.
-    await waitFor(() => expect(shown().at(-1)).toBe("make it red"))
+    // The screen falls back on the version before it: the old reply, now the only one.
+    expect(host.switchChatBranch).toHaveBeenCalledWith("t1", "m4")
+    await waitFor(() => expect(shown().at(-1)).toBe("Here it is in red."))
+    expect(
+      screen.queryByRole("group", { name: /^Version/ })
+    ).not.toBeInTheDocument()
     expect(
       screen.queryByRole("button", { name: "Delete this version" })
     ).not.toBeInTheDocument()

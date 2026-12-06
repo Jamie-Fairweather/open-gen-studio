@@ -465,6 +465,29 @@ describe("chat slice: branching", () => {
     expect(store.getState().chatThreadView?.thread.title).toBe("After delete")
   })
 
+  it("falls back on the version before a deleted one, else the one after", async () => {
+    const store = createTestStudioStore()
+    const versions = (id: string) =>
+      makeChatThreadView(makeChatThread({ id: "t1" }), [
+        {
+          ...makeChatMessageView({ id }),
+          siblingIds: ["a", "b", "c"],
+          siblingIndex: ["a", "b", "c"].indexOf(id),
+          siblingCount: 3,
+        },
+      ])
+    await store.getState().openChatThread("t1")
+
+    store.setState({ chatThreadView: versions("b") })
+    await store.getState().removeChatBranch("b")
+    expect(host.deleteChatBranch).toHaveBeenLastCalledWith("b")
+    expect(host.switchChatBranch).toHaveBeenLastCalledWith("t1", "a")
+
+    store.setState({ chatThreadView: versions("a") })
+    await store.getState().removeChatBranch("a")
+    expect(host.switchChatBranch).toHaveBeenLastCalledWith("t1", "b")
+  })
+
   it("ignores a deleted version's answer once another thread is open", async () => {
     const slow = deferred<ChatThreadView>()
     host.deleteChatBranch.mockImplementationOnce(() => slow.promise)

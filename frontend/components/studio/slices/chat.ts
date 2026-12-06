@@ -158,7 +158,8 @@ export type ChatSlice = {
   reviseChatMessage: (messageId: string, text: string) => Promise<boolean>
   /**
    * Delete message `messageId` and everything below it, for good (the screens confirm
-   * first). The open thread then shows the branch the host moved to. Shows its own failure.
+   * first). The open thread then shows the version before it (else the one after), or the
+   * branch the host moved to when it had no other version. Shows its own failure.
    */
   removeChatBranch: (messageId: string) => Promise<void>
   /** A `chat://thread-updated` event: refresh the list and the open thread, or drop it. */
@@ -415,16 +416,32 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
     },
 
     removeChatBranch: async (messageId) => {
+      // The version to fall back on: the one before it, else the one after. The host
+      // moves the head up to the deleted message's parent, which would hide the other
+      // versions and everything under them.
+      const shown = get().chatThreadView?.messages.find(
+        (m) => m.message.id === messageId
+      )
+      const fallback = shown
+        ? (shown.siblingIds[shown.siblingIndex - 1] ??
+          shown.siblingIds[shown.siblingIndex + 1])
+        : undefined
       const seq = ++viewSeq
+      let view: ChatThreadView
       try {
-        const view = await deleteChatBranch(messageId)
-        if (seq !== viewSeq || get().activeChatThreadId !== view.thread.id) {
-          return
-        }
-        showView(view)
+        view = await deleteChatBranch(messageId)
       } catch (e) {
         notifyHostError(e, "Couldn't delete that version")
+        return
       }
+      if (get().activeChatThreadId !== view.thread.id) return
+      if (fallback !== undefined) {
+        // showChatBranch shows its own failure, and drops reads started before it.
+        await get().showChatBranch(fallback)
+        return
+      }
+      if (seq !== viewSeq) return
+      showView(view)
     },
 
     handleChatThreadUpdated: ({ threadId, deleted }) => {

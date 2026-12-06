@@ -89,21 +89,7 @@ pub async fn retry_job(app: AppHandle, id: String) -> Result<Job, String> {
                 .ok_or_else(|| "That job is no longer in History.".to_string())?
         };
         match retry_params(&job)? {
-            // One job with the stored values: not part of the old job's batch any more.
-            Retry::Generate(params) => generate::queue_generate(
-                &app,
-                QueueGenerate {
-                    blueprint_id: params.blueprint_id,
-                    values: params.values,
-                    count: 1,
-                    wildcards: true,
-                    chat: params.chat,
-                    instruction: params.instruction,
-                    keep_untouched: params.keep_untouched,
-                },
-            )?
-            .pop()
-            .ok_or_else(|| "Nothing was queued.".to_string()),
+            Retry::Generate(params) => queue_retry(&app, params),
             Retry::Upscale(params) => {
                 generate::queue_upscale(&app, &params.source_id, params.upscale)
             }
@@ -113,6 +99,27 @@ pub async fn retry_job(app: AppHandle, id: String) -> Result<Job, String> {
         }
     })
     .await
+}
+
+/// Queue retried generate `params` on `host`: one job with the stored values, no longer part
+/// of the old job's batch. Wildcards stay off: the stored prompt is the one that ran (an
+/// Image job's picks were made when it was queued, and a chat job's braces were the agent's
+/// own text), so the retry runs those words again.
+fn queue_retry(host: &impl generate::QueueHost, params: GenerateParams) -> Result<Job, String> {
+    generate::queue_generate_on(
+        host,
+        QueueGenerate {
+            blueprint_id: params.blueprint_id,
+            values: params.values,
+            count: 1,
+            wildcards: false,
+            chat: params.chat,
+            instruction: params.instruction,
+            keep_untouched: params.keep_untouched,
+        },
+    )?
+    .pop()
+    .ok_or_else(|| "Nothing was queued.".to_string())
 }
 
 /// What a retried job queues again.
@@ -366,6 +373,31 @@ mod tests {
             panic!("a Remove background is retried as one");
         };
         assert_eq!((params.chat, params.instruction), (None, None));
+    }
+
+    #[test]
+    fn a_retry_runs_the_stored_prompt_as_written() {
+        use generate::queue_tests::{queued_prompts, TestHost};
+        let (t, _) = crate::db::job_tests::shared_db_with(&[]);
+        // A chat Edit's prompt, written by the agent, with literal braces in it.
+        let chat = r#"{"blueprintId":"b","values":{"prompt":"a sign that says {open|closed}","seed":42},"chat":{"threadId":"t1","messageId":"m1"}}"#;
+        let Retry::Generate(params) =
+            retry_params(&job(JobKind::Generate, JobStatus::Failed, chat)).unwrap()
+        else {
+            panic!("a generate is retried as a generate");
+        };
+        let retried = queue_retry(&TestHost::new(&t.db), params).unwrap();
+        // Expanded, it would read "open" or "closed".
+        assert_eq!(queued_prompts(&t.db), ["a sign that says {open|closed}"]);
+        assert_eq!(
+            GenerateParams::parse(&retried.params_json)
+                .unwrap()
+                .values
+                .0["seed"],
+            42
+        );
+        // Nothing records a retry's prompt in the library.
+        assert!(generate::queue_tests::library(&t.db).is_empty());
     }
 
     #[test]

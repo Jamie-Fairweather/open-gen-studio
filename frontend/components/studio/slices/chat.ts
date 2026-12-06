@@ -169,6 +169,11 @@ export type ChatSlice = {
    * at once, then reads the thread again for the pictures it lists.
    */
   handleChatMessageUpdated: (update: ChatMessageUpdated) => void
+  /**
+   * A `gallery://deleted` event: when the open thread lists that picture, read it again so
+   * the picture turns into its "deleted" placeholder. The host sends no thread event for it.
+   */
+  handleChatGalleryDeleted: (galleryItemId: string) => void
   /** A `jobs://progress` event of a Job Chat queued (`isChatJob`). */
   handleChatJobProgress: (p: JobProgress) => void
   /** A `jobs://updated` event of a Job Chat queued (`isChatJob`). */
@@ -480,6 +485,16 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
       })
       // readView shows its own failure.
       readView(threadId, "Couldn't refresh the chat").catch(() => {})
+    },
+
+    handleChatGalleryDeleted: (galleryItemId) => {
+      const { activeChatThreadId: id, chatThreadView: view } = get()
+      if (id === null || view?.thread.id !== id) return
+      const listed = view.messages.some((m) =>
+        m.assets.some((a) => a.galleryItem?.id === galleryItemId)
+      )
+      // readView shows its own failure.
+      if (listed) readView(id, "Couldn't refresh the chat").catch(() => {})
     },
 
     handleChatJobProgress: (p) => {

@@ -540,16 +540,16 @@ export const commands = {
     }),
   /**
    *  Delete chat thread `id`: its messages and its `chat/<thread>/` folder. Its gallery
-   *  pictures stay. A thread that is already gone is not an error. Can't be undone: the
-   *  screens ask first.
+   *  pictures stay. A thread that is already gone is not an error. Refused while a turn of the
+   *  thread runs: Stop it first. Can't be undone: the screens ask first.
    */
   chatDeleteThread: (id: string) =>
     __TAURI_INVOKE<null>("chat_delete_thread", { id }),
   /**
    *  Delete chat message `message_id` and everything below it, with their files in
    *  `chat/<thread>/`. Gallery pictures stay. When the head was in the branch it moves to the
-   *  branch's parent. Returns the thread as it now reads. Can't be undone: the screens ask
-   *  first.
+   *  branch's parent. Returns the thread as it now reads. Refused while a turn of the thread
+   *  runs: Stop it first. Can't be undone: the screens ask first.
    */
   chatDeleteBranch: (messageId: string) =>
     __TAURI_INVOKE<ChatThreadView>("chat_delete_branch", { messageId }),

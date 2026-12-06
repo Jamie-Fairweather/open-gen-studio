@@ -214,14 +214,24 @@ pub(crate) fn start_comfy(
 
 /// Fail before submitting a tool graph that ComfyUI can't run. The graphs use only
 /// ComfyUI's built-in nodes, so a missing one means ComfyUI is older than our pin (or
-/// broken): [`generate::missing_nodes_error`] says so.
-pub(crate) fn check_tool_nodes_loaded(port: u16, workflow: &Value) -> Result<(), String> {
+/// broken): [`generate::missing_nodes_error`] says so. `feature` names who asked
+/// (`"Prompt Tools"`, `"Chat"`) in the log.
+pub(crate) fn check_tool_nodes_loaded(
+    port: u16,
+    workflow: &Value,
+    feature: &str,
+) -> Result<(), String> {
     let missing = generate::missing_node_types(port, workflow)?;
     if missing.is_empty() {
         return Ok(());
     }
-    log::error!("ComfyUI lacks Prompt Tools node types {missing:?}");
+    log::error!("{}", missing_nodes_log(feature, &missing));
     Err(generate::missing_nodes_error(&missing))
+}
+
+/// The log line for `feature`'s graph missing the node types `missing`.
+fn missing_nodes_log(feature: &str, missing: &[String]) -> String {
+    format!("ComfyUI lacks {feature} node types {missing:?}")
 }
 
 #[cfg(test)]
@@ -241,6 +251,16 @@ mod tests {
         assert_eq!(p.message, "Thinking before answering…");
         assert_eq!((p.step, p.max), (Some(312), Some(4096)));
         assert_eq!(p.reasoning, None);
+    }
+
+    #[test]
+    fn the_missing_nodes_log_names_who_asked() {
+        let missing = vec!["TextGenerateV2".to_string()];
+        assert_eq!(
+            missing_nodes_log("Chat", &missing),
+            r#"ComfyUI lacks Chat node types ["TextGenerateV2"]"#
+        );
+        assert!(missing_nodes_log("Prompt Tools", &missing).contains("Prompt Tools node types"));
     }
 
     #[test]

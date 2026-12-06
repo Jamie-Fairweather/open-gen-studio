@@ -11,6 +11,11 @@ pub(crate) enum PictureRef {
     Gallery(String),
     /// A picture the user dropped or pasted into the chat, with no Gallery row, by its path.
     ChatAsset(PathBuf),
+    /// A picture with nothing left to show (its Gallery picture or its file was deleted), by
+    /// what it was: `gallery:<id>`, `file:<path>`, or its place on a message when nothing
+    /// else says. It keeps its handle, so the handles after it never move and an older
+    /// `<tool_response>` still names the right pictures. No tool takes it.
+    Deleted(String),
 }
 
 /// A tool that takes a picture handle.
@@ -49,12 +54,18 @@ impl PictureTool {
 impl PictureRef {
     /// The tools that work on this picture. Remove background and upscale run on Gallery
     /// items only (their Jobs load the source by Gallery id), so a dropped-in picture works
-    /// with edit_image and inpaint alone.
+    /// with edit_image and inpaint alone. A deleted picture works with none.
     pub(crate) fn tools(&self) -> Vec<PictureTool> {
         match self {
             Self::Gallery(_) => PictureTool::ALL.to_vec(),
             Self::ChatAsset(_) => vec![PictureTool::EditImage, PictureTool::Inpaint],
+            Self::Deleted(_) => Vec::new(),
         }
+    }
+
+    /// True for a picture with nothing left to show.
+    pub(crate) fn is_deleted(&self) -> bool {
+        matches!(self, Self::Deleted(_))
     }
 }
 
@@ -87,7 +98,8 @@ impl HandleTable {
     }
 
     /// The handle for `picture`, adding it as the next `img_N` when it has none yet. The
-    /// picture becomes the latest one either way.
+    /// picture becomes the latest one either way, unless it was deleted: a deleted picture
+    /// only keeps its place in the numbering.
     pub(crate) fn add(&mut self, picture: PictureRef) -> &str {
         let index = match self.entries.iter().position(|e| e.picture == picture) {
             Some(index) => index,
@@ -100,7 +112,9 @@ impl HandleTable {
                 self.entries.len() - 1
             }
         };
-        self.latest = Some(index);
+        if !self.entries[index].picture.is_deleted() {
+            self.latest = Some(index);
+        }
         &self.entries[index].handle
     }
 
@@ -203,6 +217,30 @@ mod tests {
         assert!(!table.accepts("img_1", PictureTool::RemoveBackground));
         assert!(!table.accepts("img_1", PictureTool::Upscale));
         assert!(!table.accepts("img_7", PictureTool::EditImage));
+    }
+
+    #[test]
+    fn a_deleted_picture_keeps_its_place_but_is_never_the_latest_or_usable() {
+        let mut table = HandleTable::new();
+        table.add(gallery("g-1"));
+        let gone = PictureRef::Deleted("gallery:g-2".into());
+        assert_eq!(table.add(gone.clone()), "img_2");
+        assert_eq!(
+            table.latest(),
+            Some("img_1"),
+            "a deleted picture isn't the latest"
+        );
+        assert_eq!(
+            table.add(gallery("g-3")),
+            "img_3",
+            "the next one keeps its number"
+        );
+        // Seen again, it keeps its handle.
+        assert_eq!(table.add(gone), "img_2");
+        assert_eq!(table.latest(), Some("img_3"));
+        for tool in PictureTool::ALL {
+            assert!(!table.accepts("img_2", tool), "{}", tool.name());
+        }
     }
 
     #[test]

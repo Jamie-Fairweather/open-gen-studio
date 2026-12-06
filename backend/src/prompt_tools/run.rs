@@ -265,7 +265,7 @@ fn run_text_workflow(
     if cancel.stop_requested() {
         return Err("cancelled".into());
     }
-    check_tool_nodes_loaded(port, &graph.workflow)?;
+    check_tool_nodes_loaded(port, &graph.workflow, "Prompt Tools")?;
 
     let client_id = Uuid::new_v4().to_string();
     // Subscribe before /prompt so ComfyUI sends this prompt's progress here. Without the

@@ -759,20 +759,23 @@ impl Db {
             .map_err(|e| e.to_string())
     }
 
-    /// Whether a message of thread `thread_id` lists the file at `path` as a picture the
-    /// user gave the thread (an `input` asset): how "keep untouched areas" finds a
-    /// dropped-in original, which has no gallery row.
-    pub fn is_chat_input(&self, thread_id: &str, path: &str) -> Result<bool, String> {
+    /// The file at `path` as this library resolves it now, when a message of thread
+    /// `thread_id` lists it as a picture the user gave the thread (an `input` asset); `None`
+    /// when none does. `path` is a full path, or one relative to the library
+    /// (`chat/<thread>/inputs/…`). How "keep untouched areas" finds a dropped-in original,
+    /// which has no gallery row.
+    pub fn chat_input_path(&self, thread_id: &str, path: &str) -> Result<Option<String>, String> {
         self.conn
             .query_row(
-                "SELECT EXISTS (
-                   SELECT 1 FROM chat_message_assets a
-                   JOIN chat_messages m ON m.id = a.message_id
-                   WHERE m.thread_id = ?1 AND a.role = ?2 AND a.path = ?3
-                 )",
+                "SELECT a.path FROM chat_message_assets a
+                 JOIN chat_messages m ON m.id = a.message_id
+                 WHERE m.thread_id = ?1 AND a.role = ?2 AND a.path = ?3
+                 LIMIT 1",
                 params![thread_id, AssetRole::Input, self.root.store(path)],
-                |row| row.get(0),
+                |row| row.get::<_, String>(0),
             )
+            .optional()
+            .map(|stored| stored.map(|stored| self.root.resolve(&stored)))
             .map_err(|e| e.to_string())
     }
 

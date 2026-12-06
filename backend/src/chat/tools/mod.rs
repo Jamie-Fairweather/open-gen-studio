@@ -339,6 +339,7 @@ pub(crate) fn picture_source(
             Ok((path, Some(id.clone())))
         }
         PictureRef::ChatAsset(path) => Ok((path.to_string_lossy().into_owned(), None)),
+        PictureRef::Deleted(_) => Err(Stop::message(args::PICTURE_DELETED)),
     }
 }
 

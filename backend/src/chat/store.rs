@@ -193,6 +193,23 @@ pub(crate) fn chat_input_file(library: &Path, file: &Path) -> Option<PathBuf> {
     (ok && resolved.is_file()).then_some(resolved)
 }
 
+/// Where `path` sits in thread `thread_id`'s `inputs/` folder, relative to the library
+/// (`chat/<thread>/inputs/<file>`), whichever folder the library was in when `path` was
+/// written down. A full path saved in gallery metadata keeps naming the old folder after the
+/// library moves; this finds the same file in the library as it is now. `None` for a path
+/// anywhere else. Only the text is read, never the disk.
+pub(crate) fn thread_input_relative(thread_id: &str, path: &str) -> Option<String> {
+    let names: Vec<&str> = path.split(['\\', '/']).filter(|s| !s.is_empty()).collect();
+    let [.., chat, thread, inputs, file] = names.as_slice() else {
+        return None;
+    };
+    let ok = chat.eq_ignore_ascii_case(CHAT_DIR)
+        && thread.eq_ignore_ascii_case(thread_id)
+        && inputs.eq_ignore_ascii_case(INPUTS_DIR)
+        && !matches!(*file, "." | "..");
+    ok.then(|| format!("{CHAT_DIR}/{thread_id}/{INPUTS_DIR}/{file}"))
+}
+
 /// Copy the picture or mask at `src` into thread `thread_id`'s `inputs/` folder, named after
 /// `role` (`input_<id>.png`, `mask_<id>.png`), and return the copy's path. The copy is what
 /// the thread lists (`chat_message_assets.path`) and what its Jobs read, so it outlives the
@@ -862,6 +879,31 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn a_threads_input_is_known_by_its_place_in_any_library_folder() {
+        let t = "0b8f2a8e-1d5c-4c7e-9a3b-2f6d8e1c4b5a";
+        let want = Some(format!("chat/{t}/inputs/input_a.png"));
+        for path in [
+            format!(r"D:\Old Library\chat\{t}\inputs\input_a.png"),
+            format!(r"\\?\C:\lib\CHAT\{t}\Inputs\input_a.png"),
+            format!("/home/me/lib/chat/{t}/inputs/input_a.png"),
+            format!("chat/{t}/inputs/input_a.png"),
+        ] {
+            assert_eq!(thread_input_relative(t, &path), want, "{path}");
+        }
+        for path in [
+            // Another thread's input, a file outside `inputs/`, or no file at all.
+            r"D:\lib\chat\1c4b5a0b-8f2a-4e1d-9c7e-9a3b2f6d8e1c\inputs\input_a.png".to_string(),
+            format!(r"D:\lib\chat\{t}\input_a.png"),
+            format!(r"D:\lib\chat\{t}\inputs\..\input_a.png"),
+            format!(r"D:\lib\chat\{t}\inputs\.."),
+            r"D:\lib\gallery\a.png".to_string(),
+            String::new(),
+        ] {
+            assert_eq!(thread_input_relative(t, &path), None, "{path}");
+        }
     }
 
     #[test]

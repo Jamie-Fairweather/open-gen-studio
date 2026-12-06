@@ -175,8 +175,7 @@ impl ToolHost for AppToolHost<'_> {
     }
 
     fn queue_generate(&self, spec: &GenerateSpec) -> Result<Vec<String>, String> {
-        // `spec.keep_untouched` is not sent yet: #407 adds the field to `QueueGenerate`, and
-        // #410 passes it on.
+        // `spec.keep_untouched` is not sent yet: #410 passes it on.
         let jobs = queue_generate(
             self.app,
             QueueGenerate {
@@ -187,6 +186,7 @@ impl ToolHost for AppToolHost<'_> {
                 wildcards: false,
                 chat: Some(self.chat.clone()),
                 instruction: self.instruction.clone(),
+                keep_untouched: None,
             },
         )?;
         Ok(jobs.into_iter().map(|job| job.id).collect())

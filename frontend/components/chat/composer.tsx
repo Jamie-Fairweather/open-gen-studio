@@ -35,6 +35,7 @@ import { notifyHostError } from "@/lib/host-error"
 import { ACCEPTED_IMAGE_TYPES, imageFileProblem } from "@/lib/host/raw-image"
 import { notifyError, notifyInfo } from "@/lib/notify"
 import { cn } from "@/lib/utils"
+import { ContinueFromNote } from "./continue-from-note"
 
 /** One toast for picture problems, so a new one replaces the last. */
 const PICTURE_TOAST_ID = "chat-picture"
@@ -296,6 +297,8 @@ export function Composer({ running, onSend, onStop }: ComposerProps) {
             )}
           </div>
         ) : null}
+
+        <ContinueFromNote />
 
         {attachments.length > 0 ? (
           <ul

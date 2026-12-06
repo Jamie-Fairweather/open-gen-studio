@@ -1,10 +1,13 @@
 import type { StateCreator } from "zustand"
 import {
   createChatThread,
+  deleteChatBranch,
   deleteChatThread,
+  editChatMessage,
   getChatThinking,
   getChatThread,
   listChatThreads,
+  retryChatMessage,
   sendChatMessage,
   setChatThinking,
   stopChatTurn,
@@ -29,6 +32,13 @@ import { computeActiveSelectedId, computeTabBlueprints } from "./tab-compute"
 
 /** One toast for a failed thread-list load, so retries replace it instead of stacking. */
 const THREADS_TOAST_ID = "chat-threads"
+
+/** No thread open: nothing on screen and nothing to continue from. */
+const CLOSED = {
+  activeChatThreadId: null,
+  chatThreadView: null,
+  chatContinueFrom: null,
+} satisfies Partial<ChatSlice>
 
 /**
  * Where one Job a chat turn queued stands, from its `jobs://progress` and `jobs://updated`
@@ -92,6 +102,14 @@ export type ChatSlice = {
   chatJobs: Record<string, ChatJobLive>
   /** Chat's thinking switch, as the host keeps it; null until it has been read. */
   chatThinking: boolean | null
+  /**
+   * "Continue from here": the picture the next Send in the open thread branches from; null
+   * when Send follows the branch on screen. Sent once, and dropped when its message leaves
+   * the branch on screen or another thread opens.
+   */
+  chatContinueFrom: ChatPictureRef | null
+  /** Pick the picture the next Send continues from; null follows the branch on screen. */
+  continueChatFrom: (picture: ChatPictureRef | null) => void
   /** Read the thinking switch from the host. Shows its own failure. */
   loadChatThinking: () => Promise<void>
   /**
@@ -126,6 +144,23 @@ export type ChatSlice = {
    * Shows its own failure.
    */
   showChatBranch: (messageId: string) => Promise<void>
+  /**
+   * Retry reply `messageId`: a new reply beside it, and the turn that writes it. The old
+   * reply stays. Resolves to true once the turn started; false when the host refused
+   * (shown as a toast).
+   */
+  retryChatReply: (messageId: string) => Promise<boolean>
+  /**
+   * Edit the user's message `messageId` to say `text`: a new message beside it, and the
+   * turn that answers it. The old message and its replies stay. Resolves to true once the
+   * turn started; false when the host refused (shown as a toast), so the edit stays open.
+   */
+  reviseChatMessage: (messageId: string, text: string) => Promise<boolean>
+  /**
+   * Delete message `messageId` and everything below it, for good (the screens confirm
+   * first). The open thread then shows the branch the host moved to. Shows its own failure.
+   */
+  removeChatBranch: (messageId: string) => Promise<void>
   /** A `chat://thread-updated` event: refresh the list and the open thread, or drop it. */
   handleChatThreadUpdated: (update: ChatThreadUpdated) => void
   /**
@@ -163,10 +198,23 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
   function dropThread(id: string) {
     set((s) => ({
       chatThreads: s.chatThreads.filter((t) => t.id !== id),
-      ...(s.activeChatThreadId === id
-        ? { activeChatThreadId: null, chatThreadView: null }
-        : {}),
+      ...(s.activeChatThreadId === id ? CLOSED : {}),
     }))
+  }
+
+  /**
+   * Show `view` as the open thread. A picture picked to continue from stays picked only
+   * while its message is in the branch on screen, so Send never branches from a picture
+   * the user can't see.
+   */
+  function showView(view: ChatThreadView) {
+    set((s) => {
+      const picked = s.chatContinueFrom
+      const shown =
+        picked !== null &&
+        view.messages.some((m) => m.message.id === picked.messageId)
+      return { chatThreadView: view, chatContinueFrom: shown ? picked : null }
+    })
   }
 
   /** Read the open thread `id` again; the answer lands only while it is still open. */
@@ -175,12 +223,21 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
     try {
       const view = await getChatThread(id)
       if (seq !== viewSeq || get().activeChatThreadId !== id) return
-      set({ chatThreadView: view })
+      showView(view)
     } catch (e) {
       if (seq !== viewSeq || get().activeChatThreadId !== id) return
-      set({ activeChatThreadId: null, chatThreadView: null })
+      set(CLOSED)
       notifyHostError(e, failTitle)
     }
+  }
+
+  /**
+   * A turn started (a Send in the open thread, a Retry or an Edit): show its messages
+   * before its first event lands, while its thread is still open.
+   */
+  async function showStarted(started: ChatTurnStarted): Promise<void> {
+    if (get().activeChatThreadId !== started.threadId) return
+    await readView(started.threadId, "Couldn't refresh the chat")
   }
 
   return {
@@ -190,6 +247,9 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
     chatThreadView: null,
     chatJobs: {},
     chatThinking: null,
+    chatContinueFrom: null,
+
+    continueChatFrom: (picture) => set({ chatContinueFrom: picture }),
 
     loadChatThinking: async () => {
       const seq = ++thinkingSeq
@@ -215,12 +275,23 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
 
     submitChatMessage: async (draft) => {
       const threadId = get().activeChatThreadId
+      // The picture picked with Continue from here, unless the draft names its own.
+      const continueFrom = draft.continueFrom ?? get().chatContinueFrom
       let started: ChatTurnStarted
       try {
-        started = await sendChatMessage({ threadId, ...draft })
+        started = await sendChatMessage({
+          threadId,
+          ...draft,
+          ...(continueFrom ? { continueFrom } : {}),
+        })
       } catch (e) {
         notifyHostError(e, "Couldn't send the message")
         return false
+      }
+      // Sent: the next message follows the new branch, unless another picture was picked
+      // meanwhile.
+      if (continueFrom && get().chatContinueFrom === continueFrom) {
+        set({ chatContinueFrom: null })
       }
       if (threadId === null) {
         // A new thread: open it, and list it once the list has loaded.
@@ -228,9 +299,9 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
           await get().openChatThread(started.threadId)
         }
         if (get().chatThreadsLoaded) await get().loadChatThreads()
-      } else if (get().activeChatThreadId === started.threadId) {
+      } else {
         // The message and its (empty) reply, before the first event lands.
-        await readView(started.threadId, "Couldn't refresh the chat")
+        await showStarted(started)
       }
       return true
     },
@@ -261,12 +332,16 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
       if (id === null) {
         // Drop any read still in flight.
         viewSeq++
-        set({ activeChatThreadId: null, chatThreadView: null })
+        set(CLOSED)
         return
       }
       const s = get()
       if (s.activeChatThreadId !== id) {
-        set({ activeChatThreadId: id, chatThreadView: null })
+        set({
+          activeChatThreadId: id,
+          chatThreadView: null,
+          chatContinueFrom: null,
+        })
       }
       await readView(id, "Couldn't open the chat")
     },
@@ -308,10 +383,47 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
       try {
         const view = await switchChatBranch(id, messageId)
         if (seq !== viewSeq || get().activeChatThreadId !== id) return
-        set({ chatThreadView: view })
+        showView(view)
       } catch (e) {
         if (seq !== viewSeq) return
         notifyHostError(e, "Couldn't show that version")
+      }
+    },
+
+    retryChatReply: async (messageId) => {
+      let started: ChatTurnStarted
+      try {
+        started = await retryChatMessage(messageId)
+      } catch (e) {
+        notifyHostError(e, "Couldn't retry the reply")
+        return false
+      }
+      await showStarted(started)
+      return true
+    },
+
+    reviseChatMessage: async (messageId, text) => {
+      let started: ChatTurnStarted
+      try {
+        started = await editChatMessage(messageId, text)
+      } catch (e) {
+        notifyHostError(e, "Couldn't edit the message")
+        return false
+      }
+      await showStarted(started)
+      return true
+    },
+
+    removeChatBranch: async (messageId) => {
+      const seq = ++viewSeq
+      try {
+        const view = await deleteChatBranch(messageId)
+        if (seq !== viewSeq || get().activeChatThreadId !== view.thread.id) {
+          return
+        }
+        showView(view)
+      } catch (e) {
+        notifyHostError(e, "Couldn't delete that version")
       }
     },
 

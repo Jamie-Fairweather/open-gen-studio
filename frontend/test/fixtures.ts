@@ -249,10 +249,12 @@ export function makeChatMessageView(
   message: Partial<ChatMessage> = {},
   assets: ChatAssetView[] = []
 ): ChatMessageView {
+  const made = makeChatMessage(message)
   return {
-    message: makeChatMessage(message),
+    message: made,
     siblingIndex: 0,
     siblingCount: 1,
+    siblingIds: [made.id],
     assets,
   }
 }

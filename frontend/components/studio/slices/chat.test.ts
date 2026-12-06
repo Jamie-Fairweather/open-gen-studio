@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type {
   ChatSendRequest,
   ChatThread,
@@ -31,6 +31,20 @@ const host = await vi.hoisted(async () => {
       userMessageId: "u1",
       messageId: "m1",
     })),
+    retryChatMessage: vi.fn(async (_messageId: string) => ({
+      threadId: "t1",
+      userMessageId: "u1",
+      messageId: "m2",
+    })),
+    editChatMessage: vi.fn(async (_messageId: string, _text: string) => ({
+      threadId: "t1",
+      userMessageId: "u2",
+      messageId: "m2",
+    })),
+    deleteChatBranch: vi.fn(
+      async (_messageId: string): Promise<ChatThreadView> =>
+        makeChatThreadView(makeChatThread({ id: "t1", title: "After delete" }))
+    ),
     stopChatTurn: vi.fn(async (_threadId: string) => {}),
     getChatThinking: vi.fn(async () => true),
     setChatThinking: vi.fn(async (_on: boolean) => {}),
@@ -371,6 +385,156 @@ describe("chat slice: send and stop", () => {
       expect.any(Error),
       "Couldn't stop the chat"
     )
+  })
+})
+
+describe("chat slice: branching", () => {
+  /** Thread t1 with a reply `m1` that lists a picture, open. */
+  async function openWithPicture() {
+    const view = makeChatThreadView(makeChatThread({ id: "t1" }), [
+      makeChatMessageView({ id: "u1", role: "user", content: "a fox" }),
+      makeChatMessageView({ id: "m1", parentId: "u1" }),
+    ])
+    host.getChatThread.mockResolvedValue(view)
+    const store = createTestStudioStore()
+    await store.getState().openChatThread("t1")
+    return { store, view }
+  }
+
+  // openWithPicture's answer would outlive its test.
+  afterEach(() => {
+    host.getChatThread.mockImplementation(async (id: string) =>
+      makeChatThreadView(makeChatThread({ id, title: `Thread ${id}` }))
+    )
+  })
+
+  it("retries a reply and reads the open thread again", async () => {
+    const store = createTestStudioStore()
+    await store.getState().openChatThread("t1")
+    vi.clearAllMocks()
+    expect(await store.getState().retryChatReply("m1")).toBe(true)
+    expect(host.retryChatMessage).toHaveBeenCalledWith("m1")
+    expect(host.getChatThread).toHaveBeenCalledWith("t1")
+  })
+
+  it("says so when a retry is refused", async () => {
+    host.retryChatMessage.mockRejectedValueOnce(new Error("busy"))
+    const store = createTestStudioStore()
+    await store.getState().openChatThread("t1")
+    vi.clearAllMocks()
+    expect(await store.getState().retryChatReply("m1")).toBe(false)
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Couldn't retry the reply"
+    )
+    expect(host.getChatThread).not.toHaveBeenCalled()
+  })
+
+  it("edits a message and reads the open thread again", async () => {
+    const store = createTestStudioStore()
+    await store.getState().openChatThread("t1")
+    vi.clearAllMocks()
+    expect(await store.getState().reviseChatMessage("u1", "a cat")).toBe(true)
+    expect(host.editChatMessage).toHaveBeenCalledWith("u1", "a cat")
+    expect(host.getChatThread).toHaveBeenCalledWith("t1")
+  })
+
+  it("keeps the edit open when the host refuses it, and says so", async () => {
+    host.editChatMessage.mockRejectedValueOnce(new Error("busy"))
+    const store = createTestStudioStore()
+    expect(await store.getState().reviseChatMessage("u1", "a cat")).toBe(false)
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Couldn't edit the message"
+    )
+  })
+
+  it("shows the thread as the host left it after deleting a version", async () => {
+    const store = createTestStudioStore()
+    await store.getState().openChatThread("t1")
+    await store.getState().removeChatBranch("m2")
+    expect(host.deleteChatBranch).toHaveBeenCalledWith("m2")
+    expect(store.getState().chatThreadView?.thread.title).toBe("After delete")
+
+    host.deleteChatBranch.mockRejectedValueOnce(new Error("gone"))
+    await store.getState().removeChatBranch("m3")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Couldn't delete that version"
+    )
+    expect(store.getState().chatThreadView?.thread.title).toBe("After delete")
+  })
+
+  it("ignores a deleted version's answer once another thread is open", async () => {
+    const slow = deferred<ChatThreadView>()
+    host.deleteChatBranch.mockImplementationOnce(() => slow.promise)
+    const store = createTestStudioStore()
+    await store.getState().openChatThread("t1")
+    const removing = store.getState().removeChatBranch("m2")
+    await store.getState().openChatThread("t2")
+    slow.resolve(makeChatThreadView(makeChatThread({ id: "t1" })))
+    await removing
+    expect(store.getState().chatThreadView?.thread.id).toBe("t2")
+  })
+
+  it("sends the picked picture once, then follows the branch again", async () => {
+    const { store } = await openWithPicture()
+    store.getState().continueChatFrom({ messageId: "m1", idx: 0 })
+    await store.getState().submitChatMessage({ text: "blue", images: [] })
+    expect(host.sendChatMessage).toHaveBeenLastCalledWith({
+      threadId: "t1",
+      text: "blue",
+      images: [],
+      continueFrom: { messageId: "m1", idx: 0 },
+    })
+    expect(store.getState().chatContinueFrom).toBeNull()
+    await store.getState().submitChatMessage({ text: "bigger", images: [] })
+    expect(host.sendChatMessage).toHaveBeenLastCalledWith({
+      threadId: "t1",
+      text: "bigger",
+      images: [],
+    })
+  })
+
+  it("keeps the picked picture when the send is refused", async () => {
+    const { store } = await openWithPicture()
+    store.getState().continueChatFrom({ messageId: "m1", idx: 0 })
+    host.sendChatMessage.mockRejectedValueOnce(new Error("busy"))
+    await store.getState().submitChatMessage({ text: "blue", images: [] })
+    expect(store.getState().chatContinueFrom).toEqual({
+      messageId: "m1",
+      idx: 0,
+    })
+  })
+
+  it("drops the picked picture when its message leaves the branch on screen", async () => {
+    const { store, view } = await openWithPicture()
+    store.getState().continueChatFrom({ messageId: "m1", idx: 0 })
+    // Still on screen after a fresh read: kept.
+    host.getChatThread.mockResolvedValueOnce(view)
+    store.getState().handleChatThreadUpdated({ threadId: "t1", deleted: false })
+    await vi.waitFor(() => expect(host.getChatThread).toHaveBeenCalledTimes(2))
+    expect(store.getState().chatContinueFrom).not.toBeNull()
+    // Another version on screen, without m1: dropped.
+    host.switchChatBranch.mockResolvedValueOnce(
+      makeChatThreadView(makeChatThread({ id: "t1" }), [
+        makeChatMessageView({ id: "u9", role: "user" }),
+      ])
+    )
+    await store.getState().showChatBranch("u9")
+    expect(store.getState().chatContinueFrom).toBeNull()
+  })
+
+  it("drops the picked picture when another thread opens or the thread closes", async () => {
+    const { store } = await openWithPicture()
+    store.getState().continueChatFrom({ messageId: "m1", idx: 0 })
+    await store.getState().openChatThread("t2")
+    expect(store.getState().chatContinueFrom).toBeNull()
+
+    await store.getState().openChatThread("t1")
+    store.getState().continueChatFrom({ messageId: "m1", idx: 0 })
+    await store.getState().openChatThread(null)
+    expect(store.getState().chatContinueFrom).toBeNull()
   })
 })
 

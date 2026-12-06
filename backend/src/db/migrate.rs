@@ -408,6 +408,96 @@ const V17: &str = r#"
         AND status IN ('queued', 'running', 'paused');
 "#;
 
+/// `user_version` 18: Chat mode's threads (`db::chat`), and two gallery columns it reads.
+///
+/// - `chat_threads` / `chat_messages`: messages form a tree through `parent_id` (siblings
+///   are branches); `head_message_id` is the tip of the branch on screen. It points forward
+///   at `chat_messages`, which SQLite accepts: a foreign key's table is only looked up when
+///   a row is written. `parent_id` has no cascade on purpose, so deleting a branch is one
+///   statement (`Db::delete_chat_subtree`) and never a chain of nested cascades, which a long
+///   thread would run past SQLite's trigger-depth limit with.
+/// - `chat_turn_jobs`: every Job one turn queued, so Stop can find them all.
+/// - `chat_message_assets`: the pictures a message shows or made. `path` is for files outside
+///   the gallery (stored through `DataRoot`, like every other path).
+/// - Every link to `jobs` and `gallery_items` is `ON DELETE SET NULL` (foreign keys are on),
+///   so deleting from History or the gallery never fails on a chat row.
+/// - `gallery_items.source_id` (the picture an Edit, Vary, upscale … started from) and
+///   `chat_thread_id` (the thread a chat picture belongs to) are generated from the metadata,
+///   like `blueprint_id` (V9), so they can never drift from the JSON. The partial index on
+///   `chat_thread_id` keeps the gallery's "From chat" filter ordered, like favourites.
+/// - The small indexes on `head_message_id` and unfinished messages keep a message delete
+///   and the startup sweep of interrupted turns off a full scan.
+const V18: &str = r#"
+    CREATE TABLE chat_threads (
+      id TEXT PRIMARY KEY NOT NULL,
+      title TEXT NOT NULL DEFAULT '',
+      head_message_id TEXT REFERENCES chat_messages(id) ON DELETE SET NULL,
+      settings_json TEXT NOT NULL DEFAULT '{}',
+      archived INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX chat_threads_updated_idx ON chat_threads(updated_at);
+    CREATE INDEX chat_threads_head_idx ON chat_threads(head_message_id)
+      WHERE head_message_id IS NOT NULL;
+
+    CREATE TABLE chat_messages (
+      id TEXT PRIMARY KEY NOT NULL,
+      thread_id TEXT NOT NULL REFERENCES chat_threads(id) ON DELETE CASCADE,
+      parent_id TEXT REFERENCES chat_messages(id),
+      role TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'done',
+      content TEXT NOT NULL DEFAULT '',
+      parts_json TEXT NOT NULL DEFAULT '[]',
+      error TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX chat_messages_thread_idx ON chat_messages(thread_id, created_at);
+    CREATE INDEX chat_messages_parent_idx ON chat_messages(parent_id, created_at);
+    CREATE INDEX chat_messages_unfinished_idx ON chat_messages(created_at)
+      WHERE status IN ('pending', 'running');
+
+    CREATE TABLE chat_turn_jobs (
+      message_id TEXT NOT NULL REFERENCES chat_messages(id) ON DELETE CASCADE,
+      step INTEGER NOT NULL,
+      job_id TEXT REFERENCES jobs(id) ON DELETE SET NULL,
+      PRIMARY KEY (message_id, step)
+    ) WITHOUT ROWID;
+    CREATE INDEX chat_turn_jobs_job_idx ON chat_turn_jobs(job_id) WHERE job_id IS NOT NULL;
+
+    CREATE TABLE chat_message_assets (
+      message_id TEXT NOT NULL REFERENCES chat_messages(id) ON DELETE CASCADE,
+      idx INTEGER NOT NULL,
+      role TEXT NOT NULL,
+      gallery_item_id TEXT REFERENCES gallery_items(id) ON DELETE SET NULL,
+      path TEXT,
+      meta_json TEXT NOT NULL DEFAULT '{}',
+      PRIMARY KEY (message_id, idx)
+    ) WITHOUT ROWID;
+    CREATE INDEX chat_message_assets_gallery_idx ON chat_message_assets(gallery_item_id)
+      WHERE gallery_item_id IS NOT NULL;
+
+    ALTER TABLE gallery_items ADD COLUMN source_id TEXT GENERATED ALWAYS AS (
+      CASE WHEN json_valid(metadata_json) THEN
+        CASE json_type(metadata_json, '$.sourceId')
+          WHEN 'text' THEN nullif(json_extract(metadata_json, '$.sourceId'), '')
+        END
+      END
+    ) VIRTUAL;
+    CREATE INDEX gallery_items_source_idx ON gallery_items(source_id) WHERE source_id IS NOT NULL;
+
+    ALTER TABLE gallery_items ADD COLUMN chat_thread_id TEXT GENERATED ALWAYS AS (
+      CASE WHEN json_valid(metadata_json) THEN
+        CASE json_type(metadata_json, '$.chat.threadId')
+          WHEN 'text' THEN nullif(json_extract(metadata_json, '$.chat.threadId'), '')
+        END
+      END
+    ) VIRTUAL;
+    CREATE INDEX gallery_items_chat_idx ON gallery_items(created_at)
+      WHERE chat_thread_id IS NOT NULL;
+"#;
+
 /// Pass every non-null `table.column` text through `store`, writing back the ones it
 /// changes.
 fn store_column(
@@ -458,6 +548,7 @@ const MIGRATIONS: &[Step<'static>] = &[
     Step::Sql(V15),
     Step::Sql(V16),
     Step::Sql(V17),
+    Step::Sql(V18),
 ];
 
 impl Db {
@@ -1191,6 +1282,125 @@ mod tests {
             q("SELECT CAST(count(*) AS TEXT) FROM gallery_name_counters"),
             "0"
         );
+    }
+
+    #[test]
+    fn upgrade_to_v18_reads_lineage_and_lets_history_and_gallery_deletes_unlink_chat_rows() {
+        let conn = Connection::open_in_memory().unwrap();
+        // As `Db::open` runs it: a plain link to `jobs` or `gallery_items` would make the
+        // deletes below fail.
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        run_migrations(&conn, &MIGRATIONS[..17], &lib()).unwrap();
+        conn.execute_batch(
+            r#"
+            INSERT INTO gallery_items (id, path, metadata_json, created_at) VALUES
+              ('orig', 'gallery/a.png', '{"prompt":"a fox"}', 1),
+              ('edit', 'gallery/b.png',
+               '{"sourceId":"orig","chat":{"threadId":"t1","messageId":"m1"}}', 2),
+              ('blank', 'gallery/c.png', '{"sourceId":"","chat":{"threadId":""}}', 3),
+              ('not-text', 'gallery/d.png', '{"sourceId":7,"chat":"t1"}', 4),
+              ('broken', 'gallery/e.png', 'not json', 5);
+            INSERT INTO jobs (id, status, kind, params_json, created_at, updated_at) VALUES
+              ('j1', 'completed', 'generate', '{"blueprintId":"b","values":{}}', 1, 1);
+            "#,
+        )
+        .unwrap();
+
+        run_migrations(&conn, MIGRATIONS, &lib()).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 18);
+
+        let column = |col: &str, id: &str| -> Option<String> {
+            conn.query_row(
+                &format!("SELECT {col} FROM gallery_items WHERE id = ?1"),
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(column("source_id", "edit").as_deref(), Some("orig"));
+        assert_eq!(column("chat_thread_id", "edit").as_deref(), Some("t1"));
+        for id in ["orig", "blank", "not-text", "broken"] {
+            assert_eq!(column("source_id", id), None, "{id}");
+            assert_eq!(column("chat_thread_id", id), None, "{id}");
+        }
+        // Generated, so a metadata rewrite moves them with it.
+        conn.execute(
+            r#"UPDATE gallery_items
+               SET metadata_json = '{"sourceId":"edit","chat":{"threadId":"t2"}}'
+               WHERE id = 'orig'"#,
+            [],
+        )
+        .unwrap();
+        assert_eq!(column("source_id", "orig").as_deref(), Some("edit"));
+        assert_eq!(column("chat_thread_id", "orig").as_deref(), Some("t2"));
+
+        // The thread is created before the messages its head points forward at.
+        conn.execute_batch(
+            r#"
+            INSERT INTO chat_threads (id, created_at, updated_at) VALUES ('t1', 1, 1);
+            INSERT INTO chat_messages (id, thread_id, role, created_at, updated_at)
+              VALUES ('m1', 't1', 'assistant', 1, 1);
+            UPDATE chat_threads SET head_message_id = 'm1' WHERE id = 't1';
+            INSERT INTO chat_turn_jobs (message_id, step, job_id) VALUES ('m1', 0, 'j1');
+            INSERT INTO chat_message_assets (message_id, idx, role, gallery_item_id)
+              VALUES ('m1', 0, 'output', 'edit');
+            "#,
+        )
+        .unwrap();
+        // A link to a row that doesn't exist is still refused.
+        assert!(conn
+            .execute(
+                "UPDATE chat_threads SET head_message_id = 'nope' WHERE id = 't1'",
+                []
+            )
+            .is_err());
+
+        conn.execute("DELETE FROM gallery_items WHERE id = 'edit'", [])
+            .unwrap();
+        conn.execute("DELETE FROM jobs WHERE id = 'j1'", [])
+            .unwrap();
+        let q =
+            |sql: &str| -> Option<String> { conn.query_row(sql, [], |row| row.get(0)).unwrap() };
+        assert_eq!(
+            q("SELECT gallery_item_id FROM chat_message_assets WHERE message_id = 'm1'"),
+            None,
+            "the message keeps its asset row, now pointing at nothing"
+        );
+        assert_eq!(
+            q("SELECT job_id FROM chat_turn_jobs WHERE message_id = 'm1'"),
+            None
+        );
+        conn.execute("DELETE FROM chat_messages WHERE id = 'm1'", [])
+            .unwrap();
+        assert_eq!(
+            q("SELECT head_message_id FROM chat_threads WHERE id = 't1'"),
+            None
+        );
+        assert_eq!(
+            one(&conn, "SELECT CAST(count(*) AS TEXT) FROM chat_turn_jobs"),
+            "0"
+        );
+        assert_eq!(
+            one(
+                &conn,
+                "SELECT CAST(count(*) AS TEXT) FROM chat_message_assets"
+            ),
+            "0"
+        );
+        // Lineage lookups and the "From chat" filter are answered from their indexes.
+        let plan = |sql: &str| -> String {
+            let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let rows = stmt.query_map([], |row| row.get::<_, String>(3)).unwrap();
+            rows.collect::<Result<Vec<_>, _>>().unwrap().join(" | ")
+        };
+        let lineage = plan("SELECT id FROM gallery_items WHERE source_id = 'orig'");
+        assert!(lineage.contains("gallery_items_source_idx"), "{lineage}");
+        let from_chat = plan(
+            "SELECT id FROM gallery_items WHERE chat_thread_id IS NOT NULL
+             ORDER BY created_at DESC LIMIT 10",
+        );
+        assert!(from_chat.contains("gallery_items_chat_idx"), "{from_chat}");
+        assert!(!from_chat.contains("TEMP B-TREE"), "{from_chat}");
     }
 
     #[test]

@@ -74,13 +74,14 @@ Tables are machine-local. Catalog Blueprints are not rows here.
 
 - **settings**: key/value, e.g. the GPU vendor and NVIDIA build choice and one-off migration markers. Provider tokens live in the OS credential store; which folder is the library lives in `data-root.json`.
 - **jobs**: the GPU queue with status, parameters and order.
-- **gallery_items**: outputs, thumbnails, generation metadata and a favourite flag. Blueprint id, prompt and studio tab (`category`) are read out of the metadata as generated columns, so the gallery filters, pages and counts from indexes. Each saved PNG also carries its metadata in a text chunk, so **Rescan gallery folder** (Settings) can list an image put back from the Recycle Bin with its prompt. A `thumbnail_rev` goes up each time a thumbnail file is written again; the screens put it in the image URL so the webview never shows a stale cached picture.
+- **gallery_items**: outputs, thumbnails, generation metadata and a favourite flag. Blueprint id, prompt, studio tab (`category`), the picture it was made from (`source_id`) and its chat thread (`chat_thread_id`) are read out of the metadata as generated columns, so the gallery filters, pages and counts from indexes. Each saved PNG also carries its metadata in a text chunk, so **Rescan gallery folder** (Settings) can list an image put back from the Recycle Bin with its prompt. A `thumbnail_rev` goes up each time a thumbnail file is written again; the screens put it in the image URL so the webview never shows a stale cached picture.
 - **gallery_search**: the FTS5 prompt index, kept in step by triggers.
 - **gallery_name_counters**: the highest `{prefix}_{NNNNN}_` number handed out per day folder and prefix, so a gallery file name is never reused.
 - **runtime_installs**: the installed ComfyUI: version, path, install state, process status, last start error.
 - **download_jobs** / **download_steps**: the Downloads queue and each job's steps, with progress and errors.
 - **model_assets**: the install ledger. One row per model file (path under the models folder, URL, size, SHA-256 when checked, completed time), written only after a download passed its checks and was renamed into place.
 - **prompts**: the prompt library. One row per prompt and negative pair, on the recent list while `used_at` is set (capped at 200 unsaved rows) and saved while `saved_at` is set.
+- **chat_threads** / **chat_messages** / **chat_turn_jobs** / **chat_message_assets**: Chat mode's threads (`db/chat.rs`). Messages form a tree through `parent_id`, so editing or retrying one adds a branch; the thread's `head_message_id` is the branch on screen. Each message lists the Jobs its turn queued and the pictures it shows. Links to `jobs` and `gallery_items` are cleared, never blocking, when those rows are deleted, and deleting a thread keeps its gallery pictures.
 
 ## User Mode and Creator Mode
 

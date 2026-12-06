@@ -107,6 +107,9 @@ macro_rules! sql_text_enum {
     };
 }
 
+/// Lets the other `db` modules store their own enums the same way (`db::chat`).
+pub(super) use sql_text_enum;
+
 /// Which pipeline runs a GPU job (the `jobs.kind` column). Only the host writes job rows,
 /// always with one of these, so any other text is a read error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]

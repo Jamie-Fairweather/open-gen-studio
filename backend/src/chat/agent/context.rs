@@ -388,20 +388,29 @@ fn turns_cost(
     plan: &HashMap<Marker, Shown>,
     pictures: &HashMap<String, PictureInfo>,
 ) -> u32 {
+    // As in the renderer, only answers after the latest user message keep their reasoning.
+    // That message is never left out, so its index holds for the kept turns too.
+    let last_query = turns.iter().rposition(|turn| matches!(turn, Turn::User(_)));
     turns
         .iter()
         .enumerate()
         .filter(|(i, _)| keep[*i])
-        .map(|(i, turn)| turn_cost(i, turn, plan, pictures))
+        .map(|(i, turn)| {
+            let reasoning_shown = last_query.is_none_or(|query| i > query);
+            turn_cost(i, turn, plan, pictures, reasoning_shown)
+        })
         .sum()
 }
 
-/// The estimated tokens of turn `index`, with its pictures as `plan` says.
+/// The estimated tokens of turn `index`, with its pictures as `plan` says. An answer's
+/// reasoning counts only when `reasoning_shown`: the renderer leaves it out of answers
+/// before the latest user message.
 fn turn_cost(
     index: usize,
     turn: &Turn,
     plan: &HashMap<Marker, Shown>,
     pictures: &HashMap<String, PictureInfo>,
+    reasoning_shown: bool,
 ) -> u32 {
     let (chars, images) = match turn {
         Turn::User(parts) => {
@@ -438,7 +447,11 @@ fn turn_cost(
             } else {
                 answer.echo.chars().count()
             };
-            let reasoning = answer.reasoning.as_deref().map_or(0, |r| r.chars().count());
+            let reasoning = answer
+                .reasoning
+                .as_deref()
+                .filter(|_| reasoning_shown)
+                .map_or(0, |r| r.chars().count());
             (content + reasoning, 0)
         }
         Turn::ToolResponse(result) => (result.to_string().chars().count(), 0),
@@ -1025,6 +1038,30 @@ mod tests {
             "{first}"
         );
         assert!(text_of(&conversation.turns[4]).contains("[Picture img_3,"));
+    }
+
+    #[test]
+    fn old_reasoning_is_not_counted_since_the_renderer_leaves_it_out() {
+        let handles = HandleTable::new();
+        let pictures = HashMap::new();
+        // Ten old answers with ~3,500 tokens of reasoning each: ~35k tokens if counted,
+        // though the renderer writes none of it.
+        let mut turns = Vec::new();
+        for step in 0..10 {
+            turns.push(user_text(&format!("message {step}")));
+            turns.push(Turn::Assistant(AssistantTurn {
+                text: format!("reply {step}"),
+                reasoning: Some("thinking hard ".repeat(1000)),
+                ..AssistantTurn::default()
+            }));
+        }
+        turns.push(user_text("latest"));
+        let mut context = input(turns, &[], &handles, &pictures);
+        context.thinking = true;
+        let conversation = build_conversation(context);
+        assert_eq!(conversation.turns.len(), 21);
+        assert!(!conversation.system.contains(LEFT_OUT_LINE));
+        assert!(estimate_tokens(&conversation, true, &pictures) <= prompt_budget(true));
     }
 
     #[test]

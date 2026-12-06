@@ -1,7 +1,8 @@
 import type { DownloadStepView } from "@/lib/host"
 
 /**
- * Share of the setup bar ComfyUI's install fills; the Blueprint download fills the rest.
+ * Share of the setup bar ComfyUI's install fills; the model downloads (the Blueprint, and
+ * the chat model with Chat mode on) fill the rest.
  * ComfyUI is a smaller download than a Blueprint, but its extract and Python steps take
  * minutes, so it gets a fixed slice rather than one sized by bytes.
  */
@@ -13,13 +14,21 @@ export type FirstRunProgressInput = {
   runtimeSteps: readonly DownloadStepView[]
   /** The picked Blueprint's steps (the job's, or a preview before it exists). */
   blueprintSteps: readonly DownloadStepView[]
+  /**
+   * The chat model's steps (the job's, or a preview before it exists), with Chat mode on;
+   * left out when setup installs no chat model.
+   */
+  chatModelSteps?: readonly DownloadStepView[]
   /** Percent read from the live status line for ComfyUI's running step (extract), if any. */
   runtimeDetailPct: number | null
 }
 
-/** One bar for the whole setup: ComfyUI then the Blueprint, never resetting between them. */
+/**
+ * One bar for the whole setup: ComfyUI then the models (Blueprint and chat model), never
+ * resetting between them.
+ */
 export type FirstRunProgress = {
-  /** 0–100 across ComfyUI and the Blueprint. */
+  /** 0–100 across ComfyUI and the models. */
   pct: number
   /**
    * A step is running that reports no progress of its own (preparing Python,
@@ -78,18 +87,19 @@ function partFraction(
 
 /**
  * The Install step's single progress bar. ComfyUI fills the first `COMFY_PROGRESS_SHARE`
- * and the Blueprint the rest, so the bar carries on from where ComfyUI stopped instead of
- * starting again at zero.
+ * and the models (the Blueprint and the chat model, counted together) the rest, so the bar
+ * carries on from where ComfyUI stopped instead of starting again at zero, and only fills
+ * once every download has finished.
  */
 export function firstRunInstallProgress(
   input: FirstRunProgressInput
 ): FirstRunProgress {
+  const modelSteps = [...input.blueprintSteps, ...(input.chatModelSteps ?? [])]
   const runtime = partFraction(input.runtimeSteps, input.runtimeDetailPct)
-  const blueprint = partFraction(input.blueprintSteps, null)
+  const models = partFraction(modelSteps, null)
   const pct =
-    (COMFY_PROGRESS_SHARE * runtime + (1 - COMFY_PROGRESS_SHARE) * blueprint) *
-    100
-  const live = [...input.runtimeSteps, ...input.blueprintSteps].find(
+    (COMFY_PROGRESS_SHARE * runtime + (1 - COMFY_PROGRESS_SHARE) * models) * 100
+  const live = [...input.runtimeSteps, ...modelSteps].find(
     (s) => s.status === "running"
   )
   const working =

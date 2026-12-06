@@ -26,6 +26,7 @@ export {
   officialBlueprintsForFirstRun,
   parseFirstRunState,
   partitionRecommended,
+  pickChatModelId,
   recommendedBlurb,
   resolveFirstRunComplete,
   resolveFirstRunStep,

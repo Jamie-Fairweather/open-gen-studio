@@ -3,6 +3,7 @@ import type { DownloadSnapshot } from "@/lib/host"
 import {
   makeBlueprint,
   makeDownloadJob,
+  makePromptToolsModels,
   makeRuntimeInstall,
 } from "@/test/fixtures"
 import {
@@ -212,6 +213,107 @@ describe("deriveFirstRunInstall", () => {
         input({ snapshot: snap({ queued: [krea({ id: "q" })] }) })
       ).blueprintJobPending
     ).toBe(true)
+  })
+
+  describe("with a chat model", () => {
+    const qwen9 = (partial: Parameters<typeof makeDownloadJob>[0] = {}) =>
+      makeDownloadJob({
+        kind: "prompt-tools",
+        spec: { kind: "prompt-tools", provider: "qwen3.5-9b" },
+        ...partial,
+      })
+    const installedBlueprint = makeBlueprint({
+      id: "krea2-turbo",
+      modelCount: 1,
+      modelsReady: 1,
+    })
+    const chat = (partial: Partial<FirstRunInstallInput> = {}) =>
+      input({
+        blueprints: [installedBlueprint],
+        chatModelId: "qwen3.5-9b",
+        promptToolsModels: makePromptToolsModels(),
+        ...partial,
+      })
+
+    it("reads the chat model as installed from the Prompt Tools model list", () => {
+      expect(deriveFirstRunInstall(chat())).toMatchObject({
+        chatModelInstalled: false,
+        title: "Installing",
+      })
+      expect(
+        deriveFirstRunInstall(
+          chat({
+            promptToolsModels: makePromptToolsModels({
+              installed: ["qwen3.5-9b"],
+            }),
+          })
+        )
+      ).toMatchObject({ chatModelInstalled: true, title: "Finishing setup" })
+      // The other model being installed doesn't count.
+      expect(
+        deriveFirstRunInstall(
+          chat({
+            promptToolsModels: makePromptToolsModels({
+              installed: ["qwen3.5-4b"],
+            }),
+          })
+        ).chatModelInstalled
+      ).toBe(false)
+    })
+
+    it("tracks the picked chat model's job, and points Pause at it after the Blueprint", () => {
+      const job = qwen9({ id: "chat", status: "running" })
+      expect(
+        deriveFirstRunInstall(chat({ snapshot: snap({ active: job }) }))
+      ).toMatchObject({
+        chatModelJobPending: true,
+        pendingChatModelJob: { id: "chat" },
+        setupJob: { id: "chat" },
+      })
+      const other = makeDownloadJob({
+        kind: "prompt-tools",
+        spec: { kind: "prompt-tools", provider: "qwen3.5-4b" },
+        status: "running",
+      })
+      expect(
+        deriveFirstRunInstall(chat({ snapshot: snap({ active: other }) }))
+          .chatModelJobPending
+      ).toBe(false)
+      const bp = krea({ id: "bp", status: "running" })
+      expect(
+        deriveFirstRunInstall(
+          chat({ snapshot: snap({ active: bp, queued: [job] }) })
+        ).setupJob?.id
+      ).toBe("bp")
+    })
+
+    it("reports a failed chat model job once ComfyUI is done", () => {
+      const failed = qwen9({ status: "error", error: "Hash mismatch" })
+      expect(
+        deriveFirstRunInstall(chat({ snapshot: snap({ history: [failed] }) }))
+      ).toMatchObject({ chatModelJobFailed: true, error: "Hash mismatch" })
+      expect(
+        deriveFirstRunInstall(
+          chat({ runtimes: [], snapshot: snap({ history: [failed] }) })
+        ).chatModelJobFailed
+      ).toBe(false)
+      // A cancelled one isn't a failure.
+      expect(
+        deriveFirstRunInstall(
+          chat({
+            snapshot: snap({ history: [qwen9({ status: "cancelled" })] }),
+          })
+        ).chatModelJobFailed
+      ).toBe(false)
+    })
+
+    it("ignores the chat model when there is none to install", () => {
+      expect(
+        deriveFirstRunInstall(
+          input({ blueprints: [installedBlueprint], chatModelId: null })
+        )
+      ).toMatchObject({ chatModelInstalled: false, title: "Finishing setup" })
+    })
   })
 })
 

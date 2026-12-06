@@ -1,7 +1,10 @@
-import type { GpuInfo, SystemSpecs } from "@/lib/host"
+import type { GpuInfo, PromptToolsModelId, SystemSpecs } from "@/lib/host"
 import type { FirstRunState, FirstRunStep } from "./helpers"
 
-/** First-run overlay flags `planFirstRunInstall` reads to start Comfy / Blueprint. */
+/**
+ * First-run overlay flags `planFirstRunInstall` reads to start Comfy, the Blueprint and
+ * the chat model.
+ */
 export type PlanFirstRunInstallInput = {
   step: FirstRunStep
   blueprintId: string | null
@@ -21,6 +24,17 @@ export type PlanFirstRunInstallInput = {
   blueprintJobError: boolean
   blueprintJobQueued: boolean
   blueprintStarted: boolean
+  /**
+   * Chat mode is on: setup also installs the chat model picked on the Chat model step,
+   * and isn't done until it is installed too.
+   */
+  chatModelRequired: boolean
+  /** The picked chat model, or null before a pick. */
+  chatModelId: PromptToolsModelId | null
+  chatModelInstalled: boolean
+  chatModelJobError: boolean
+  chatModelJobQueued: boolean
+  chatModelStarted: boolean
   /** An install request failed and its error is showing: wait for Retry, don't re-kick. */
   requestFailed: boolean
 }
@@ -32,8 +46,11 @@ export type PlanFirstRunInstallResult =
   | { action: "reset-runtime-started" }
   | { action: "reset-blueprint-started" }
   | { action: "mark-blueprint-queued" }
+  | { action: "reset-chat-model-started" }
+  | { action: "mark-chat-model-queued" }
   | { action: "start-runtime" }
   | { action: "start-blueprint" }
+  | { action: "start-chat-model" }
 
 /** Persisted first-run + host facts used to pick the resume step. */
 export type ResumeFirstRunInput = {
@@ -43,6 +60,8 @@ export type ResumeFirstRunInput = {
   storageChosen: boolean
   specs: SystemSpecs | null
   catalog: readonly FirstRunCatalogRow[]
+  /** Chat mode is on, so setup asks for a chat model. Off when left out. */
+  chatEnabled?: boolean
 }
 
 /** The Blueprint fields the first-run default pick reads (id, and VRAM need when known). */

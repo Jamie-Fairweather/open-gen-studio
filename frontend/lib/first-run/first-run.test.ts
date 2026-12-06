@@ -23,9 +23,22 @@ function plan(
     blueprintJobError: false,
     blueprintJobQueued: false,
     blueprintStarted: false,
+    chatModelRequired: false,
+    chatModelId: null,
+    chatModelInstalled: false,
+    chatModelJobError: false,
+    chatModelJobQueued: false,
+    chatModelStarted: false,
     requestFailed: false,
     ...partial,
   }
+}
+
+/** Chat mode on with the 9B picked, and ComfyUI already installed. */
+const withChat: Partial<PlanFirstRunInstallInput> = {
+  runtimeReady: true,
+  chatModelRequired: true,
+  chatModelId: "qwen3.5-9b",
 }
 
 function specs(): SystemSpecs {
@@ -55,7 +68,108 @@ describe("comfyInstallCanStart", () => {
     expect(comfyInstallCanStart("storage")).toBe(false)
     expect(comfyInstallCanStart("gpu")).toBe(false)
     expect(comfyInstallCanStart("blueprint")).toBe(true)
+    expect(comfyInstallCanStart("chat-model")).toBe(true)
     expect(comfyInstallCanStart("install")).toBe(true)
+  })
+})
+
+describe("planFirstRunInstall with the chat model", () => {
+  it("is done only when the Blueprint and the chat model have both finished", () => {
+    expect(
+      planFirstRunInstall(
+        plan({
+          ...withChat,
+          blueprintInstalled: true,
+          chatModelStarted: true,
+        })
+      )
+    ).toEqual({ action: "wait" })
+    expect(
+      planFirstRunInstall(
+        plan({
+          ...withChat,
+          chatModelInstalled: true,
+          blueprintStarted: true,
+        })
+      )
+    ).toEqual({ action: "wait" })
+    expect(
+      planFirstRunInstall(
+        plan({
+          ...withChat,
+          blueprintInstalled: true,
+          chatModelInstalled: true,
+        })
+      )
+    ).toEqual({ action: "done" })
+  })
+
+  it("never finishes on Install without a chat model pick", () => {
+    expect(
+      planFirstRunInstall(
+        plan({
+          ...withChat,
+          chatModelId: null,
+          blueprintInstalled: true,
+          chatModelInstalled: true,
+        })
+      )
+    ).toEqual({ action: "wait" })
+  })
+
+  it("starts the chat model together with the Blueprint, once ComfyUI is ready", () => {
+    // The Blueprint goes first…
+    expect(planFirstRunInstall(plan(withChat))).toEqual({
+      action: "start-blueprint",
+    })
+    // …and as soon as it has started, the chat model follows.
+    expect(
+      planFirstRunInstall(plan({ ...withChat, blueprintStarted: true }))
+    ).toEqual({ action: "start-chat-model" })
+    // A Blueprint already on disk doesn't hold the chat model back.
+    expect(
+      planFirstRunInstall(plan({ ...withChat, blueprintInstalled: true }))
+    ).toEqual({ action: "start-chat-model" })
+    // Not before ComfyUI is done, nor before Install.
+    expect(
+      planFirstRunInstall(plan({ ...withChat, runtimeReady: false }))
+    ).toEqual({ action: "start-runtime" })
+    expect(
+      planFirstRunInstall(
+        plan({ ...withChat, step: "chat-model", blueprintStarted: true })
+      )
+    ).toEqual({ action: "wait" })
+  })
+
+  it("adopts a queued chat model job, waits once started, and resets after a job error", () => {
+    const blueprintBusy = { ...withChat, blueprintStarted: true }
+    expect(
+      planFirstRunInstall(plan({ ...blueprintBusy, chatModelJobQueued: true }))
+    ).toEqual({ action: "mark-chat-model-queued" })
+    expect(
+      planFirstRunInstall(plan({ ...blueprintBusy, chatModelStarted: true }))
+    ).toEqual({ action: "wait" })
+    expect(
+      planFirstRunInstall(plan({ ...blueprintBusy, chatModelJobError: true }))
+    ).toEqual({ action: "reset-chat-model-started" })
+    expect(
+      planFirstRunInstall(plan({ ...blueprintBusy, requestFailed: true }))
+    ).toEqual({ action: "wait" })
+  })
+
+  it("ignores the chat model while Chat mode is off", () => {
+    expect(
+      planFirstRunInstall(
+        plan({
+          runtimeReady: true,
+          chatModelId: "qwen3.5-9b",
+          blueprintInstalled: true,
+        })
+      )
+    ).toEqual({ action: "done" })
+    expect(
+      planFirstRunInstall(plan({ runtimeReady: true, blueprintStarted: true }))
+    ).toEqual({ action: "wait" })
   })
 })
 
@@ -204,6 +318,7 @@ describe("resumeFirstRun", () => {
       step: "install" as const,
       blueprintId: "other-official",
       specsBypassed: true,
+      chatModelId: null,
     }
     expect(
       resumeFirstRun({
@@ -218,6 +333,7 @@ describe("resumeFirstRun", () => {
       step: "install",
       blueprintId: "other-official",
       specsBypassed: true,
+      chatModelId: null,
     })
     expect(
       resumeFirstRun({
@@ -277,6 +393,85 @@ describe("resumeFirstRun", () => {
       }).step
     ).toBe("blueprint")
   })
+
+  describe("with Chat mode on", () => {
+    const resume = (persisted: ReturnType<typeof parseFirstRunState>) =>
+      resumeFirstRun({
+        persisted,
+        gpu,
+        savedVendor: "nvidia",
+        storageChosen: true,
+        specs: specs(),
+        catalog: [{ id: "krea2-turbo" }],
+        chatEnabled: true,
+      })
+
+    it("asks for the chat model when an older save on Install has none", () => {
+      const old = parseFirstRunState(
+        JSON.stringify({
+          step: "install",
+          blueprintId: "krea2-turbo",
+          specsBypassed: false,
+        })
+      )
+      expect(resume(old)).toEqual({
+        step: "chat-model",
+        blueprintId: "krea2-turbo",
+        specsBypassed: false,
+        chatModelId: null,
+      })
+      // The retired Hugging Face step resumes the same way.
+      expect(
+        resume(
+          parseFirstRunState(
+            JSON.stringify({ step: "hf", blueprintId: "krea2-turbo" })
+          )
+        ).step
+      ).toBe("chat-model")
+    })
+
+    it("carries on with a saved chat model pick", () => {
+      const saved = parseFirstRunState(
+        JSON.stringify({
+          step: "install",
+          blueprintId: "krea2-turbo",
+          specsBypassed: false,
+          chatModelId: "qwen3.5-4b",
+        })
+      )
+      expect(resume(saved)).toMatchObject({
+        step: "install",
+        chatModelId: "qwen3.5-4b",
+      })
+      expect(resume(saved && { ...saved, step: "chat-model" })).toMatchObject({
+        step: "chat-model",
+        chatModelId: "qwen3.5-4b",
+      })
+    })
+
+    it("sends a save on the Chat model step back to Blueprint when its pick is gone", () => {
+      const saved = parseFirstRunState(
+        JSON.stringify({ step: "chat-model", blueprintId: "retired" })
+      )
+      expect(resume(saved).step).toBe("blueprint")
+    })
+
+    it("skips the Chat model step when Chat is off", () => {
+      const saved = parseFirstRunState(
+        JSON.stringify({ step: "chat-model", blueprintId: "krea2-turbo" })
+      )
+      expect(
+        resumeFirstRun({
+          persisted: saved,
+          gpu,
+          savedVendor: "nvidia",
+          storageChosen: true,
+          specs: specs(),
+          catalog: [{ id: "krea2-turbo" }],
+        }).step
+      ).toBe("install")
+    })
+  })
 })
 
 describe("pickFirstRunBlueprintId", () => {
@@ -331,7 +526,12 @@ describe("pickFirstRunBlueprintId", () => {
     expect(pickFirstRunBlueprintId(catalog, "sd15", 24)).toBe("krea2-turbo")
     const resume = (blueprintId: string) =>
       resumeFirstRun({
-        persisted: { step: "install", blueprintId, specsBypassed: false },
+        persisted: {
+          step: "install",
+          blueprintId,
+          specsBypassed: false,
+          chatModelId: null,
+        },
         gpu,
         savedVendor: "nvidia",
         storageChosen: true,

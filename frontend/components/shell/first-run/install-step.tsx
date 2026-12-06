@@ -3,16 +3,20 @@
 import { FirstRunInstallProgress } from "@/components/shell/first-run-install-progress"
 import { useStudioStore } from "@/components/studio/store"
 import { Button } from "@/components/ui/button"
+import type { PromptToolsModelId } from "@/lib/host"
 import { FirstRunStepFrame, useStageBusy } from "./step-frame"
 
 /**
- * Install step: ComfyUI then the picked Blueprint download, with Retry on failure. The
- * setup job can be paused and resumed, and "Change Blueprint" cancels only the Blueprint
- * download and goes back to the picker while ComfyUI carries on.
+ * Install step: ComfyUI then the picked Blueprint download (and the chat model with Chat
+ * mode on), with Retry on failure. The setup job can be paused and resumed, and "Change
+ * Blueprint" (or "Change chat model") cancels only the model downloads and goes back a
+ * step while ComfyUI carries on.
  */
 export function InstallStep({
   title,
   blueprintId,
+  chatModelId = null,
+  backLabel = "Change Blueprint",
   comfyReady,
   error,
   onRetry,
@@ -24,6 +28,10 @@ export function InstallStep({
 }: {
   title: string
   blueprintId: string | null
+  /** The chat model setup installs too (Chat mode on), or null for none. */
+  chatModelId?: PromptToolsModelId | null
+  /** The Back button's text: what going back lets the user change. */
+  backLabel?: string
   comfyReady: boolean
   /** What failed, or null while installing. Shows Retry in the footer. */
   error: string | null
@@ -40,6 +48,11 @@ export function InstallStep({
   const snapshot = useStudioStore((s) => s.downloadSnapshot)
   const speedBps = useStudioStore((s) => s.downloadSpeedBps)
   const runtimeMessage = useStudioStore((s) => s.runtimeMessage)
+  const chatModel = useStudioStore((s) =>
+    chatModelId
+      ? (s.promptToolsModels?.models.find((m) => m.id === chatModelId) ?? null)
+      : null
+  )
   const paused = setupJobStatus === "paused"
 
   function primary() {
@@ -74,7 +87,7 @@ export function InstallStep({
       step="install"
       title={paused ? `${title} (paused)` : title}
       onBack={onChangeBlueprint}
-      backLabel="Change Blueprint"
+      backLabel={backLabel}
       backDisabled={controlBusy}
       primary={primary()}
     >
@@ -82,6 +95,8 @@ export function InstallStep({
         <FirstRunInstallProgress
           snapshot={snapshot}
           blueprintId={blueprintId}
+          chatModelId={chatModelId}
+          chatModel={chatModel}
           comfyReady={comfyReady}
           speedBps={speedBps}
           runtimeMessage={runtimeMessage}

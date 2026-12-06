@@ -1,0 +1,791 @@
+//! Every tool against a fake host: from a canned call to the expected job specs or result.
+
+use super::host::{BlueprintSize, ToolHost};
+use super::inpaint::InpaintAfterMask;
+use super::*;
+use crate::blueprints::{CommercialUse, ModelLicense};
+use crate::chat::agent::parse::parse_reply;
+use crate::chat::choice::test_blueprint;
+use crate::upscale::{UpscaleKind, UpscaleModelInfo, DEFAULT_UPSCALE_ID};
+use serde_json::{json, Value};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+/// A [`ToolHost`] with a fixed install, that records what it is asked to queue.
+pub(crate) struct FakeHost {
+    /// What `blueprints` lists.
+    pub(crate) blueprints: Vec<Blueprint>,
+    /// Every Blueprint's default size.
+    pub(crate) size: BlueprintSize,
+    /// The VRAM `vram_gb` reports.
+    pub(crate) vram_gb: Option<f64>,
+    /// The upscale catalog.
+    pub(crate) upscalers: Vec<UpscaleModelInfo>,
+    /// Whether WeVisOne-VL is installed.
+    pub(crate) segmentation_ready: bool,
+    /// Gallery item ids and their files.
+    pub(crate) gallery: HashMap<String, String>,
+    /// When set, every queue call is refused with this.
+    pub(crate) refuse: Option<String>,
+    /// Every spec queued, in order.
+    pub(crate) queued: RefCell<Vec<JobSpec>>,
+}
+
+impl Default for FakeHost {
+    /// Flux.2 [klein] 4B (can edit, "yes" terms) and Z-Image Turbo (can't edit, "yes"
+    /// terms) installed, a plain upscaler ready, WeVisOne-VL installed, Gallery item `g-1`.
+    fn default() -> Self {
+        Self {
+            blueprints: vec![
+                licensed("z-image-turbo", "z-image", CommercialUse::Yes),
+                licensed("flux2-klein-4b", "flux2", CommercialUse::Yes),
+            ],
+            size: BlueprintSize {
+                width: 1024,
+                height: 1024,
+                step: None,
+            },
+            vram_gb: Some(16.0),
+            upscalers: vec![upscaler(DEFAULT_UPSCALE_ID, UpscaleKind::Sr, true)],
+            segmentation_ready: true,
+            gallery: HashMap::from([("g-1".into(), "C:/lib/gallery/fox.png".into())]),
+            refuse: None,
+            queued: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl FakeHost {
+    /// Record `spec`, or refuse it.
+    fn record(&self, spec: JobSpec, ids: usize) -> Result<Vec<String>, String> {
+        if let Some(err) = &self.refuse {
+            return Err(err.clone());
+        }
+        let mut queued = self.queued.borrow_mut();
+        queued.push(spec);
+        let n = queued.len();
+        Ok((0..ids).map(|i| format!("job-{n}-{i}")).collect())
+    }
+}
+
+impl ToolHost for FakeHost {
+    fn blueprints(&self) -> Result<Vec<Blueprint>, String> {
+        Ok(self.blueprints.clone())
+    }
+
+    fn blueprint_size(&self, _: &str) -> Result<BlueprintSize, String> {
+        Ok(self.size)
+    }
+
+    fn vram_gb(&self) -> Option<f64> {
+        self.vram_gb
+    }
+
+    fn upscalers(&self) -> Result<Vec<UpscaleModelInfo>, String> {
+        Ok(self.upscalers.clone())
+    }
+
+    fn segmentation_ready(&self) -> Result<bool, String> {
+        Ok(self.segmentation_ready)
+    }
+
+    fn gallery_path(&self, id: &str) -> Result<String, String> {
+        self.gallery
+            .get(id)
+            .cloned()
+            .ok_or_else(|| "That picture is no longer in your Gallery.".into())
+    }
+
+    fn queue_generate(&self, spec: &GenerateSpec) -> Result<Vec<String>, String> {
+        self.record(JobSpec::Generate(spec.clone()), spec.count as usize)
+    }
+
+    fn queue_select_mask(&self, image_path: &str, area: &str) -> Result<String, String> {
+        let spec = JobSpec::SelectMask {
+            image_path: image_path.into(),
+            area: area.into(),
+        };
+        Ok(self.record(spec, 1)?.remove(0))
+    }
+
+    fn queue_upscale(&self, source_id: &str, request: &UpscaleRequest) -> Result<String, String> {
+        let spec = JobSpec::Upscale {
+            source_id: source_id.into(),
+            request: request.clone(),
+        };
+        Ok(self.record(spec, 1)?.remove(0))
+    }
+
+    fn queue_remove_background(&self, source_id: &str) -> Result<String, String> {
+        let spec = JobSpec::RemoveBackground {
+            source_id: source_id.into(),
+        };
+        Ok(self.record(spec, 1)?.remove(0))
+    }
+}
+
+/// An installed Official image Blueprint `id` of `arch` with `terms`.
+fn licensed(id: &str, arch: &str, terms: CommercialUse) -> Blueprint {
+    let mut bp = test_blueprint(id, arch, "txt2img");
+    bp.license = Some(ModelLicense {
+        name: "Test".into(),
+        url: "https://example.com/license".into(),
+        commercial_use: terms,
+        terms: String::new(),
+    });
+    bp
+}
+
+/// An upscale catalog model.
+fn upscaler(id: &str, kind: UpscaleKind, ready: bool) -> UpscaleModelInfo {
+    UpscaleModelInfo {
+        id: id.into(),
+        name: id.into(),
+        description: String::new(),
+        filename: format!("{id}.safetensors"),
+        url: String::new(),
+        scale: 4,
+        kind,
+        license: ModelLicense {
+            name: "Test".into(),
+            url: "https://example.com/license".into(),
+            commercial_use: CommercialUse::Yes,
+            terms: String::new(),
+        },
+        ready,
+        is_default: false,
+    }
+}
+
+/// A thread on `blueprint` with keep-untouched on, whose `img_1` is a dropped-in picture
+/// and `img_2` Gallery item `g-1`.
+struct Thread {
+    handles: HandleTable,
+    settings: ChatThreadSettings,
+}
+
+impl Thread {
+    fn on(blueprint: Option<&str>) -> Self {
+        let mut handles = HandleTable::new();
+        handles.add(PictureRef::ChatAsset(PathBuf::from(
+            "C:/lib/chat/t1/inputs/drop.png",
+        )));
+        handles.add(PictureRef::Gallery("g-1".into()));
+        Self {
+            handles,
+            settings: ChatThreadSettings {
+                blueprint_id: blueprint.map(str::to_string),
+                keep_untouched: true,
+            },
+        }
+    }
+
+    fn ctx(&self) -> ToolContext<'_> {
+        ToolContext {
+            handles: &self.handles,
+            settings: &self.settings,
+        }
+    }
+
+    fn plan(&self, host: &FakeHost, name: &str, args: &[(&str, &str)]) -> Result<ToolStep, String> {
+        plan(&call(name, args), &self.ctx(), host)
+    }
+}
+
+fn call(name: &str, args: &[(&str, &str)]) -> ToolCall {
+    ToolCall {
+        name: name.into(),
+        arguments: args
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+    }
+}
+
+/// The one Generate spec a step queues.
+fn generate_spec(step: &ToolStep) -> &GenerateSpec {
+    match step {
+        ToolStep::Queue(specs) => match specs.as_slice() {
+            [JobSpec::Generate(spec)] => spec,
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+fn message(step: ToolStep) -> String {
+    match step {
+        ToolStep::Result(ToolResult::Message(msg)) => msg,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn values(pairs: Value) -> crate::JsonMap {
+    serde_json::from_value(pairs).unwrap()
+}
+
+#[test]
+fn generate_image_queues_one_batch_on_the_threads_blueprint_with_seed_zero() {
+    let host = FakeHost::default();
+    let thread = Thread::on(Some("z-image-turbo"));
+    let step = thread
+        .plan(&host, "generate_image", &[("prompt", "a fox in the snow")])
+        .unwrap();
+    assert_eq!(
+        generate_spec(&step),
+        &GenerateSpec {
+            blueprint_id: "z-image-turbo".into(),
+            values: values(json!({ "prompt": "a fox in the snow", "seed": 0 })),
+            count: 1,
+            keep_untouched: None,
+        }
+    );
+}
+
+#[test]
+fn generate_image_turns_a_shape_into_a_size() {
+    let host = FakeHost::default();
+    let thread = Thread::on(Some("z-image-turbo"));
+    for (shape, width, height) in [
+        ("square", 1024, 1024),
+        ("portrait", 896, 1152),
+        ("landscape", 1152, 896),
+    ] {
+        let step = thread
+            .plan(
+                &host,
+                "generate_image",
+                &[("prompt", "a fox"), ("shape", shape)],
+            )
+            .unwrap();
+        let spec = generate_spec(&step);
+        assert_eq!(spec.values.0["width"], width, "{shape}");
+        assert_eq!(spec.values.0["height"], height, "{shape}");
+    }
+}
+
+#[test]
+fn the_recorded_gate_count_of_two_queues_two_pictures() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/chat/agent/fixtures/recorded/x5_generate_count.txt");
+    let answer = std::fs::read_to_string(path).unwrap();
+    let reply = parse_reply(&answer, "", false).unwrap();
+    let host = FakeHost::default();
+    let thread = Thread::on(Some("z-image-turbo"));
+    let step = plan(reply.call.as_ref().unwrap(), &thread.ctx(), &host).unwrap();
+    assert_eq!(generate_spec(&step).count, 2);
+    match queue(step, &host) {
+        Queued::Jobs(ids) => assert_eq!(ids.len(), 2),
+        other => panic!("{other:?}"),
+    }
+
+    for bad in ["two", "9"] {
+        let err = thread
+            .plan(
+                &host,
+                "generate_image",
+                &[("prompt", "a fox"), ("count", bad)],
+            )
+            .unwrap_err();
+        assert_eq!(
+            err,
+            format!("count must be a whole number from 1 to 4, not \"{bad}\".")
+        );
+    }
+    assert_eq!(host.queued.borrow().len(), 1);
+}
+
+#[test]
+fn braces_survive_into_the_queued_prompt() {
+    let host = FakeHost::default();
+    let thread = Thread::on(Some("z-image-turbo"));
+    let prompt = "a {red|blue} fox, {\"k\": 1}";
+    let step = thread
+        .plan(&host, "generate_image", &[("prompt", prompt)])
+        .unwrap();
+    assert!(matches!(queue(step, &host), Queued::Jobs(_)));
+    let queued = host.queued.borrow();
+    match queued.as_slice() {
+        [JobSpec::Generate(spec)] => assert_eq!(spec.values.0["prompt"], prompt),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_thread_without_a_blueprint_uses_the_first_installed_and_a_gone_one_says_so() {
+    let mut host = FakeHost::default();
+    let none = Thread::on(None);
+    let step = none
+        .plan(&host, "generate_image", &[("prompt", "a fox")])
+        .unwrap();
+    assert_eq!(generate_spec(&step).blueprint_id, "z-image-turbo");
+
+    let gone = Thread::on(Some("sdxl-base"));
+    let msg = message(
+        gone.plan(&host, "generate_image", &[("prompt", "a fox")])
+            .unwrap(),
+    );
+    assert!(msg.contains("no longer in the Catalog"), "{msg}");
+
+    host.blueprints[0].models_ready = 0;
+    let uninstalled = Thread::on(Some("z-image-turbo"));
+    let msg = message(
+        uninstalled
+            .plan(&host, "generate_image", &[("prompt", "a fox")])
+            .unwrap(),
+    );
+    assert!(
+        msg.starts_with("z-image-turbo isn't installed any more"),
+        "{msg}"
+    );
+
+    host.blueprints[1].models_ready = 0;
+    assert_eq!(
+        message(
+            none.plan(&host, "generate_image", &[("prompt", "a fox")])
+                .unwrap()
+        ),
+        NO_IMAGE_BLUEPRINT
+    );
+}
+
+#[test]
+fn edit_image_queues_an_edit_with_keep_untouched_from_the_thread() {
+    let host = FakeHost::default();
+    let mut thread = Thread::on(Some("flux2-klein-4b"));
+    let step = thread
+        .plan(
+            &host,
+            "edit_image",
+            &[("image", "img_2"), ("instruction", "make the coat red")],
+        )
+        .unwrap();
+    let spec = generate_spec(&step);
+    assert_eq!(spec.blueprint_id, "flux2-klein-4b");
+    assert_eq!(spec.count, 1);
+    assert_eq!(spec.values.0["prompt"], "make the coat red");
+    assert_eq!(spec.values.0["seed"], 0);
+    let img2img = &spec.values.0["img2img"];
+    assert_eq!(img2img["path"], "C:/lib/gallery/fox.png");
+    assert_eq!(img2img["sourceId"], "g-1");
+    assert_eq!(img2img["edit"], true);
+    // The request reads back as an Edit the queue accepts.
+    let request = crate::recipe::read_img2img(&spec.values.0)
+        .unwrap()
+        .unwrap();
+    assert!(request.edit);
+    assert_eq!(request.mask(), None);
+    let keep = spec.keep_untouched.as_ref().unwrap();
+    assert!(keep.on);
+    assert_eq!(keep, &KeepUntouchedParams::default());
+    assert!(!spec.values.0.contains_key("keepUntouched"));
+
+    // A dropped-in picture edits too, with no Gallery id; the thread's setting rides along.
+    thread.settings.keep_untouched = false;
+    let step = thread
+        .plan(
+            &host,
+            "edit_image",
+            &[("image", "img_1"), ("instruction", "make it night")],
+        )
+        .unwrap();
+    let spec = generate_spec(&step);
+    assert_eq!(
+        spec.values.0["img2img"]["path"],
+        "C:/lib/chat/t1/inputs/drop.png"
+    );
+    assert_eq!(spec.values.0["img2img"]["sourceId"], Value::Null);
+    assert!(!spec.keep_untouched.as_ref().unwrap().on);
+}
+
+#[test]
+fn edit_image_switches_to_a_blueprint_that_can_edit() {
+    let host = FakeHost::default();
+    let thread = Thread::on(Some("z-image-turbo"));
+    let step = thread
+        .plan(
+            &host,
+            "edit_image",
+            &[("image", "img_2"), ("instruction", "add a hat")],
+        )
+        .unwrap();
+    assert_eq!(generate_spec(&step).blueprint_id, "flux2-klein-4b");
+}
+
+#[test]
+fn with_no_edit_blueprint_edit_image_gives_the_plain_message() {
+    let host = FakeHost {
+        blueprints: vec![licensed("z-image-turbo", "z-image", CommercialUse::Yes)],
+        ..FakeHost::default()
+    };
+    let thread = Thread::on(Some("z-image-turbo"));
+    let msg = message(
+        thread
+            .plan(
+                &host,
+                "edit_image",
+                &[("image", "img_2"), ("instruction", "add a hat")],
+            )
+            .unwrap(),
+    );
+    assert_eq!(
+        msg,
+        "No installed Blueprint can edit pictures. Install one that can, such as Flux.2 [klein] 4B."
+    );
+}
+
+#[test]
+fn a_stricter_licence_asks_first() {
+    let host = FakeHost {
+        blueprints: vec![
+            licensed("z-image-turbo", "z-image", CommercialUse::Yes),
+            licensed("flux3-image-klein", "flux3", CommercialUse::RevenueCap),
+        ],
+        ..FakeHost::default()
+    };
+    let thread = Thread::on(Some("z-image-turbo"));
+    let step = thread
+        .plan(
+            &host,
+            "edit_image",
+            &[("image", "img_2"), ("instruction", "add a hat")],
+        )
+        .unwrap();
+    assert_eq!(
+        step,
+        ToolStep::Result(ToolResult::NeedsConfirmation {
+            from: "z-image-turbo".into(),
+            to: "flux3-image-klein".into(),
+            from_terms: Terms::Licensed(CommercialUse::Yes),
+            to_terms: Terms::Licensed(CommercialUse::RevenueCap),
+        })
+    );
+    // Nothing is queued while the user is asked.
+    assert!(matches!(queue(step, &host), Queued::Result(_)));
+    assert!(host.queued.borrow().is_empty());
+}
+
+#[test]
+fn inpaint_queues_select_mask_then_follows_up_with_the_inpaint() {
+    let host = FakeHost::default();
+    let thread = Thread::on(Some("z-image-turbo"));
+    let step = thread
+        .plan(
+            &host,
+            "inpaint",
+            &[
+                ("image", "img_2"),
+                ("area", "the sky"),
+                ("prompt", "a stormy sunset sky"),
+            ],
+        )
+        .unwrap();
+    let after = InpaintAfterMask {
+        blueprint_id: "z-image-turbo".into(),
+        prompt: "a stormy sunset sky".into(),
+        path: "C:/lib/gallery/fox.png".into(),
+        source_id: Some("g-1".into()),
+        denoise: 1.0,
+    };
+    assert_eq!(
+        step,
+        ToolStep::QueueThen {
+            first: JobSpec::SelectMask {
+                image_path: "C:/lib/gallery/fox.png".into(),
+                area: "the sky".into(),
+            },
+            then: FollowUp::InpaintAfterMask(after.clone()),
+        }
+    );
+
+    // Only the Select by name job is queued now.
+    match queue(step, &host) {
+        Queued::JobThen { job_id, then } => {
+            assert_eq!(job_id, "job-1-0");
+            assert_eq!(then, FollowUp::InpaintAfterMask(after.clone()));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(host.queued.borrow().len(), 1);
+
+    // The follow-up, once the mask exists: a full-strength inpaint around the mask.
+    let JobSpec::Generate(spec) = after.job_spec("C:/lib/prompt-tools/mask.png") else {
+        panic!("a Generate job");
+    };
+    assert_eq!(spec.blueprint_id, "z-image-turbo");
+    assert_eq!(spec.keep_untouched, None);
+    assert_eq!(spec.values.0["prompt"], "a stormy sunset sky");
+    let request = crate::recipe::read_img2img(&spec.values.0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(request.mask(), Some("C:/lib/prompt-tools/mask.png"));
+    assert_eq!(request.denoise, Some(1.0));
+    assert_eq!(request.source_id.as_deref(), Some("g-1"));
+    assert_eq!(spec.values.0["img2img"]["inpaintArea"], "mask");
+    assert!(!request.edit);
+}
+
+#[test]
+fn inpaint_takes_a_lower_strength_and_works_on_dropped_pictures() {
+    let host = FakeHost::default();
+    let thread = Thread::on(Some("z-image-turbo"));
+    let step = thread
+        .plan(
+            &host,
+            "inpaint",
+            &[
+                ("image", "img_1"),
+                ("area", "the hat"),
+                ("prompt", "a slightly darker hat"),
+                ("strength", "0.6"),
+            ],
+        )
+        .unwrap();
+    match step {
+        ToolStep::QueueThen {
+            first: JobSpec::SelectMask { image_path, .. },
+            then: FollowUp::InpaintAfterMask(after),
+        } => {
+            assert_eq!(image_path, "C:/lib/chat/t1/inputs/drop.png");
+            assert_eq!(after.source_id, None);
+            assert_eq!(after.denoise, 0.6);
+        }
+        other => panic!("{other:?}"),
+    }
+    let err = thread
+        .plan(
+            &host,
+            "inpaint",
+            &[
+                ("image", "img_1"),
+                ("area", "the hat"),
+                ("prompt", "a hat"),
+                ("strength", "a bit"),
+            ],
+        )
+        .unwrap_err();
+    assert_eq!(
+        err,
+        "strength must be a number from 0.05 to 1, not \"a bit\"."
+    );
+}
+
+#[test]
+fn without_wevisone_vl_inpaint_and_remove_background_say_what_to_install() {
+    let host = FakeHost {
+        segmentation_ready: false,
+        ..FakeHost::default()
+    };
+    let thread = Thread::on(Some("z-image-turbo"));
+    let name = crate::control_models::segmentation_entry().name;
+    let msg = message(
+        thread
+            .plan(
+                &host,
+                "inpaint",
+                &[("image", "img_2"), ("area", "sky"), ("prompt", "storm")],
+            )
+            .unwrap(),
+    );
+    assert_eq!(
+        msg,
+        format!(
+            "Selecting an area needs {name}. Install it from the Models library, then ask again."
+        )
+    );
+    let msg = message(
+        thread
+            .plan(&host, "remove_background", &[("image", "img_2")])
+            .unwrap(),
+    );
+    assert_eq!(
+        msg,
+        format!(
+            "Removing the background needs {name}. Install it from the Models library, then ask again."
+        )
+    );
+}
+
+#[test]
+fn remove_background_queues_a_gallery_picture() {
+    let host = FakeHost::default();
+    let thread = Thread::on(Some("z-image-turbo"));
+    let step = thread
+        .plan(&host, "remove_background", &[("image", "img_2")])
+        .unwrap();
+    assert_eq!(
+        step,
+        ToolStep::Queue(vec![JobSpec::RemoveBackground {
+            source_id: "g-1".into()
+        }])
+    );
+}
+
+#[test]
+fn an_uploaded_picture_is_refused_by_remove_background_and_upscale() {
+    let host = FakeHost::default();
+    let thread = Thread::on(Some("z-image-turbo"));
+    for (tool, args) in [
+        ("remove_background", vec![("image", "img_1")]),
+        ("upscale", vec![("image", "img_1"), ("refine", "true")]),
+    ] {
+        let msg = message(thread.plan(&host, tool, &args).unwrap());
+        assert_eq!(
+            msg, "This works on pictures in your Gallery. Edit or generate from it first.",
+            "{tool}"
+        );
+    }
+}
+
+#[test]
+fn upscale_queues_the_chosen_upscaler_and_refine() {
+    let host = FakeHost {
+        upscalers: vec![
+            upscaler("seedvr2-3b", UpscaleKind::Seedvr2, true),
+            upscaler(DEFAULT_UPSCALE_ID, UpscaleKind::Sr, true),
+        ],
+        ..FakeHost::default()
+    };
+    let thread = Thread::on(Some("z-image-turbo"));
+    let step = thread
+        .plan(&host, "upscale", &[("image", "img_2"), ("refine", "true")])
+        .unwrap();
+    assert_eq!(
+        step,
+        ToolStep::Queue(vec![JobSpec::Upscale {
+            source_id: "g-1".into(),
+            request: UpscaleRequest {
+                model_id: DEFAULT_UPSCALE_ID.into(),
+                usdu: true,
+                ..UpscaleRequest::default()
+            },
+        }])
+    );
+    let step = thread
+        .plan(&host, "upscale", &[("image", "img_2")])
+        .unwrap();
+    match step {
+        ToolStep::Queue(specs) => match specs.as_slice() {
+            [JobSpec::Upscale { request, .. }] => assert!(!request.usdu),
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_missing_upscaler_gives_the_plain_message() {
+    let none = FakeHost {
+        upscalers: vec![upscaler(DEFAULT_UPSCALE_ID, UpscaleKind::Sr, false)],
+        ..FakeHost::default()
+    };
+    let thread = Thread::on(Some("z-image-turbo"));
+    let msg = message(
+        thread
+            .plan(&none, "upscale", &[("image", "img_2")])
+            .unwrap(),
+    );
+    assert!(msg.starts_with("No upscaler is installed."), "{msg}");
+
+    let only_seedvr2 = FakeHost {
+        upscalers: vec![upscaler("seedvr2-3b", UpscaleKind::Seedvr2, true)],
+        ..FakeHost::default()
+    };
+    let msg = message(
+        thread
+            .plan(
+                &only_seedvr2,
+                "upscale",
+                &[("image", "img_2"), ("refine", "true")],
+            )
+            .unwrap(),
+    );
+    assert!(msg.starts_with("Refining needs a plain upscaler"), "{msg}");
+}
+
+#[test]
+fn an_unknown_handle_or_tool_is_a_retry_error() {
+    let host = FakeHost::default();
+    let thread = Thread::on(Some("z-image-turbo"));
+    assert_eq!(
+        thread
+            .plan(&host, "upscale", &[("image", "img_7")])
+            .unwrap_err(),
+        "There is no picture img_7. The pictures are img_1, img_2."
+    );
+    assert!(thread
+        .plan(&host, "outpaint", &[("image", "img_1")])
+        .unwrap_err()
+        .starts_with("There is no tool called \"outpaint\"."));
+}
+
+#[test]
+fn a_gallery_picture_that_is_gone_gives_a_plain_message() {
+    let host = FakeHost {
+        gallery: HashMap::new(),
+        ..FakeHost::default()
+    };
+    let thread = Thread::on(Some("flux2-klein-4b"));
+    let msg = message(
+        thread
+            .plan(
+                &host,
+                "edit_image",
+                &[("image", "img_2"), ("instruction", "add a hat")],
+            )
+            .unwrap(),
+    );
+    assert_eq!(msg, "That picture is no longer in your Gallery.");
+}
+
+#[test]
+fn a_prompt_refused_at_queue_time_comes_back_blocked() {
+    use crate::safety::image_check::IMAGE_BLOCKED;
+    use crate::safety::prompt_filter::PROMPT_REFUSED;
+
+    let thread = Thread::on(Some("z-image-turbo"));
+    for refusal in [PROMPT_REFUSED, IMAGE_BLOCKED] {
+        let host = FakeHost {
+            refuse: Some(refusal.into()),
+            ..FakeHost::default()
+        };
+        let step = thread
+            .plan(&host, "generate_image", &[("prompt", "a picture")])
+            .unwrap();
+        assert_eq!(
+            queue(step, &host),
+            Queued::Result(ToolResult::Blocked {
+                reason: refusal.into()
+            })
+        );
+    }
+
+    // Any other refusal is a plain message, even one that talks about safety.
+    let host = FakeHost {
+        refuse: Some("The safety check model is missing.".into()),
+        ..FakeHost::default()
+    };
+    let step = thread
+        .plan(&host, "generate_image", &[("prompt", "a picture")])
+        .unwrap();
+    assert_eq!(
+        queue(step, &host),
+        Queued::Result(ToolResult::Message(
+            "The safety check model is missing.".into()
+        ))
+    );
+}
+
+#[test]
+fn safety_blocks_are_spotted_by_the_constants_only() {
+    use crate::safety::image_check::IMAGE_BLOCKED;
+    use crate::safety::prompt_filter::PROMPT_REFUSED;
+
+    assert!(is_safety_block(PROMPT_REFUSED));
+    assert!(is_safety_block(IMAGE_BLOCKED));
+    assert!(!is_safety_block(&format!("{PROMPT_REFUSED} ")));
+    assert!(!is_safety_block("blocked by a safety check"));
+    assert!(!is_safety_block("This prompt can't be used"));
+    assert!(!is_safety_block(""));
+}

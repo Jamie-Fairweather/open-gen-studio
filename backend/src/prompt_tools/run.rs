@@ -240,6 +240,8 @@ fn prepare_comfy(
         JobStage::Start,
         "Freeing VRAM before tool run…",
     );
+    // Prompt Tools always frees before and after its run, so it never asks the record of
+    // what is loaded (`gpu_jobs::vram`); each free leaves that record unknown.
     let _ = generate::free_vram(port);
     Ok((model, port))
 }

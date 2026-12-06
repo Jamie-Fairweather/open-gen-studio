@@ -1,7 +1,7 @@
 //! One agent call: a conversation goes to ComfyUI, the reply comes back parsed.
 //!
 //! It only needs ComfyUI's port. Starting ComfyUI, staging the pictures and freeing graphics
-//! memory (`/free`, #404) are the caller's job.
+//! memory (`/free`) are the caller's job: the chat model job does them (`chat::job`).
 
 use super::conversation::Conversation;
 use super::graph::{build_chat_workflow, ChatGraph, ChatSampling};

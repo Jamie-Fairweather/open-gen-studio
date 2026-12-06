@@ -1,9 +1,13 @@
 //! The job runner: runs one GPU job for the worker (generate, upscale, Prompt Tools, Select
-//! by name or Remove background) and records how it ended. A panic is caught here and always ends the running job as failed, so it can't
-//! kill the worker or leave the job "running".
+//! by name, Remove background or a chat model call) and records how it ended. A panic is
+//! caught here and always ends the running job as failed, so it can't kill the worker or
+//! leave the job "running". A job a chat turn queued also reports its ending on the chat
+//! channel ([`crate::chat::events`]).
 
 use super::control::{emit_history_changed, installed_runtime, CANCELLED_BY_USER};
 use super::lane::CancelToken;
+use crate::chat::events::{self as chat_events, ChatJobEnding};
+use crate::chat::job::{run_chat_llm, ChatLlmParams, ChatReply};
 use crate::commands::AppState;
 use crate::db::JobKind;
 use crate::db::{Db, Job, JobStatus, Transition};
@@ -32,6 +36,9 @@ pub(super) enum JobOutput {
     Prompt(PromptToolsOutput),
     /// Select by name: the mask it made, or that nothing matched.
     Mask(SelectMaskOutcome),
+    /// A chat model call: the reply (its reasoning included), or why the answer can't be
+    /// used. Neither is saved with the job; both go to the chat channel.
+    Chat(ChatReply),
 }
 
 /// How a run ended, which decides the job's final status. The worker records it; Pause and
@@ -252,14 +259,26 @@ fn dispatch(app: &AppHandle, job: &Job, cancel: &CancelToken) -> Result<JobOutpu
             )
             .map(JobOutput::Images)
         }
-        // Nothing queues one yet: Chat mode's runner comes with the turn loop.
-        JobKind::Chat => Err("Chat jobs are not available yet".into()),
+        JobKind::Chat => {
+            let params = ChatLlmParams::parse(&job.params_json)?;
+            run_chat_llm(
+                app,
+                &state.db,
+                &state.processes,
+                cancel,
+                job,
+                &params,
+                &runtime,
+            )
+            .map(JobOutput::Chat)
+        }
     }
 }
 
 /// Record the ending and send the one final event for it: "done" (with the Prompt Tools
-/// result, or Select by name's mask), "error", "paused" or "cancelled". Pause and Cancel only sent "pausing" /
-/// "cancelling"; this is where the job really stopped.
+/// result, or Select by name's mask), "error", "paused" or "cancelled". Pause and Cancel only
+/// sent "pausing" / "cancelling"; this is where the job really stopped. A job a chat turn
+/// queued also tells the chat channel how it ended ([`chat_ending`]).
 fn finish(app: &AppHandle, job: &Job, ending: Ending<JobOutput>) {
     let state = app.state::<AppState>();
     // A partly saved batch still completes; its note says what is missing.
@@ -268,7 +287,10 @@ fn finish(app: &AppHandle, job: &Job, ending: Ending<JobOutput>) {
         _ => None,
     };
     let updated = match state.db.lock() {
-        Ok(db) => record_ending(&db, &job.id, &ending, note),
+        Ok(db) => match unusable_reply(&ending) {
+            Some(failed) => record_ending(&db, &job.id, &failed, None),
+            None => record_ending(&db, &job.id, &ending, note),
+        },
         Err(e) => {
             log::warn!("job {}: {e}", job.id);
             None
@@ -277,6 +299,7 @@ fn finish(app: &AppHandle, job: &Job, ending: Ending<JobOutput>) {
     let Some(mut updated) = updated else {
         return;
     };
+    let chat = chat_ending(&ending);
     let progress = match ending {
         Ending::Completed(JobOutput::Images(output)) => {
             log::info!("job {} saved {} image(s)", job.id, output.items.len());
@@ -294,21 +317,68 @@ fn finish(app: &AppHandle, job: &Job, ending: Ending<JobOutput>) {
             mask_path: outcome.mask_path,
             ..JobProgress::new(job, JobStage::Done, outcome.message)
         },
+        Ending::Completed(JobOutput::Chat(Ok(_))) => chat_done(job),
+        Ending::Completed(JobOutput::Chat(Err(err))) => {
+            log::warn!("chat job {}: the answer can't be used: {err}", job.id);
+            JobProgress::new(job, JobStage::Error, err.to_string())
+        }
         Ending::Failed(err) => {
             log::error!("{} job {} failed: {err}", job.kind.as_str(), job.id);
             JobProgress::new(job, JobStage::Error, err)
         }
         Ending::Paused => {
             // Parked, not finished: History does not change.
-            let _ = JobUpdated::new(updated).emit(app);
+            let _ = JobUpdated::new(updated.clone()).emit(app);
             let _ = JobProgress::new(job, JobStage::Paused, "Paused").emit(app);
+            chat_events::job_ended(&updated, chat);
             return;
         }
         Ending::Cancelled => JobProgress::new(job, JobStage::Cancelled, "Cancelled"),
     };
     let _ = progress.emit(app);
-    let _ = JobUpdated::new(updated).emit(app);
+    let _ = JobUpdated::new(updated.clone()).emit(app);
     emit_history_changed(app);
+    chat_events::job_ended(&updated, chat);
+}
+
+/// The failed ending the job row records for a chat call whose answer can't be used (the
+/// reason is its error); `None` for every other ending, which is recorded as it is.
+fn unusable_reply(ending: &Ending<JobOutput>) -> Option<Ending<()>> {
+    match ending {
+        Ending::Completed(JobOutput::Chat(Err(err))) => Some(Ending::Failed(err.to_string())),
+        _ => None,
+    }
+}
+
+/// How the chat channel hears of `ending`. Only a job with a chat marker sends it
+/// ([`chat_events::job_ended`]).
+fn chat_ending(ending: &Ending<JobOutput>) -> ChatJobEnding {
+    match ending {
+        Ending::Completed(JobOutput::Chat(Ok(reply))) => ChatJobEnding::Reply(reply.clone()),
+        Ending::Completed(JobOutput::Chat(Err(err))) => ChatJobEnding::BadReply(err.clone()),
+        Ending::Completed(JobOutput::Images(output)) => ChatJobEnding::Completed {
+            mask_path: None,
+            message: output.message.clone(),
+        },
+        Ending::Completed(JobOutput::Mask(outcome)) => ChatJobEnding::Completed {
+            mask_path: outcome.mask_path.clone(),
+            message: outcome.message.clone(),
+        },
+        // Chat never queues Prompt Tools jobs.
+        Ending::Completed(JobOutput::Prompt(_)) => ChatJobEnding::Completed {
+            mask_path: None,
+            message: String::new(),
+        },
+        Ending::Failed(err) => ChatJobEnding::Failed(err.clone()),
+        Ending::Paused => ChatJobEnding::Paused,
+        Ending::Cancelled => ChatJobEnding::Cancelled,
+    }
+}
+
+/// The "done" event of a chat model call. The reply and its reasoning go to the chat channel
+/// only ([`chat_ending`]): the event and the job row carry neither.
+fn chat_done(job: &Job) -> JobProgress {
+    JobProgress::new(job, JobStage::Done, "Reply ready")
 }
 
 /// The "done" event of a Prompt Tools job: its prompt, its result, and the reasoning (the
@@ -499,6 +569,95 @@ mod tests {
         assert_eq!(done.message, "Enhanced prompt ready");
         assert_eq!(done.text.as_deref(), Some("A red fox in snow."));
         assert_eq!(done.reasoning.as_deref(), Some("The user wants a fox."));
+    }
+
+    /// A running chat model job in `t`.
+    fn running_chat_job(t: &crate::db::job_tests::TempDb) -> Job {
+        let params = r#"{"chat":{"threadId":"t1","messageId":"m1"},"model":"qwen3.5-9b",
+            "thinking":true,"maxLength":4096,"imagePaths":[],"conversation":{}}"#;
+        t.db.create_job(JobKind::Chat, params).unwrap();
+        t.db.start_next_job().unwrap().unwrap()
+    }
+
+    #[test]
+    fn a_chat_reply_and_its_reasoning_go_only_to_the_chat_channel() {
+        let reply = crate::chat::AgentReply {
+            text: "Making the coat red.".into(),
+            reasoning: Some("One edit will do.".into()),
+            call: None,
+            echo: "Making the coat red.".into(),
+            dropped_tail: false,
+        };
+        let t = temp_db();
+        let job = running_chat_job(&t);
+        let ending = Ending::Completed(JobOutput::Chat(Ok(reply.clone())));
+
+        assert!(unusable_reply(&ending).is_none());
+        let done = record_ending(&t.db, &job.id, &ending, None).unwrap();
+        assert_eq!(done.status, JobStatus::Completed);
+        assert_eq!(done.error, None);
+        assert!(!done.params_json.contains("One edit will do."));
+        assert!(!done.params_json.contains("Making the coat red."));
+
+        let event = chat_done(&job);
+        assert_eq!(event.stage, JobStage::Done);
+        assert_eq!((event.text, event.reasoning), (None, None));
+        assert!(event.result.is_none());
+        assert_eq!(event.chat.unwrap().message_id, "m1");
+
+        assert_eq!(chat_ending(&ending), ChatJobEnding::Reply(reply));
+    }
+
+    #[test]
+    fn an_answer_that_cant_be_used_fails_the_job_and_stays_typed_for_the_turn() {
+        let t = temp_db();
+        let job = running_chat_job(&t);
+        let ending = Ending::Completed(JobOutput::Chat(Err(crate::chat::ReplyError::OutOfRoom)));
+
+        let failed = unusable_reply(&ending).unwrap();
+        let row = record_ending(&t.db, &job.id, &failed, None).unwrap();
+        assert_eq!(row.status, JobStatus::Failed);
+        assert_eq!(
+            row.error.as_deref(),
+            Some("The reasoning used up the answer length.")
+        );
+        assert_eq!(
+            chat_ending(&ending),
+            ChatJobEnding::BadReply(crate::chat::ReplyError::OutOfRoom)
+        );
+    }
+
+    #[test]
+    fn every_ending_of_a_tool_job_reaches_the_chat_channel() {
+        let mask = Ending::Completed(JobOutput::Mask(SelectMaskOutcome {
+            mask_path: Some("C:/lib/prompt-tools/upload_m.png".into()),
+            message: "Selected".into(),
+        }));
+        assert_eq!(
+            chat_ending(&mask),
+            ChatJobEnding::Completed {
+                mask_path: Some("C:/lib/prompt-tools/upload_m.png".into()),
+                message: "Selected".into(),
+            }
+        );
+        let images = Ending::Completed(JobOutput::Images(GenerateOutput {
+            items: Vec::new(),
+            warning: None,
+            message: "Saved 1 image".into(),
+        }));
+        assert_eq!(
+            chat_ending(&images),
+            ChatJobEnding::Completed {
+                mask_path: None,
+                message: "Saved 1 image".into(),
+            }
+        );
+        assert_eq!(
+            chat_ending(&Ending::Failed("Comfy died".into())),
+            ChatJobEnding::Failed("Comfy died".into())
+        );
+        assert_eq!(chat_ending(&Ending::Paused), ChatJobEnding::Paused);
+        assert_eq!(chat_ending(&Ending::Cancelled), ChatJobEnding::Cancelled);
     }
 
     #[test]

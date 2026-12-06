@@ -14,7 +14,8 @@ const HISTORY_JOBS: &str = "status IN ('completed', 'failed', 'cancelled') AND k
 /// The paths in `jobs.params_json` (JSON pointers), stored relative to the library folder:
 /// an Upscale job's source image (`UpscaleImageParams::source_path`), an Image-to-Prompt
 /// job's images (the list `RunImageToPromptArgs::image_paths`, or the one `imagePath` of a
-/// job an older build queued), and a generate's Vary start image, its
+/// job an older build queued), a chat model job's pictures (`ChatLlmParams::image_paths`),
+/// and a generate's Vary start image, its
 /// inpaint mask, ControlNet control image and style reference picture
 /// (`GenerateParams::values`: `Img2ImgRequest::path` and `Img2ImgRequest::mask_path` under
 /// `recipe::IMG2IMG_KEY`, `ControlNetRequest::path` under `recipe::CONTROLNET_KEY`,
@@ -686,6 +687,74 @@ pub(crate) mod tests {
         assert_eq!(
             read.image_paths,
             vec![inside.to_string(), r"D:\Photos\b.png".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_chat_jobs_pictures_are_stored_relative_and_its_params_parse_back() {
+        let t = temp_db();
+        let input = t.dir.join("chat").join("t1").join("inputs").join("a.png");
+        let input = input.to_string_lossy();
+        let params = serde_json::json!({
+            "chat": { "threadId": "t1", "messageId": "m1" },
+            "model": "qwen3.5-4b",
+            "thinking": false,
+            "maxLength": 1024,
+            "imagePaths": [input, r"D:\Photos\b.png"],
+            "conversation": {
+                "system": "You make pictures.",
+                "tools": [{
+                    "name": "edit_image",
+                    "description": "Change a picture.",
+                    "parameters": r#"{"type":"object","properties":{"prompt":{}}}"#,
+                }],
+                "turns": [{ "role": "user", "content": [
+                    { "picture": { "handle": "img_1", "maxSide": 512 } },
+                    { "picture": { "handle": "img_2" } },
+                    { "text": "Blend them" },
+                ] }],
+            },
+        });
+        let job = t.db.create_job(JobKind::Chat, &params.to_string()).unwrap();
+        let raw: String =
+            t.db.conn
+                .query_row(
+                    "SELECT params_json FROM jobs WHERE id = ?1",
+                    [&job.id],
+                    |r| r.get(0),
+                )
+                .unwrap();
+        assert!(
+            raw.contains(r#""imagePaths":["chat/t1/inputs/a.png","#),
+            "{raw}"
+        );
+
+        // What the runner reads: the paths whole again, the rest as queued.
+        let read = crate::chat::job::ChatLlmParams::parse(
+            &t.db.get_job(&job.id).unwrap().unwrap().params_json,
+        )
+        .unwrap();
+        assert_eq!(
+            read.image_paths,
+            vec![input.to_string(), r"D:\Photos\b.png".to_string()]
+        );
+        assert_eq!(read.model, crate::prompt_tools::PromptToolsModelId::Qwen4B);
+        assert_eq!(read.chat.message_id, "m1");
+        assert_eq!(read.conversation.picture_handles(), ["img_1", "img_2"]);
+        let sizes: Vec<_> = read
+            .conversation
+            .pictures()
+            .iter()
+            .map(|p| p.max_side)
+            .collect();
+        assert_eq!(
+            sizes,
+            [Some(512), None],
+            "each picture keeps the size to send it at"
+        );
+        assert_eq!(
+            read.conversation.tools[0].parameters(),
+            r#"{"type":"object","properties":{"prompt":{}}}"#
         );
     }
 

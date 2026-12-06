@@ -1,19 +1,30 @@
 //! One conversation with the agent: our system text, the tools it may call, and the turns
 //! so far. [`super::render`] writes it as the text the model reads.
+//!
+//! A chat model job carries its conversation in `jobs.params_json`, so every type here is
+//! JSON too (camelCase, as job params are). A tool's argument schema is stored as its JSON
+//! text in a string, not as an object: the library rewrites job params through
+//! `serde_json::Value` (to store their paths relative), which sorts an object's keys, and the
+//! model must read the schema in the order it was written.
 
 use super::parse::AgentReply;
+use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::Value;
 
 /// A conversation to send to the model.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Conversation {
     /// Our part of the system turn only: the role, the rules and the picture handles. The
     /// renderer puts the tools block and the chat template's tool instructions before it.
+    #[serde(default)]
     pub(crate) system: String,
     /// The tools the model may call, in the order the tools block lists them.
+    #[serde(default)]
     pub(crate) tools: Vec<ToolSchema>,
     /// The turns after the system turn, oldest first.
+    #[serde(default)]
     pub(crate) turns: Vec<Turn>,
 }
 
@@ -47,8 +58,10 @@ impl Conversation {
     }
 }
 
-/// One turn after the system turn.
-#[derive(Debug, Clone)]
+/// One turn after the system turn. As JSON: `{"role": "user", "content": [parts]}`,
+/// `{"role": "assistant", "content": {answer}}` or `{"role": "toolResponse", "content": …}`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "role", content = "content", rename_all = "camelCase")]
 pub(crate) enum Turn {
     /// What the user wrote, with their pictures where they put them.
     User(Vec<UserPart>),
@@ -60,8 +73,10 @@ pub(crate) enum Turn {
     ToolResponse(Value),
 }
 
-/// One part of a user turn, in order.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One part of a user turn, in order. As JSON: `{"text": "…"}` or
+/// `{"picture": {"handle": "img_1", "maxSide": 512}}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) enum UserPart {
     /// Text the user wrote.
     Text(String),
@@ -70,14 +85,17 @@ pub(crate) enum UserPart {
     Picture(PicturePart),
 }
 
-/// One picture in a user turn: which one, and how big to send it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One picture in a user turn: which one, and how big to send it. As JSON, `maxSide` is
+/// left out when the picture is sent as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct PicturePart {
     /// The picture's handle (`img_1`, …).
     pub(crate) handle: String,
     /// The longest side, in pixels, to scale the picture down to before it is sent (never
     /// up). `None` sends it as it is. [`super::context`] sets it to keep the conversation
     /// within the token budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) max_side: Option<u32>,
 }
 
@@ -92,18 +110,23 @@ impl From<&str> for PicturePart {
 }
 
 /// One answer from the model.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct AssistantTurn {
     /// The reply text, without the tool call.
+    #[serde(default)]
     pub(crate) text: String,
     /// The model's reasoning, when it thought first.
+    #[serde(default)]
     pub(crate) reasoning: Option<String>,
     /// The tool the model called, if any.
+    #[serde(default)]
     pub(crate) call: Option<ToolCall>,
     /// The answer exactly as the model wrote it, up to and including its first
     /// `</tool_call>` ([`AgentReply::echo`]). The renderer writes this back, so the model
     /// sees its own words. When it is empty, the renderer writes `text` and `call` in the
     /// chat template's format instead.
+    #[serde(default)]
     pub(crate) echo: String,
 }
 
@@ -118,8 +141,9 @@ impl From<AgentReply> for AssistantTurn {
     }
 }
 
-/// A tool call the model made: `<function=NAME>` with its `<parameter=KEY>` values.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A tool call the model made: `<function=NAME>` with its `<parameter=KEY>` values. As
+/// JSON its arguments are `[[key, value], …]`, so their order survives.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ToolCall {
     /// The tool's name.
     pub(crate) name: String,
@@ -149,14 +173,38 @@ impl ToolCall {
 }
 
 /// A tool the model may call, as the tools block lists it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct ToolSchema {
     /// The tool's name, as the model writes it in `<function=NAME>`.
     pub(crate) name: String,
     /// What the tool does, in a sentence the model reads.
     pub(crate) description: String,
-    /// The JSON Schema of its arguments, kept as written, so its keys keep their order.
+    /// The JSON Schema of its arguments, kept as written, so its keys keep their order. As
+    /// JSON it is that text in a string (see the module docs).
+    #[serde(with = "schema_text")]
     parameters: Box<RawValue>,
+}
+
+/// A [`ToolSchema`]'s argument schema as a JSON string holding the schema's text. Reading it
+/// back refuses text that is not JSON, as [`ToolSchema::new`] does.
+mod schema_text {
+    use serde::{de::Error, Deserialize, Deserializer, Serializer};
+    use serde_json::value::RawValue;
+
+    /// Write the schema's text as a string.
+    pub(super) fn serialize<S: Serializer>(
+        schema: &RawValue,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(schema.get())
+    }
+
+    /// Read the schema's text back from a string.
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Box<RawValue>, D::Error> {
+        RawValue::from_string(String::deserialize(deserializer)?).map_err(D::Error::custom)
+    }
 }
 
 impl ToolSchema {
@@ -216,6 +264,69 @@ mod tests {
         assert!(ToolSchema::new("t", "d", "{\"type\": ").is_err());
         let tool = ToolSchema::new("t", "d", r#"{"type":"object"}"#).unwrap();
         assert_eq!(tool.parameters(), r#"{"type":"object"}"#);
+    }
+
+    #[test]
+    fn a_conversation_survives_job_params_with_its_schema_order() {
+        let conversation = Conversation {
+            system: "You make pictures.".into(),
+            tools: vec![ToolSchema::new(
+                "edit_image",
+                "Change a picture.",
+                r#"{"type":"object","properties":{"prompt":{},"image":{}},"required":["image"]}"#,
+            )
+            .unwrap()],
+            turns: vec![
+                Turn::User(vec![
+                    UserPart::Picture(PicturePart {
+                        handle: "img_1".into(),
+                        max_side: Some(512),
+                    }),
+                    UserPart::Text("Make it {red}".into()),
+                ]),
+                Turn::Assistant(AssistantTurn {
+                    text: "Making it red.".into(),
+                    reasoning: Some("One edit.".into()),
+                    call: Some(ToolCall {
+                        name: "edit_image".into(),
+                        arguments: vec![
+                            ("prompt".into(), "red".into()),
+                            ("image".into(), "img_1".into()),
+                        ],
+                    }),
+                    echo: String::new(),
+                }),
+                Turn::ToolResponse(serde_json::json!({ "ok": true, "image": "img_2" })),
+            ],
+        };
+        // The library reads and writes job params through `Value`, which sorts object keys.
+        let stored = serde_json::to_value(&conversation).unwrap().to_string();
+        assert!(stored.contains(r#""role":"user""#), "{stored}");
+        let back: Conversation = serde_json::from_str(&stored).unwrap();
+
+        assert_eq!(back.system, conversation.system);
+        assert_eq!(back.tools[0].name, "edit_image");
+        assert_eq!(
+            back.tools[0].parameters(),
+            conversation.tools[0].parameters(),
+            "the schema keeps the order it was written in"
+        );
+        assert_eq!(
+            super::super::render::render(&back, true),
+            super::super::render::render(&conversation, true),
+            "the model reads exactly the same text"
+        );
+        assert_eq!(
+            back.pictures(),
+            conversation.pictures(),
+            "with the size to send it at"
+        );
+    }
+
+    #[test]
+    fn a_stored_schema_that_is_not_json_is_refused() {
+        let bad = r#"{"name":"t","description":"d","parameters":"{\"type\": "}"#;
+        assert!(serde_json::from_str::<ToolSchema>(bad).is_err());
     }
 
     #[test]

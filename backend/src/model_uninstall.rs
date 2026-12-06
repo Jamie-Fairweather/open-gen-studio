@@ -136,9 +136,12 @@ impl Target<'_> {
             Target::Blueprint(_) | Target::Lora { .. } => self.generate_uses(job),
             Target::Upscale(id) => job_upscale_model(job).is_some_and(|model| model == *id),
             Target::ControlModel(id) => job_control_models(job).contains(id),
+            // A chat reply runs on a Prompt Tools model too.
             Target::PromptTools(model) => {
-                job.kind == gpu_jobs::JobKind::PromptTools
-                    && job_prompt_tools_model(job).is_none_or(|m| m == *model)
+                matches!(
+                    job.kind,
+                    gpu_jobs::JobKind::PromptTools | gpu_jobs::JobKind::Chat
+                ) && job_prompt_tools_model(job).is_none_or(|m| m == *model)
             }
             // Nothing runs the old model any more.
             Target::LegacyPromptTools => false,
@@ -172,11 +175,15 @@ impl Target<'_> {
     }
 }
 
-/// The Prompt Tools model the GPU job `job` runs, from its params' `model`. `None` for
-/// another kind of job, or a Prompt Tools job queued before runs named their model (which
-/// could run either, so both count as used).
+/// The Prompt Tools model the GPU job `job` runs, from its params' `model`: a Prompt Tools
+/// run's, or the chat model a chat reply runs on (`ChatLlmParams::model`). `None` for another
+/// kind of job, or a job whose params don't name one, such as a Prompt Tools job queued
+/// before runs named their model (which could run either, so both count as used).
 pub(crate) fn job_prompt_tools_model(job: &Job) -> Option<PromptToolsModelId> {
-    if job.kind != gpu_jobs::JobKind::PromptTools {
+    if !matches!(
+        job.kind,
+        gpu_jobs::JobKind::PromptTools | gpu_jobs::JobKind::Chat
+    ) {
         return None;
     }
     let params = serde_json::from_str::<Value>(&job.params_json).ok()?;
@@ -1366,6 +1373,52 @@ mod tests {
             PromptTools,
             r#"{"upscale":{"modelId":"4x-ultrasharp"}}"#
         )));
+    }
+
+    #[test]
+    fn the_chat_model_stays_while_a_chat_job_waits_runs_or_is_paused() {
+        use crate::db::{JobKind, JobStatus};
+        let t = crate::db::job_tests::temp_db();
+        let chat = |model: &str| {
+            serde_json::json!({
+                "chat": { "threadId": "t1", "messageId": "m1" },
+                "model": model,
+                "thinking": true,
+                "maxLength": 4096,
+                "imagePaths": [],
+                "conversation": { "system": "", "tools": [], "turns": [] },
+            })
+            .to_string()
+        };
+        let nine = Target::PromptTools(PromptToolsModelId::Qwen9B);
+        let four = Target::PromptTools(PromptToolsModelId::Qwen4B);
+        let uses = |target: Target<'_>| {
+            t.db.list_active_jobs()
+                .unwrap()
+                .iter()
+                .filter(|job| target.used_by(job))
+                .count()
+        };
+
+        let first = t.db.create_job(JobKind::Chat, &chat("qwen3.5-9b")).unwrap();
+        assert_eq!(uses(nine), 1, "a waiting chat job holds its model");
+        assert_eq!(uses(four), 0, "but not the other one");
+
+        // Running, then paused: still in the queue, still holding it.
+        assert_eq!(t.db.start_next_job().unwrap().unwrap().id, first.id);
+        assert_eq!(uses(nine), 1);
+        t.db.transition_job(&first.id, JobStatus::Paused, None)
+            .unwrap();
+        assert_eq!(uses(nine), 1);
+
+        // Finished, it lets go.
+        t.db.transition_job(&first.id, JobStatus::Cancelled, None)
+            .unwrap();
+        assert_eq!(uses(nine), 0);
+
+        // A chat job whose params can't be read could run either model.
+        t.db.create_job(JobKind::Chat, "{}").unwrap();
+        assert_eq!((uses(nine), uses(four)), (1, 1));
     }
 
     #[test]

@@ -5,7 +5,8 @@
 //! `JobStatus::can_transition`), then wake the single worker. The worker takes the next queued
 //! row by `queue_order`, runs it through the runner (with a crash guard) and records how it
 //! ended the same way. The only state kept in memory is the running job's [`CancelToken`] and
-//! the lane holds.
+//! the lane holds, plus the record of which kind of model is on the graphics card
+//! ([`vram`]).
 //!
 //! Pause and Cancel of the running job only ask it to stop. It keeps the lane until its run
 //! returns, and only then does the worker record `paused` / `cancelled` (or `completed`, for
@@ -16,6 +17,7 @@ mod lane;
 mod queue;
 mod runner;
 mod summary;
+pub(crate) mod vram;
 mod worker;
 
 pub use crate::db::JobKind;

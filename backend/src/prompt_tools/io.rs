@@ -121,8 +121,8 @@ impl Drop for StagedInput {
     }
 }
 
-/// Copy each of `image_paths` into ComfyUI's input folder for one Image to Prompt run, in
-/// order, each shrunk when too large ([`prompt_input_max_edge`]). All or nothing: when one
+/// Copy each of `image_paths` into ComfyUI's input folder for one Image to Prompt run (or one
+/// chat model call), in order, each shrunk when too large ([`prompt_input_max_edge`]). All or nothing: when one
 /// image fails its checks, the copies already made are deleted and the error names it.
 ///
 /// # Errors

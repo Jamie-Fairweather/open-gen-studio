@@ -255,6 +255,8 @@ fn start_serialized<R>(
     crate::relocating::ensure_not_relocating()?;
     // Read before the spawn: a node that lands while ComfyUI imports still counts as new.
     let nodes_seen = NODE_CHANGES.load(Ordering::SeqCst);
+    // A new process starts with an empty card, whatever the last one had loaded.
+    crate::gpu_jobs::vram::forget();
     spawn(prepared, &mut guard)?;
     guard.nodes_seen = nodes_seen;
     guard.start_token = guard.start_token.wrapping_add(1);
@@ -945,6 +947,33 @@ mod tests {
         let stops_seen = stop_count(&processes).unwrap();
         start_serialized(&processes, stops_seen, || Ok(()), spawn).unwrap();
         assert!(!needs_reload(&processes).unwrap());
+        stop(&processes).unwrap();
+    }
+
+    #[test]
+    fn a_new_comfyui_forgets_what_the_card_held() {
+        use crate::gpu_jobs::vram::{self, Loaded, ModelKind};
+        let _serial = vram::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        vram::global().make_room(ModelKind::Chat, || Ok(()));
+
+        let processes = Mutex::new(ProcessState::default());
+        start_serialized(
+            &processes,
+            0,
+            || Ok(()),
+            |(), guard| {
+                guard.child = Some(long_running_child());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            vram::global().loaded(),
+            Loaded::Unknown,
+            "a start or restart means the next job frees first"
+        );
         stop(&processes).unwrap();
     }
 

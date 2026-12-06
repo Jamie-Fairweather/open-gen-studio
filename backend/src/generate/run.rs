@@ -15,6 +15,7 @@ use crate::generate::img2img::{
 use crate::generate::style_reference::{check_style_image, stage_style_image};
 use crate::generate::types::ComfyImageRef;
 use crate::generate::wait::{connect_comfy_ws, wait_for_outputs};
+use crate::gpu_jobs::vram::{self, ModelKind};
 use crate::gpu_jobs::CancelToken;
 use crate::ipc::{
     CustomNodesUpdated, GalleryAdded, GalleryMetadata, GenerateParams, JobProgress, JobStage,
@@ -386,6 +387,7 @@ fn generate_record(
 }
 
 /// Install the custom nodes `workflow` needs, start ComfyUI (or restart it to load them),
+/// free the card when the chat model (or something unknown) is on it ([`vram::make_room`]),
 /// submit the graph and wait for its images. On any failure the prompt is taken off ComfyUI,
 /// so it never keeps the GPU.
 pub(super) fn run_workflow(run: &JobRun, workflow: &Value) -> Result<ComfyRun, String> {
@@ -419,6 +421,12 @@ pub(super) fn run_workflow(run: &JobRun, workflow: &Value) -> Result<ComfyRun, S
     if cancel.stop_requested() {
         return Err("cancelled".into());
     }
+    // Generate, upscale and segment runs load an image model: the chat model goes first, one
+    // model kind on the card at a time.
+    if vram::needs_free(vram::global().loaded(), ModelKind::Image) {
+        let _ = JobProgress::new(job, JobStage::Start, vram::LOADING_MODELS).emit(app);
+    }
+    vram::make_room(port, ModelKind::Image);
     check_nodes_loaded(port, workflow)?;
 
     let client_id = Uuid::new_v4().to_string();

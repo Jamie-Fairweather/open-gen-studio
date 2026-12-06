@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type {
+  ChatMessageUpdated,
   ChatThreadUpdated,
   JobKind,
   JobProgress,
@@ -11,6 +12,7 @@ const cbs = vi.hoisted(() => ({
   progress: null as ((p: JobProgress) => void) | null,
   updated: null as ((job: JobUpdated) => void) | null,
   thread: null as ((update: ChatThreadUpdated) => void) | null,
+  message: null as ((update: ChatMessageUpdated) => void) | null,
 }))
 
 vi.mock("@/lib/host", async () => {
@@ -27,6 +29,12 @@ vi.mock("@/lib/host", async () => {
     onChatThreadUpdated: vi.fn(
       async (fn: (update: ChatThreadUpdated) => void) => {
         cbs.thread = fn
+        return () => {}
+      }
+    ),
+    onChatMessageUpdated: vi.fn(
+      async (fn: (update: ChatMessageUpdated) => void) => {
+        cbs.message = fn
         return () => {}
       }
     ),
@@ -47,7 +55,7 @@ import { notifyHostError } from "@/lib/host-error"
 import { notify, notifyDismiss, notifyInfo, notifyProgress } from "@/lib/notify"
 import { createListenerScope } from "@/lib/host/listener-scope"
 import { createTestStudioStore } from "@/test/create-test-store"
-import { makeJob } from "@/test/fixtures"
+import { makeChatMessage, makeJob } from "@/test/fixtures"
 import { selectGenerateLane } from "@/components/studio/selectors/select-lane"
 import { registerChatListeners } from "./host-listeners-chat"
 import { registerJobListeners } from "./host-listeners-jobs"
@@ -161,6 +169,7 @@ beforeEach(() => {
   cbs.progress = null
   cbs.updated = null
   cbs.thread = null
+  cbs.message = null
 })
 
 describe("chat://thread-updated", () => {
@@ -177,6 +186,20 @@ describe("chat://thread-updated", () => {
       [{ threadId: "t1", deleted: false }],
       [{ threadId: "t2", deleted: true }],
     ])
+  })
+})
+
+describe("chat://message-updated", () => {
+  it("hands each update to the chat slice", async () => {
+    const store = createTestStudioStore()
+    const handleChatMessageUpdated = vi.fn()
+    store.setState({ handleChatMessageUpdated })
+    registerChatListeners(createListenerScope(), () => store.getState())
+    await vi.waitFor(() => expect(cbs.message).toBeTruthy())
+
+    const update = { threadId: "t1", message: makeChatMessage() }
+    cbs.message!(update)
+    expect(handleChatMessageUpdated.mock.calls).toEqual([[update]])
   })
 })
 

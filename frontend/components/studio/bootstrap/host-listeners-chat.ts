@@ -1,4 +1,5 @@
 import {
+  onChatMessageUpdated,
   onChatThreadUpdated,
   type JobProgress,
   type JobUpdated,
@@ -31,8 +32,9 @@ export function routeChatJobUpdate(getStore: GetStore, job: JobUpdated) {
 }
 
 /**
- * Bind `chat://thread-updated`: a thread was made, changed or deleted, so the thread rail
- * and the open thread read it again (or drop it).
+ * Bind `chat://thread-updated` (a thread was made, changed or deleted, so the thread rail
+ * and the open thread read it again, or drop it) and `chat://message-updated` (a running
+ * turn wrote its message, so the open thread shows it).
  */
 export function registerChatListeners(
   handles: HostListenerHandles,
@@ -40,5 +42,10 @@ export function registerChatListeners(
 ) {
   handles.add(
     onChatThreadUpdated((update) => getStore().handleChatThreadUpdated(update))
+  )
+  handles.add(
+    onChatMessageUpdated((update) =>
+      getStore().handleChatMessageUpdated(update)
+    )
   )
 }

@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { ChatThread, ChatThreadView, JobProgress } from "@/lib/host"
+import type {
+  ChatSendRequest,
+  ChatThread,
+  ChatThreadView,
+  JobProgress,
+} from "@/lib/host"
 
 const host = await vi.hoisted(async () => {
   const { makeChatThread, makeChatThreadView } = await import("@/test/fixtures")
@@ -21,6 +26,14 @@ const host = await vi.hoisted(async () => {
         )
     ),
     deleteChatThread: vi.fn(async (_id: string) => {}),
+    sendChatMessage: vi.fn(async (req: ChatSendRequest) => ({
+      threadId: req.threadId ?? "new",
+      userMessageId: "u1",
+      messageId: "m1",
+    })),
+    stopChatTurn: vi.fn(async (_threadId: string) => {}),
+    getChatThinking: vi.fn(async () => true),
+    setChatThinking: vi.fn(async (_on: boolean) => {}),
   }
 })
 
@@ -36,7 +49,14 @@ vi.mock("@/lib/host-error", async () => {
 
 import { notifyHostError } from "@/lib/host-error"
 import { createTestStudioStore } from "@/test/create-test-store"
-import { makeBlueprint, makeChatThread, makeJob } from "@/test/fixtures"
+import {
+  makeBlueprint,
+  makeChatMessage,
+  makeChatMessageView,
+  makeChatThread,
+  makeChatThreadView,
+  makeJob,
+} from "@/test/fixtures"
 
 /** A promise and the functions that settle it, to hold a host answer back. */
 function deferred<T>() {
@@ -250,7 +270,13 @@ describe("chat slice: job events", () => {
       step: 3,
       max: 8,
       previewPath: "C:/tmp/p.png",
+      previewRev: 1,
     })
+    // Each new frame (written to the same file) gets a new revision.
+    handleChatJobProgress(
+      progress({ stage: "preview", previewPath: "C:/tmp/p.png" })
+    )
+    expect(store.getState().chatJobs.j1?.previewRev).toBe(2)
   })
 
   it("tracks status from updates and drops the job once it ends", () => {
@@ -280,5 +306,129 @@ describe("chat slice: job events", () => {
     expect(store.getState().chatJobs).toBe(before)
     handleChatJobUpdate(makeJob({ id: "j2", kind: "chat", status: "failed" }))
     expect(store.getState().chatJobs).toEqual({})
+  })
+})
+
+describe("chat slice: send and stop", () => {
+  it("sends in the open thread and reads it again", async () => {
+    const store = createTestStudioStore()
+    await store.getState().openChatThread("t1")
+    vi.clearAllMocks()
+    const images = [{ kind: "gallery" as const, id: "g1" }]
+    const sent = await store
+      .getState()
+      .submitChatMessage({ text: "a fox", images })
+    expect(sent).toBe(true)
+    expect(host.sendChatMessage).toHaveBeenCalledWith({
+      threadId: "t1",
+      text: "a fox",
+      images,
+    })
+    expect(host.getChatThread).toHaveBeenCalledWith("t1")
+  })
+
+  it("starts and opens a new thread when none is open", async () => {
+    const store = createTestStudioStore()
+    await store.getState().loadChatThreads()
+    vi.clearAllMocks()
+    await store.getState().submitChatMessage({ text: "a fox", images: [] })
+    expect(host.sendChatMessage).toHaveBeenCalledWith({
+      threadId: null,
+      text: "a fox",
+      images: [],
+    })
+    expect(store.getState().activeChatThreadId).toBe("new")
+    expect(host.getChatThread).toHaveBeenCalledWith("new")
+    // The loaded list picks the new thread up.
+    expect(host.listChatThreads).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps the draft when the host refuses, and says so", async () => {
+    host.sendChatMessage.mockRejectedValueOnce(new Error("busy"))
+    const store = createTestStudioStore()
+    await store.getState().openChatThread("t1")
+    expect(
+      await store.getState().submitChatMessage({ text: "a fox", images: [] })
+    ).toBe(false)
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Couldn't send the message"
+    )
+  })
+
+  it("stops the open thread's turn", async () => {
+    const store = createTestStudioStore()
+    await store.getState().stopChat()
+    // No thread open: nothing to stop.
+    expect(host.stopChatTurn).not.toHaveBeenCalled()
+    await store.getState().openChatThread("t1")
+    await store.getState().stopChat()
+    expect(host.stopChatTurn).toHaveBeenCalledWith("t1")
+
+    host.stopChatTurn.mockRejectedValueOnce(new Error("gone"))
+    await store.getState().stopChat()
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Couldn't stop the chat"
+    )
+  })
+})
+
+describe("chat slice: thinking switch", () => {
+  it("reads the switch from the host and writes changes back", async () => {
+    host.getChatThinking.mockResolvedValueOnce(false)
+    const store = createTestStudioStore()
+    expect(store.getState().chatThinking).toBeNull()
+    await store.getState().loadChatThinking()
+    expect(store.getState().chatThinking).toBe(false)
+    await store.getState().changeChatThinking(true)
+    expect(host.setChatThinking).toHaveBeenCalledWith(true)
+    expect(store.getState().chatThinking).toBe(true)
+  })
+
+  it("moves the switch back when the host refuses", async () => {
+    host.setChatThinking.mockRejectedValueOnce(new Error("db locked"))
+    const store = createTestStudioStore()
+    await store.getState().loadChatThinking()
+    await store.getState().changeChatThinking(false)
+    expect(store.getState().chatThinking).toBe(true)
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Couldn't change Thinking"
+    )
+  })
+})
+
+describe("chat slice: chat://message-updated", () => {
+  it("shows the open thread's message at once, then reads the thread again", async () => {
+    const thread = makeChatThread({ id: "t1" })
+    const running = makeChatMessageView({ id: "m1", status: "running" })
+    host.getChatThread.mockResolvedValueOnce(
+      makeChatThreadView(thread, [running])
+    )
+    const store = createTestStudioStore()
+    await store.getState().openChatThread("t1")
+    const slow = deferred<ChatThreadView>()
+    host.getChatThread.mockImplementationOnce(() => slow.promise)
+
+    const done = makeChatMessage({ id: "m1", status: "done", content: "Here." })
+    store.getState().handleChatMessageUpdated({ threadId: "t1", message: done })
+    expect(store.getState().chatThreadView?.messages[0]?.message).toEqual(done)
+    expect(host.getChatThread).toHaveBeenLastCalledWith("t1")
+    slow.resolve(makeChatThreadView(thread, [{ ...running, message: done }]))
+    await vi.waitFor(() =>
+      expect(store.getState().chatThreadView?.messages[0]?.message).toBe(done)
+    )
+  })
+
+  it("leaves other threads alone", async () => {
+    const store = createTestStudioStore()
+    await store.getState().openChatThread("t1")
+    vi.clearAllMocks()
+    store.getState().handleChatMessageUpdated({
+      threadId: "t2",
+      message: makeChatMessage({ threadId: "t2" }),
+    })
+    expect(host.getChatThread).not.toHaveBeenCalled()
   })
 })

@@ -72,7 +72,8 @@ pub(crate) const MODEL_CALLS_MAX: u32 = 3;
 /// it promised ("…then add the umbrella in a separate edit"). Off: the reply sent with the
 /// call is the turn's answer, which saves a model swap (a few seconds) and one of the
 /// [`MODEL_CALLS_MAX`] calls. The system prompt (#400) tells the model to make every change
-/// in one call instead of promising a next one. Recorded in spec 4.4.
+/// in one call instead of promising a next one. The choice is still open: once it's made,
+/// record it in spec 4.4 and set this to match.
 pub(crate) const CONTINUE_AFTER_SUCCESS: bool = false;
 
 /// What the thread says when the model's second bad call in a turn ends it.

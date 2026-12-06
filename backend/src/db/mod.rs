@@ -1,3 +1,4 @@
+mod chat;
 mod data_path;
 mod downloads;
 mod gallery;

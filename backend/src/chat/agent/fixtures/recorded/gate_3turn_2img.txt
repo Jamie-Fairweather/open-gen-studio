@@ -1,0 +1,10 @@
+<tool_call>
+<function=edit_image>
+<parameter=image>
+img_2
+</parameter>
+<parameter=prompt>
+make the triangle purple
+</parameter>
+</function>
+</tool_call>

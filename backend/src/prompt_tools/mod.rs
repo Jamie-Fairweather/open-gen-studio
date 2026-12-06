@@ -14,7 +14,7 @@ mod types;
 mod uninstall;
 mod workflows;
 
-pub(crate) use ensure::download_files;
+pub(crate) use ensure::{check_tool_nodes_loaded, download_files};
 pub use ensure::{http_files, list_models, model_for_run, model_ready, set_active_model};
 pub use io::{discard_upload, paste_clipboard_image, save_temp_image, sweep as sweep_uploads};
 pub(crate) use io::{
@@ -26,6 +26,7 @@ pub(crate) use legacy::{legacy_files, legacy_node_dir, legacy_pack_files};
 pub use legacy::{uninstall_legacy, LEGACY_NAME, LEGACY_PROVIDER_ID};
 pub use models::PromptToolsModelId;
 pub use run::{run_image_to_prompt, run_prompt_enhance};
+pub(crate) use run::{strip_thinking, wait_for_text_or_cancel, TEXT_IDLE_TIMEOUT};
 pub use sections::typescript_sections_const;
 pub(crate) use types::check_image_count;
 pub use types::{
@@ -33,3 +34,8 @@ pub use types::{
     RunImageToPromptArgs, RunPromptEnhanceArgs, IMAGE_TO_PROMPT_MAX_IMAGES,
 };
 pub use uninstall::uninstall;
+// Chat's agent (`crate::chat::agent`) builds its raw-mode graph from the same parts.
+pub(crate) use workflows::{
+    loader_node, preview_any_node, random_seed, raw_text_generate_node, Sampling, ANSWER_SLOT,
+    REASONING_SLOT,
+};

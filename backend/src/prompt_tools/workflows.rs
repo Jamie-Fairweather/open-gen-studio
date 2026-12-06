@@ -63,7 +63,7 @@ const SYSTEM_PROMPT_TEXT: &str = "PrimitiveStringMultiline";
 
 /// `TextGenerateV2`'s input for image `n` (1-based) of its `images` autogrow group:
 /// `images.image1` to `images.image50`.
-fn image_input(n: usize) -> String {
+pub(crate) fn image_input(n: usize) -> String {
     format!("images.image{n}")
 }
 
@@ -122,10 +122,10 @@ impl Sampling {
 }
 
 /// `TextGenerateV2`'s output slot with the answer.
-const ANSWER_SLOT: usize = 0;
+pub(crate) const ANSWER_SLOT: usize = 0;
 
 /// `TextGenerateV2`'s output slot with the reasoning.
-const REASONING_SLOT: usize = 1;
+pub(crate) const REASONING_SLOT: usize = 1;
 
 /// A tool's graph, and the `PreviewAny` nodes whose text is what the model wrote.
 #[derive(Debug, Clone)]
@@ -163,7 +163,7 @@ impl TextGraph {
 
 /// Comfy rejects graphs with no `OUTPUT_NODE`. `TextGenerateV2` returns STRINGs but is not
 /// an output node - every text graph ends in built-in PreviewAny nodes on its outputs.
-fn preview_any_node(source: (&str, usize)) -> Value {
+pub(crate) fn preview_any_node(source: (&str, usize)) -> Value {
     json!({
         "class_type": "PreviewAny",
         "inputs": {
@@ -173,7 +173,7 @@ fn preview_any_node(source: (&str, usize)) -> Value {
 }
 
 /// `CLIPLoader` for `model`'s file in `text_encoders`.
-fn loader_node(model: PromptToolsModelId) -> Value {
+pub(crate) fn loader_node(model: PromptToolsModelId) -> Value {
     json!({
         "class_type": "CLIPLoader",
         "inputs": {
@@ -216,6 +216,36 @@ fn text_generate_node(
     // The node ignores `system_prompt` without the default template.
     inputs.insert("use_default_template".into(), json!(true));
     inputs.insert("system_prompt".into(), json!([system, 0]));
+    json!({ "class_type": TEXT_GENERATE, "inputs": inputs })
+}
+
+/// `TextGenerateV2` in raw mode on the CLIP from node `"1"`: `prompt` is the whole chat text,
+/// already in Qwen3.5's format (it starts with `<|im_start|>`, so the tokenizer skips its own
+/// template), with the images from the nodes in `images` filling its `<|image_pad|>` markers
+/// in order (`images.image1`, `images.image2`, …), and at most `max_length` tokens.
+///
+/// Unlike [`text_generate_node`], `use_default_template` is false and there is no
+/// `system_prompt` (raw mode ignores it: the system turn is in `prompt`). `thinking` must
+/// match how `prompt` ends: an open `<think>` with thinking on, an empty block with it off.
+/// Chat's agent builds its graph with this (`crate::chat::agent::graph`).
+pub(crate) fn raw_text_generate_node(
+    prompt: &str,
+    images: &[String],
+    max_length: u32,
+    sampling: Sampling,
+) -> Value {
+    let mut inputs = Map::new();
+    inputs.insert("clip".into(), json!(["1", 0]));
+    inputs.insert("prompt".into(), json!(prompt));
+    for (i, node) in images.iter().enumerate() {
+        inputs.insert(image_input(i + 1), json!([node, 0]));
+    }
+    inputs.insert("max_length".into(), json!(max_length));
+    for (name, value) in sampling.inputs() {
+        inputs.insert(name.into(), value);
+    }
+    inputs.insert("thinking".into(), json!(sampling.thinking));
+    inputs.insert("use_default_template".into(), json!(false));
     json!({ "class_type": TEXT_GENERATE, "inputs": inputs })
 }
 

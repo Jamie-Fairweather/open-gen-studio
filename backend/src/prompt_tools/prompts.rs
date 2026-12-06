@@ -27,6 +27,13 @@ subject focus; keep depth order (foreground vs behind) and distinctive lighting/
     }
 }
 
+/// Chat's prompt-writing guidance for Blueprints whose prompts suit `target`: the same
+/// per-family hint Prompt Enhance and Image to Prompt add ([`target_dialect_hint`]), without
+/// its leading space. `None` for [`PromptTarget::Auto`], which has no family.
+pub(crate) fn family_guidance(target: PromptTarget) -> Option<&'static str> {
+    Some(target_dialect_hint(target).trim()).filter(|hint| !hint.is_empty())
+}
+
 /// Checklist so captions are dense enough to recreate the image as closely as text allows.
 fn recreation_detail_instruction() -> &'static str {
     "Goal: a prompt that could recreate this image as closely as possible - same subject, same \
@@ -404,7 +411,7 @@ Output ONLY the final prompt, no preamble. {mode_bit}{style_override}"
 #[cfg(test)]
 mod tests {
     use super::{
-        enhance_request, enhance_system_prompt, image_instructions, image_request,
+        enhance_request, enhance_system_prompt, family_guidance, image_instructions, image_request,
         target_dialect_hint,
     };
     use crate::prompt_tools::types::{ImageInput, ImageSetMode};
@@ -416,6 +423,22 @@ mod tests {
         PromptFormat::Json,
         PromptFormat::GraphicDesign,
     ];
+
+    #[test]
+    fn family_guidance_is_the_enhance_hint_and_auto_has_none() {
+        assert_eq!(family_guidance(PromptTarget::Auto), None);
+        for target in [
+            PromptTarget::Flux,
+            PromptTarget::StableDiffusion,
+            PromptTarget::Ideogram,
+            PromptTarget::ZImageKrea,
+            PromptTarget::QwenImage,
+        ] {
+            let guidance = family_guidance(target).unwrap();
+            assert!(guidance.starts_with("Optimize for "), "{target:?}");
+            assert_eq!(guidance, target_dialect_hint(target).trim());
+        }
+    }
 
     #[test]
     fn portrait_style_has_no_typos() {

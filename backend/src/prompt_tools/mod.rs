@@ -28,8 +28,11 @@ pub(crate) use io::{
 pub(crate) use legacy::{legacy_files, legacy_node_dir, legacy_pack_files};
 pub use legacy::{uninstall_legacy, LEGACY_NAME, LEGACY_PROVIDER_ID};
 pub use models::PromptToolsModelId;
+// Chat's agent (`crate::chat::agent::context`) writes its prompt guidance from these.
+pub(crate) use prompts::family_guidance;
 pub use run::{run_image_to_prompt, run_prompt_enhance};
 pub(crate) use run::{strip_thinking, wait_for_text_or_cancel, TEXT_IDLE_TIMEOUT};
+pub(crate) use sections::prompt_checklist;
 pub use sections::typescript_sections_const;
 pub(crate) use types::check_image_count;
 pub use types::{

@@ -22,6 +22,16 @@ impl Conversation {
     /// the rendered text. The images sent to the node must be in this order: ComfyUI fills
     /// the markers from `images.image1`, `images.image2`, … in turn.
     pub(crate) fn picture_handles(&self) -> Vec<&str> {
+        self.pictures()
+            .into_iter()
+            .map(|picture| picture.handle.as_str())
+            .collect()
+    }
+
+    /// The pictures in the user turns, in marker order like [`Self::picture_handles`], with
+    /// the size each one should be sent at. Whoever stages the images scales each one down
+    /// to its [`PicturePart::max_side`].
+    pub(crate) fn pictures(&self) -> Vec<&PicturePart> {
         self.turns
             .iter()
             .filter_map(|turn| match turn {
@@ -30,7 +40,7 @@ impl Conversation {
             })
             .flatten()
             .filter_map(|part| match part {
-                UserPart::Picture(handle) => Some(handle.as_str()),
+                UserPart::Picture(picture) => Some(picture),
                 UserPart::Text(_) => None,
             })
             .collect()
@@ -57,7 +67,28 @@ pub(crate) enum UserPart {
     Text(String),
     /// A picture, by its handle (`img_1`, …; see [`super::handles`]). The model sees the
     /// picture itself, never a path; the handle only says which image goes here.
-    Picture(String),
+    Picture(PicturePart),
+}
+
+/// One picture in a user turn: which one, and how big to send it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PicturePart {
+    /// The picture's handle (`img_1`, …).
+    pub(crate) handle: String,
+    /// The longest side, in pixels, to scale the picture down to before it is sent (never
+    /// up). `None` sends it as it is. [`super::context`] sets it to keep the conversation
+    /// within the token budget.
+    pub(crate) max_side: Option<u32>,
+}
+
+impl From<&str> for PicturePart {
+    /// The picture `handle`, sent as it is.
+    fn from(handle: &str) -> Self {
+        Self {
+            handle: handle.to_string(),
+            max_side: None,
+        }
+    }
 }
 
 /// One answer from the model.
@@ -177,6 +208,7 @@ mod tests {
         };
         // A picture shown twice is sent twice: each marker needs its own image.
         assert_eq!(conversation.picture_handles(), ["img_1", "img_2", "img_1"]);
+        assert!(conversation.pictures().iter().all(|p| p.max_side.is_none()));
     }
 
     #[test]

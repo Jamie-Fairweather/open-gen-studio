@@ -1,6 +1,7 @@
 import { convertFileSrc } from "@tauri-apps/api/core"
 import { commands } from "@/lib/generated/bindings"
 import type {
+  ChatJobRef,
   GalleryBlueprint,
   GalleryExport,
   GalleryFilter,
@@ -54,6 +55,27 @@ function readBatch(raw: unknown): GenerateBatch | null {
   return Object.freeze({ id, index, count })
 }
 
+/**
+ * The chat message a picture came from, or null. A blank thread id is no chat, as the
+ * host's generated `gallery_items.chat_thread_id` column (and so the "From chat" filter)
+ * reads it.
+ */
+function readChat(raw: unknown): ChatJobRef | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
+  const { threadId, messageId } = raw as Record<string, unknown>
+  if (typeof threadId !== "string" || !threadId) return null
+  return Object.freeze({
+    threadId,
+    messageId: typeof messageId === "string" ? messageId : "",
+  })
+}
+
+/** True when a stored keep-untouched record says the original was blended back in. */
+function readKeepUntouchedApplied(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false
+  return (raw as Record<string, unknown>).applied === true
+}
+
 function readRecipe(item: GalleryItem): GalleryRecipe | null {
   try {
     const meta = JSON.parse(item.metadataJson) as StoredGalleryMetadata
@@ -93,6 +115,8 @@ function readRecipe(item: GalleryItem): GalleryRecipe | null {
           ? meta.sourceId
           : null,
       backgroundRemoved: meta.backgroundRemoved === true,
+      chat: readChat(meta.chat),
+      keepUntouchedApplied: readKeepUntouchedApplied(meta.keepUntouched),
     })
   } catch {
     return null

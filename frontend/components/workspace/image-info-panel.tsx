@@ -1,6 +1,6 @@
 "use client"
 
-import { ArrowUpRightIcon, CopyIcon } from "lucide-react"
+import { ArrowUpRightIcon, CopyIcon, InfoIcon } from "lucide-react"
 import { SectionLabel } from "@/components/shell/section-label"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -12,6 +12,7 @@ import {
   type ImageInfo,
   type ImageSource,
 } from "@/lib/image-info"
+import { FromChatTag } from "./from-chat-tag"
 
 type ImageInfoPanelProps = {
   info: ImageInfo
@@ -51,6 +52,25 @@ function PromptText({ label, text }: { label: string; text: string }) {
         {text}
       </p>
     </section>
+  )
+}
+
+/**
+ * Shown on a chat Edit whose untouched areas were blended back from the original: Reuse
+ * sends only the edit's own settings, so it makes the raw edit again, not this picture.
+ */
+function BlendedEditNote() {
+  return (
+    <p
+      data-slot="blended-edit-note"
+      className="flex gap-2 rounded-md border border-border/60 bg-muted/40 p-2.5 text-xs leading-relaxed text-muted-foreground"
+    >
+      <InfoIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+      <span>
+        The areas this edit left alone were blended back in from the original.
+        Reuse rebuilds the raw edit, not this blended picture.
+      </span>
+    </p>
   )
 }
 
@@ -97,7 +117,8 @@ function SourceRow({
 /**
  * The image viewer's side panel: what made the image (prompt, negative, Blueprint,
  * size, seed, steps, CFG or guidance, sampler, LoRAs) with copy buttons, read from
- * the gallery recipe, and a link to the image it was upscaled or varied from.
+ * the gallery recipe, and a link to the image it was upscaled or varied from. A chat
+ * picture carries the "From chat" tag, and a blended chat Edit a note about Reuse.
  * Settings the image did not record are left out, not guessed.
  */
 export function ImageInfoPanel({
@@ -120,7 +141,10 @@ export function ImageInfoPanel({
       className="flex h-full w-80 max-w-[45vw] shrink-0 flex-col border-s border-border/60 bg-card/95 text-card-foreground shadow-lg backdrop-blur-md"
     >
       <div className="flex items-center justify-between gap-2 border-b border-border/60 py-2 ps-4 pe-2">
-        <h2 className="text-sm font-medium tracking-tight">Image info</h2>
+        <div className="flex min-w-0 items-center gap-2">
+          <h2 className="text-sm font-medium tracking-tight">Image info</h2>
+          {info.fromChat ? <FromChatTag /> : null}
+        </div>
         <Button
           type="button"
           size="sm"
@@ -142,6 +166,7 @@ export function ImageInfoPanel({
           {info.negative ? (
             <PromptText label="Negative prompt" text={info.negative} />
           ) : null}
+          {info.keepUntouchedApplied ? <BlendedEditNote /> : null}
           {rows.length > 0 || source ? (
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 text-xs">
               {rows.map((row) => (

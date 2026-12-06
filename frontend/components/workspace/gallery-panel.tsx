@@ -44,6 +44,7 @@ import {
 } from "@/lib/host"
 import { useVirtualGrid } from "@/hooks/use-virtual-grid"
 import { cn } from "@/lib/utils"
+import { FromChatTag } from "./from-chat-tag"
 import {
   GalleryItemMenu,
   type GalleryMenuActions,
@@ -130,6 +131,8 @@ type GalleryTileProps = {
   index: number
   /** Accessible name, from the image's prompt. */
   label: string
+  /** Made in Chat mode: shows the "From chat" tag. */
+  fromChat: boolean
   selected: boolean
   /** In the multi-select picks. */
   picked: boolean
@@ -182,6 +185,13 @@ const TILE_ACTION =
 const TILE_ACTIONS_VISIBLE =
   "opacity-0 transition-opacity group-hover:opacity-100 group-has-focus-visible:opacity-100 group-has-data-popup-open:opacity-100"
 
+/**
+ * A tag on the tile (From chat) hides while the actions show, so a narrow tile never
+ * stacks it under Delete and More.
+ */
+const TILE_TAG_YIELDS =
+  "transition-opacity group-hover:opacity-0 group-has-focus-visible:opacity-0 group-has-data-popup-open:opacity-0"
+
 /** Shift+F10 or the Menu key: the keyboard's right-click. */
 function isMenuKey(e: KeyboardEvent): boolean {
   return e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")
@@ -199,8 +209,16 @@ function focusCell(grid: HTMLElement | null, index: number) {
   grid?.querySelector<HTMLElement>(`[data-cell-index="${index}"]`)?.focus()
 }
 
-/** A tile's name: its prompt (cut at a word), else a plain fallback. */
-function tileLabel(prompt: string | undefined): string {
+/**
+ * A tile's name: its prompt (cut at a word), else a plain fallback. A chat picture says so
+ * at the end, as its "From chat" tag does.
+ */
+function tileLabel(prompt: string | undefined, fromChat: boolean): string {
+  const name = promptLabel(prompt)
+  return fromChat ? `${name} (from chat)` : name
+}
+
+function promptLabel(prompt: string | undefined): string {
   const text = prompt?.replace(/\s+/g, " ").trim()
   if (!text) return "Image with no prompt"
   if (text.length <= LABEL_MAX) return `Image: ${text}`
@@ -218,6 +236,7 @@ const GalleryTile = memo(function GalleryTile({
   item,
   index,
   label,
+  fromChat,
   selected,
   picked,
   picking,
@@ -294,6 +313,18 @@ const GalleryTile = memo(function GalleryTile({
           className="size-full object-cover"
         />
       </button>
+      {fromChat ? (
+        // The tile's name says it too, so screen readers skip the tag.
+        <span
+          aria-hidden
+          className={cn(
+            "pointer-events-none absolute start-1.5 bottom-1.5 z-20",
+            TILE_TAG_YIELDS
+          )}
+        >
+          <FromChatTag />
+        </span>
+      ) : null}
       {selected ? (
         <span
           aria-hidden
@@ -874,12 +905,14 @@ export function GalleryBrowser({
     }
     const item = items[i - live]!
     const recipe = parseGalleryRecipe(item)
+    const fromChat = Boolean(recipe?.chat)
     cells.push(
       <GalleryTile
         key={item.id}
         item={item}
         index={i}
-        label={tileLabel(recipe?.prompt)}
+        label={tileLabel(recipe?.prompt, fromChat)}
+        fromChat={fromChat}
         selected={!liveOnStage && selectedId === item.id}
         picked={picks.has(item.id)}
         picking={picking}

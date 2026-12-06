@@ -37,6 +37,8 @@ const recipe = (values: Record<string, unknown>): GalleryRecipe => ({
   batch: null,
   sourceId: null,
   backgroundRemoved: false,
+  chat: null,
+  keepUntouchedApplied: false,
   blueprintId: "a",
   blueprintName: "A",
   category: "image",

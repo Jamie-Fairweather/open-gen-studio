@@ -173,6 +173,10 @@ pub(crate) struct ToolContext<'a> {
     pub(crate) handles: &'a HandleTable,
     /// The thread's Blueprint and its "keep untouched areas" setting.
     pub(crate) settings: &'a ChatThreadSettings,
+    /// The Blueprint the user said yes to after a [`ToolResult::NeedsConfirmation`]: the
+    /// message that answered it carries its id. An Edit that would ask about switching to
+    /// exactly this Blueprint runs on it instead.
+    pub(crate) approved_blueprint_id: Option<&'a str>,
 }
 
 /// Why a tool's plan stopped early.

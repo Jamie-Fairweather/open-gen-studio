@@ -12,8 +12,8 @@
 # rust-cache only stores the dependencies, never the app's own crate, so a Rust
 # cache can only change when the lockfile, a Cargo.toml, the toolchain or these
 # workflows change. It also runs once a week, because GitHub deletes a cache
-# nobody used for 7 days; restoring an exact match counts as a use. Run it by hand (Actions → Rust cache → Run workflow) after
-# changing a cache setting.
+# nobody used for 7 days; restoring an exact match counts as a use. Run it by
+# hand (Actions → Rust cache → Run workflow) after changing a cache setting.
 name: Rust cache
 
 on:

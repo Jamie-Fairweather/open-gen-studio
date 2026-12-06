@@ -69,7 +69,7 @@ The setup wizard that gates the studio until Runtime is ready and the first Offi
 _Avoid_: onboarding (as the product word)
 
 **Job**:
-A GPU-queue item — generate, upscale, Prompt Tools, select by name or remove background. Jobs run one at a time on the one ComfyUI. Not a Downloads transfer.
+A GPU-queue item — generate, upscale, Prompt Tools, select by name, remove background or Chat (one call to the **Agent**'s model). Jobs run one at a time on the one ComfyUI. A Chat turn queues its Jobs next in line, ahead of waiting Image work, and History leaves the Chat kind out (the thread shows what the Agent did). Not a Downloads transfer.
 _Avoid_: Downloads (for GPU work), Catalog (for the queue)
 
 **Vary**:
@@ -83,3 +83,19 @@ _Avoid_: Edit blueprint (that is the Creator screen), instruct, Kontext (as the 
 **Gallery**:
 The user's generated outputs with their settings, in the studio's gallery pane and the full-screen gallery.
 _Avoid_: library (for outputs), Projects
+
+**Chat**:
+The studio mode where the user asks the **Agent** in words to make and change pictures, one **Thread** at a time. First in the titlebar nav; it works with the Image tab's Blueprints and the image Gallery. Every picture it makes is an ordinary Gallery item with a "From chat" tag. A studio tab, not a kind of output.
+_Avoid_: assistant mode, AI chat, copilot, Chat as a media category
+
+**Thread**:
+One conversation in Chat: the user's messages, the Agent's replies and the pictures they made. Editing or retrying a message adds a branch beside the old one and loses nothing; the thread shows one branch at a time. Buttons and the thread rail call it a chat ("New chat", "Delete chat"). Deleting it keeps its Gallery pictures.
+_Avoid_: session, conversation history, project, undo (for a branch)
+
+**Agent**:
+The local AI helper in Chat. It runs on the Prompt Tools chat model (Qwen3.5 9B or 4B, one choice shared with Prompt Tools), answers in a sentence or two and uses the app's tools: generate, Edit, inpaint, remove background and upscale. Its calls are Jobs on the same ComfyUI; it has no web access.
+_Avoid_: bot, AI, LLM, Qwen (as the name of the helper)
+
+**Keep untouched areas**:
+The pass after each Edit in Chat (a thread setting, on by default): it compares the new picture with the thread's original and puts the original's pixels back wherever the edit didn't really change anything, so ten edits in, the background is still the real original. The Gallery keeps the blended picture. When the pass can't help (most of the picture changed, the picture moved, the original is see-through) it is skipped and says why. Inpaint doesn't need it: it already keeps everything outside its mask.
+_Avoid_: auto-mask, diff, preserve, blend (in product copy)

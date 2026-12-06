@@ -19,6 +19,7 @@ import {
 import { cn } from "@/lib/utils"
 import { MessageFooter } from "./message-footer"
 import { PictureActions } from "./picture-actions"
+import { ResultCard } from "./result-card"
 import { StatusLine } from "./status-line"
 
 /** What a stopped turn's message says. */
@@ -208,7 +209,9 @@ export function Message({ view, handles }: MessageProps) {
       ) : null}
       {pictures.map((asset) => (
         <figure key={asset.idx} className="flex flex-col gap-2">
-          <ChatPicture message={message} asset={asset} sent={false} />
+          <ResultCard view={view} asset={asset}>
+            <ChatPicture message={message} asset={asset} sent={false} />
+          </ResultCard>
           <PictureActions message={message} asset={asset} />
         </figure>
       ))}

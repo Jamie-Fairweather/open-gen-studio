@@ -172,7 +172,7 @@ describe.each([
     expect(bun(release)).toEqual(bun(warmRelease))
   })
 
-  it("installs without a Bun cache, which is quicker on Windows", () => {
+  it("installs without a Bun cache, which saved only seconds", () => {
     const release = wf.jobs.release
     expect(release.steps.some((s) => s.uses?.startsWith("actions/cache"))).toBe(
       false

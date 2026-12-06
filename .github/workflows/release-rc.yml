@@ -127,8 +127,8 @@ jobs:
           shared-key: release-windows
           save-if: false
 
-      # No Bun cache: on Windows, installing without one (~22s) is quicker than
-      # restoring one and installing from it.
+      # No Bun cache: it saved only a few seconds on Windows (measured on #385),
+      # which is nothing next to the release build.
       - name: Install dependencies
         run: bun install --frozen-lockfile
 

@@ -126,14 +126,15 @@ describe("ci.yml", () => {
   describe("the Vitest job", () => {
     const vitest = wf.jobs.vitest
 
-    it("runs on Windows when frontend files change, without a Bun cache", () => {
+    it("runs on Windows when frontend files change, with the Bun cache", () => {
       expect(vitest.needs).toBe("changes")
       expect(vitest.if).toBe("needs.changes.outputs.frontend == 'true'")
       expect(vitest["runs-on"]).toBe("windows-latest")
-      // Measured: a fresh install is quicker than restoring the cache.
-      expect(
-        vitest.steps.some((s) => s.uses?.startsWith("actions/cache"))
-      ).toBe(false)
+      const cache = step(vitest, "Cache Bun packages")
+      expect(cache.if).toBeUndefined()
+      expect(step(vitest, "Install dependencies").env).toEqual({
+        BUN_INSTALL_CACHE_DIR: cache.with.path,
+      })
     })
 
     it("splits every test file across shards 1 to N, which all finish", () => {

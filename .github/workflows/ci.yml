@@ -144,10 +144,20 @@ jobs:
         with:
           bun-version: 1.4.5
 
-      # No Bun cache: measured on #385, restoring it took longer (8-14s restore +
-      # 16-18s install) than installing without it (~22s), and a miss spent 12s
-      # more saving it.
+      # Measured on #385: with a cache hit, restoring and installing took 26-32s;
+      # without the cache, installing took 22-53s depending on the registry. The
+      # cache sits on D:, the same drive as the checkout, so Bun can hard-link
+      # from it.
+      - name: Cache Bun packages
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/bun-cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+
       - name: Install dependencies
+        env:
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
         run: bun install --frozen-lockfile
 
       - name: Vitest

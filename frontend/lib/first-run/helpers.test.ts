@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { Blueprint, RuntimeInstall, SystemSpecs } from "@/lib/host"
-import { makeGpuInfo } from "@/test/fixtures"
+import { makeGpuInfo, makePromptToolsModels } from "@/test/fixtures"
 import {
   belowHardwareFloor,
   bytesToGb,
@@ -23,6 +23,7 @@ import {
   officialBlueprintsForFirstRun,
   parseFirstRunState,
   partitionRecommended,
+  pickChatModelId,
   recommendedBlurb,
   resolveFirstRunStep,
   serializeFirstRunState,
@@ -80,6 +81,7 @@ describe("first-run helpers", () => {
       step: "install" as const,
       blueprintId: "krea2-turbo",
       specsBypassed: true,
+      chatModelId: null,
     }
     expect(parseFirstRunState(serializeFirstRunState(state))).toEqual(state)
     expect(parseFirstRunState("nope")).toBeNull()
@@ -92,6 +94,7 @@ describe("first-run helpers", () => {
       step: "storage",
       blueprintId: null,
       specsBypassed: false,
+      chatModelId: null,
     })
     expect(
       parseFirstRunState(
@@ -101,6 +104,7 @@ describe("first-run helpers", () => {
       step: "specs",
       blueprintId: null,
       specsBypassed: false,
+      chatModelId: null,
     })
   })
 
@@ -117,8 +121,60 @@ describe("first-run helpers", () => {
       step: "install",
       blueprintId: "krea2-turbo",
       specsBypassed: true,
+      chatModelId: null,
     })
     expect(parseFirstRunState(JSON.stringify({ step: 3 }))).toBeNull()
+  })
+
+  it("reads the Chat model step and its pick, and older saves without one", () => {
+    expect(
+      parseFirstRunState(
+        JSON.stringify({
+          step: "chat-model",
+          blueprintId: "krea2-turbo",
+          specsBypassed: false,
+          chatModelId: "qwen3.5-4b",
+        })
+      )
+    ).toEqual({
+      step: "chat-model",
+      blueprintId: "krea2-turbo",
+      specsBypassed: false,
+      chatModelId: "qwen3.5-4b",
+    })
+    // A save from before the step existed has no pick.
+    expect(
+      parseFirstRunState(
+        JSON.stringify({
+          step: "install",
+          blueprintId: "krea2-turbo",
+          specsBypassed: false,
+        })
+      )?.chatModelId
+    ).toBeNull()
+    // An id that names no chat model reads as no pick.
+    expect(
+      parseFirstRunState(
+        JSON.stringify({
+          step: "chat-model",
+          blueprintId: "krea2-turbo",
+          chatModelId: "qwen3-vl-8b",
+        })
+      )?.chatModelId
+    ).toBeNull()
+  })
+
+  it("shows the user's chat model pick, else the recommended one", () => {
+    const models = makePromptToolsModels({ recommended: "qwen3.5-4b" })
+    expect(pickChatModelId(null, "qwen3.5-9b")).toBeNull()
+    expect(pickChatModelId(models, null)).toBe("qwen3.5-4b")
+    expect(pickChatModelId(models, "qwen3.5-9b")).toBe("qwen3.5-9b")
+    expect(
+      pickChatModelId(
+        makePromptToolsModels({ recommended: "qwen3.5-9b" }),
+        null
+      )
+    ).toBe("qwen3.5-9b")
   })
 
   it("detects Comfy ready vs not", () => {
@@ -350,6 +406,7 @@ describe("first-run helpers", () => {
             step: "blueprint",
             blueprintId: "krea2-turbo",
             specsBypassed: true,
+            chatModelId: null,
           },
           gpu: null,
           savedVendor: "nvidia",
@@ -496,6 +553,7 @@ describe("first-run helpers", () => {
           step: "specs",
           blueprintId: null,
           specsBypassed: true,
+          chatModelId: null,
         },
         gpu,
         savedVendor: "",
@@ -518,6 +576,7 @@ describe("first-run helpers", () => {
           step: "storage",
           blueprintId: null,
           specsBypassed: false,
+          chatModelId: null,
         },
         gpu,
         savedVendor: "",
@@ -549,6 +608,7 @@ describe("first-run helpers", () => {
           step: "blueprint",
           blueprintId: null,
           specsBypassed: false,
+          chatModelId: null,
         },
         gpu,
         savedVendor: "nvidia",
@@ -584,6 +644,7 @@ describe("first-run helpers", () => {
           step: "blueprint",
           blueprintId: null,
           specsBypassed: false,
+          chatModelId: null,
         },
         gpu,
         savedVendor: "",
@@ -608,6 +669,7 @@ describe("first-run helpers", () => {
           step: "install",
           blueprintId: "krea2-turbo",
           specsBypassed: false,
+          chatModelId: null,
         },
         gpu,
         savedVendor: "nvidia",
@@ -622,6 +684,7 @@ describe("first-run helpers", () => {
           step: "install",
           blueprintId: "krea2-turbo",
           specsBypassed: false,
+          chatModelId: null,
         },
         gpu,
         savedVendor: "",
@@ -635,6 +698,7 @@ describe("first-run helpers", () => {
           step: "gpu",
           blueprintId: null,
           specsBypassed: false,
+          chatModelId: null,
         },
         gpu: { ...gpu, needsVendorChoice: false },
         savedVendor: "nvidia",

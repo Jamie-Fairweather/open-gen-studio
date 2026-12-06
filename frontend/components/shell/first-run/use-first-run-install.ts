@@ -12,7 +12,14 @@ import {
   type FirstRunInstallStatus,
   type FirstRunStep,
 } from "@/lib/first-run"
-import { listDownloads, type DownloadSnapshot } from "@/lib/host"
+import {
+  ensureDownload,
+  listDownloads,
+  setPromptToolsModel,
+  type DownloadSnapshot,
+  type EnsureResult,
+  type PromptToolsModelId,
+} from "@/lib/host"
 import { notifyHostError } from "@/lib/host-error"
 
 /**
@@ -22,6 +29,8 @@ import { notifyHostError } from "@/lib/host-error"
 const BLUEPRINT_JOB_WATCHDOG_MS = 20_000
 const BLUEPRINT_JOB_MISSING_ERROR =
   "The Blueprint download didn't start. Tap Retry."
+const CHAT_MODEL_JOB_MISSING_ERROR =
+  "The chat model download didn't start. Tap Retry."
 
 /**
  * "Change Blueprint" waits this long for a cancelled download to stop before leaving
@@ -38,15 +47,19 @@ export type FirstRunInstall = {
   retry: () => void
   /** Forget this session's install attempts (when the overlay closes). */
   reset: () => void
-  /** Pause the setup job (`status.setupJob`): ComfyUI's, else the Blueprint's. */
+  /**
+   * Pause the setup job (`status.setupJob`): ComfyUI's, else the Blueprint's, else the
+   * chat model's. The chat model's job is paused with the Blueprint's, so it doesn't
+   * download on while setup shows as paused.
+   */
   pause: () => Promise<void>
-  /** Resume the paused setup job. */
+  /** Resume the paused setup job (and the chat model's with it). */
   resume: () => Promise<void>
   /** A Pause, Resume or Change Blueprint request is in flight. */
   controlBusy: boolean
   /**
-   * Cancel the picked Blueprint's download (ComfyUI carries on), wait for it to stop,
-   * then call `leave` to go back to the Blueprint step. A failed cancel shows as the
+   * Cancel the picked Blueprint's and chat model's downloads (ComfyUI carries on), wait
+   * for them to stop, then call `leave` to go back a step. A failed cancel shows as the
    * error instead and stays on Install.
    */
   changeBlueprint: (leave: () => void) => Promise<void>
@@ -74,21 +87,33 @@ const jobIsPending = (snap: DownloadSnapshot, jobId: string) =>
 
 /**
  * Drives the first-run install: starts ComfyUI as soon as the wizard reaches the
- * Blueprint step, then the picked Blueprint on Install, watches for a job that never
- * appears, and saves first-run as done once both are installed. `planFirstRunInstall`
- * decides each move. Also offers Pause / Resume and Change Blueprint for Install.
+ * Blueprint step, then the picked Blueprint on Install (with the picked chat model while
+ * Chat mode is on), watches for a job that never appears, and saves first-run as done
+ * once everything is installed, saving the chat model as the active Prompt Tools model.
+ * `planFirstRunInstall` decides each move. Also offers Pause / Resume and Change
+ * Blueprint for Install.
  */
 export function useFirstRunInstall({
   step,
   blueprintId,
+  chatModelRequired = false,
+  chatModelId = null,
   hidden,
 }: {
   step: FirstRunStep
   blueprintId: string | null
+  /** Chat mode is on: setup also installs `chatModelId` and waits for it. */
+  chatModelRequired?: boolean
+  /** The chat model picked on the Chat model step, or null before a pick. */
+  chatModelId?: PromptToolsModelId | null
   /** The overlay isn't showing: never start anything. */
   hidden: boolean
 }): FirstRunInstall {
   const firstRunComplete = useStudioStore((s) => s.firstRunComplete)
+  const promptToolsModels = useStudioStore((s) => s.promptToolsModels)
+  const refreshPromptToolsModels = useStudioStore(
+    (s) => s.refreshPromptToolsModels
+  )
   const markFirstRunComplete = useStudioStore((s) => s.markFirstRunComplete)
   const reloadBlueprints = useStudioStore((s) => s.reloadBlueprints)
   const blueprints = useStudioStore((s) => s.blueprints)
@@ -112,7 +137,17 @@ export function useFirstRunInstall({
   // must not start that Blueprint again.
   const [changingBlueprint, setChangingBlueprint] = useState(false)
   const [runtimeRestart, setRuntimeRestart] = useState(false)
-  const installStartedRef = useRef({ comfy: false, blueprint: false })
+  const installStartedRef = useRef({
+    comfy: false,
+    blueprint: false,
+    chatModel: false,
+  })
+  // Setup is being finished (`finishSetup` is saving the chat model choice).
+  const finishingRef = useRef(false)
+  // Bumped per chat model request and on reset, like `blueprintAttemptRef`.
+  const chatModelAttemptRef = useRef(0)
+  // The chat model request still on its way, if any (Change Blueprint cancels its job).
+  const chatModelInFlightRef = useRef<Promise<EnsureResult | null> | null>(null)
   // Bumped per Blueprint request and on reset, so a late answer from an older
   // request never overwrites newer state.
   const blueprintAttemptRef = useRef(0)
@@ -131,11 +166,14 @@ export function useFirstRunInstall({
     attempt: number
   } | null>(null)
 
+  const activeChatModelId = chatModelRequired ? chatModelId : null
   const status = deriveFirstRunInstall({
     snapshot: downloadSnapshot,
     runtimes,
     blueprints,
     blueprintId,
+    chatModelId: activeChatModelId,
+    promptToolsModels,
   })
   const error = requestError ?? (step === "install" ? status.error : null)
   // While Change Blueprint cancels, plan as if already back on the Blueprint step:
@@ -172,13 +210,24 @@ export function useFirstRunInstall({
       blueprintJobError: status.blueprintJobFailed,
       blueprintJobQueued: status.blueprintJobPending,
       blueprintStarted: installStartedRef.current.blueprint,
+      chatModelRequired,
+      chatModelId: activeChatModelId,
+      chatModelInstalled: status.chatModelInstalled,
+      chatModelJobError: status.chatModelJobFailed,
+      chatModelJobQueued: status.chatModelJobPending,
+      chatModelStarted: installStartedRef.current.chatModel,
       requestFailed: requestError != null,
     })
   )
 
   function reset() {
-    installStartedRef.current = { comfy: false, blueprint: false }
+    installStartedRef.current = {
+      comfy: false,
+      blueprint: false,
+      chatModel: false,
+    }
     blueprintAttemptRef.current += 1
+    chatModelAttemptRef.current += 1
     runtimeAttemptRef.current += 1
     setBlueprintRequest(null)
     setRequestError(null)
@@ -186,19 +235,51 @@ export function useFirstRunInstall({
     setRuntimeRestart(false)
   }
 
-  // Finish first-run once Runtime + Blueprint are both Installed: save the flag, so
-  // the wizard never comes back (even if every Blueprint is uninstalled later).
+  /**
+   * Save the picked chat model as the one Chat and the Prompt Tools run (the
+   * `prompt_tools_model` setting; the host only takes an installed model, so this waits
+   * for setup to be done), then save first-run as done. A failed save is said but doesn't
+   * hold setup up: the host falls back to an installed model.
+   */
+  async function finishSetup(chatModel: PromptToolsModelId | null) {
+    // The effect below can fire again while the chat model save is on its way (a
+    // Catalog reload re-renders): finish once.
+    if (finishingRef.current) return
+    finishingRef.current = true
+    try {
+      if (chatModel) {
+        try {
+          await setPromptToolsModel(chatModel)
+        } catch (e) {
+          notifyHostError(e, "Couldn't save the chat model choice")
+        }
+        // The store keeps the last answer when the read fails, so this never rejects.
+        refreshPromptToolsModels().catch(() => {})
+      }
+      await markFirstRunComplete()
+    } finally {
+      finishingRef.current = false
+    }
+  }
+
+  const finishSetupFromEffect = useEffectEvent(finishSetup)
+
+  // Finish first-run once Runtime + Blueprint (and the chat model, with Chat on) are all
+  // Installed: save the flag, so the wizard never comes back (even if every Blueprint is
+  // uninstalled later).
   useEffect(() => {
     if (firstRunComplete === true) return
     if (currentPlan().action !== "done" || !blueprintId) return
     selectBlueprint(blueprintId)
-    runStep(markFirstRunComplete(), setRequestError)
+    runStep(finishSetupFromEffect(activeChatModelId), setRequestError)
   }, [
     step,
     blueprintId,
+    activeChatModelId,
     hidden,
     runtimes,
     blueprints,
+    promptToolsModels,
     selectBlueprint,
     markFirstRunComplete,
     firstRunComplete,
@@ -323,6 +404,96 @@ export function useFirstRunInstall({
     runtimeRestart,
   ])
 
+  /**
+   * Queue the picked chat model's download (a Prompt Tools model) via `ensure_download`.
+   * A failure, or a queued job the download list doesn't have, shows in the overlay with
+   * Retry. Only the newest attempt's outcome counts.
+   */
+  async function startChatModelInstall(id: PromptToolsModelId) {
+    chatModelAttemptRef.current += 1
+    const attempt = chatModelAttemptRef.current
+    installStartedRef.current.chatModel = true
+    // Settles with null on failure, so Change Blueprint can wait on it without throwing.
+    const request = ensureDownload({ kind: "prompt-tools", provider: id })
+    const settled = request.catch(() => null)
+    chatModelInFlightRef.current = settled
+    try {
+      const result = await request
+      if (attempt !== chatModelAttemptRef.current) return
+      if (result.status === "ready") {
+        // Already on disk: re-read the models so setup sees it installed and finishes.
+        await refreshPromptToolsModels()
+        return
+      }
+      const snap = await listDownloads()
+      if (attempt !== chatModelAttemptRef.current) return
+      setDownloadSnapshot(snap)
+      if (result.jobId == null || !snapshotHasJob(snap, result.jobId)) {
+        throw new Error(CHAT_MODEL_JOB_MISSING_ERROR)
+      }
+    } catch (e) {
+      if (attempt !== chatModelAttemptRef.current) return
+      installStartedRef.current.chatModel = false
+      setRequestError(errorMessage(e))
+    } finally {
+      if (chatModelInFlightRef.current === settled) {
+        chatModelInFlightRef.current = null
+      }
+    }
+  }
+
+  const startChatModelFromEffect = useEffectEvent((id: PromptToolsModelId) =>
+    startChatModelInstall(id)
+  )
+
+  // Enqueue the chat model with the Blueprint (the plan only asks once the Blueprint has
+  // been started or has nothing to download).
+  useEffect(() => {
+    const action = currentPlan().action
+    if (action === "reset-chat-model-started") {
+      installStartedRef.current.chatModel = false
+      return
+    }
+    if (action === "mark-chat-model-queued") {
+      installStartedRef.current.chatModel = true
+      return
+    }
+    if (action !== "start-chat-model" || !activeChatModelId) return
+    // Async so its state updates land after the effect, not inside it.
+    runStep(
+      (async () => {
+        await startChatModelFromEffect(activeChatModelId)
+      })(),
+      setRequestError
+    )
+  }, [
+    step,
+    blueprintId,
+    activeChatModelId,
+    hidden,
+    runtimes,
+    blueprints,
+    promptToolsModels,
+    status.runtimeJobPending,
+    downloadSnapshot,
+    installKick,
+    changingBlueprint,
+    runtimeRestart,
+  ])
+
+  // The chat model's download left the queue: re-read the models, so a finished one
+  // shows as installed (the download events don't say so themselves).
+  const pendingChatModelJobId = status.pendingChatModelJob?.id ?? null
+  const seenChatModelJobRef = useRef<string | null>(null)
+  useEffect(() => {
+    const seen = seenChatModelJobRef.current
+    seenChatModelJobRef.current = pendingChatModelJobId
+    if (seen != null && pendingChatModelJobId == null) {
+      // The store keeps the last answer when the read fails, so this never rejects.
+      refreshPromptToolsModels().catch(() => {})
+    }
+  }, [pendingChatModelJobId, refreshPromptToolsModels])
+
   // Watchdog: a request that "worked" but never produced a job would otherwise leave
   // setup on "Installing…" forever. Ask the backend once more before failing.
   const checkBlueprintJobStarted = useEffectEvent(async () => {
@@ -357,11 +528,21 @@ export function useFirstRunInstall({
   }, [blueprintWatchdogArmed])
 
   function retry() {
-    installStartedRef.current = { comfy: false, blueprint: false }
+    installStartedRef.current = {
+      comfy: false,
+      blueprint: false,
+      chatModel: false,
+    }
     setRequestError(null)
     // Mid-extract quit leaves runtimeBusy true with a failed history job.
     setRuntimeBusy(false)
     const comfyReadyNow = status.runtimeReady && !runtimeRestart
+    const chatModelToStart =
+      activeChatModelId &&
+      !status.chatModelInstalled &&
+      !status.chatModelJobPending
+        ? activeChatModelId
+        : null
     runStep(
       (async () => {
         if (!comfyReadyNow) {
@@ -370,6 +551,7 @@ export function useFirstRunInstall({
           return
         }
         if (blueprintId) await startBlueprintInstall(blueprintId)
+        if (chatModelToStart) await startChatModelInstall(chatModelToStart)
         setInstallKick((n) => n + 1)
       })(),
       setRequestError
@@ -389,9 +571,14 @@ export function useFirstRunInstall({
   ) {
     const job = status.setupJob
     if (!job || controlBusy) return
+    // The Blueprint and chat model download side by side: act on both, or the chat
+    // model would run on while the Blueprint shows as paused. The host leaves a job
+    // that is already in the asked-for state alone.
+    const jobIds = new Set([job.id])
+    if (status.pendingChatModelJob) jobIds.add(status.pendingChatModelJob.id)
     setControlBusy(true)
     try {
-      await run(job.id)
+      for (const jobId of jobIds) await run(jobId)
       await refreshSnapshot()
     } catch (e) {
       notifyHostError(e, failTitle)
@@ -417,18 +604,24 @@ export function useFirstRunInstall({
   async function changeBlueprint(leave: () => void) {
     if (controlBusy) return
     const job = status.pendingBlueprintJob
+    const chatModelJob = status.pendingChatModelJob
     const inFlight = blueprintInFlightRef.current
-    // Drop any answer still on its way for the current request.
+    const chatModelInFlight = chatModelInFlightRef.current
+    // Drop any answer still on its way for the current requests.
     blueprintAttemptRef.current += 1
+    chatModelAttemptRef.current += 1
     setControlBusy(true)
     setChangingBlueprint(true)
     try {
       const jobIds = new Set<string>()
       if (job) jobIds.add(job.id)
+      if (chatModelJob) jobIds.add(chatModelJob.id)
       // A request still on its way queues its job when it lands: cancel that one too,
       // or it would download in the background after the user picked another.
       const landed = inFlight ? await inFlight : null
       if (landed?.ok && landed.jobId) jobIds.add(landed.jobId)
+      const chatModelLanded = chatModelInFlight ? await chatModelInFlight : null
+      if (chatModelLanded?.jobId) jobIds.add(chatModelLanded.jobId)
       for (const jobId of jobIds) {
         await cancelDownload(jobId)
         await waitForJobToStop(jobId)
@@ -443,6 +636,7 @@ export function useFirstRunInstall({
     }
     // All in one go with the step change, so Install never re-plans in between.
     installStartedRef.current.blueprint = false
+    installStartedRef.current.chatModel = false
     setBlueprintRequest(null)
     setRequestError(null)
     setChangingBlueprint(false)

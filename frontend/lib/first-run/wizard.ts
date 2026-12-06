@@ -1,4 +1,4 @@
-import type { GpuInfo, SystemSpecs } from "@/lib/host"
+import type { GpuInfo, PromptToolsModelId, SystemSpecs } from "@/lib/host"
 import {
   belowHardwareFloor,
   stepAfterStorage as resumeStepAfterStorage,
@@ -12,17 +12,24 @@ export type FirstRunWizardContext = {
   specs: SystemSpecs | null
   /** A data folder was saved before, so Specs can skip straight past Storage. */
   storageChosen: boolean
+  /**
+   * Chat mode is on (`chatEnabled()`), so the Chat model step sits between Blueprint and
+   * Install. Off when left out: the step is skipped.
+   */
+  chatEnabled?: boolean
 }
 
 /**
  * Something the user did on the current step. `continue` means the step's main action
- * already finished (folder saved, GPU saved, …). `back` on Install is "Change Blueprint":
- * the caller cancels the Blueprint download first.
+ * already finished (folder saved, GPU saved, …). `back` on Install is "Change Blueprint"
+ * (or "Change chat model" with Chat on): the caller cancels the setup downloads first.
+ * There is no skip: the Chat model step only goes on with a pick.
  */
 export type FirstRunWizardEvent =
   | { type: "continue" }
   | { type: "back" }
   | { type: "select-blueprint"; blueprintId: string | null }
+  | { type: "select-chat-model"; chatModelId: PromptToolsModelId | null }
 
 /**
  * Mixed GPU vendors: inside the wizard the GPU step is shown (again) whenever the PC
@@ -49,7 +56,10 @@ function continueStep(
     case "gpu":
       return "blueprint"
     case "blueprint":
-      return state.blueprintId ? "install" : null
+      if (!state.blueprintId) return null
+      return ctx.chatEnabled ? "chat-model" : "install"
+    case "chat-model":
+      return state.chatModelId ? "install" : null
     case "install":
       return null
   }
@@ -58,7 +68,8 @@ function continueStep(
 /**
  * Where Back goes from `step`, or null when the step has no Back. Storage only goes back
  * to Specs on a PC below the hardware floor (otherwise Specs was never shown). Install goes
- * back to Blueprint, so the user can change their pick while ComfyUI keeps installing.
+ * back to the Chat model step with Chat on, else to Blueprint, so the user can change a
+ * pick while ComfyUI keeps installing.
  */
 export function firstRunBackStep(
   step: FirstRunStep,
@@ -73,8 +84,10 @@ export function firstRunBackStep(
       return "storage"
     case "blueprint":
       return gpuStepApplies(ctx) ? "gpu" : "storage"
-    case "install":
+    case "chat-model":
       return "blueprint"
+    case "install":
+      return ctx.chatEnabled ? "chat-model" : "blueprint"
     case "specs":
       return null
   }
@@ -95,6 +108,10 @@ export function firstRunWizardTransition(
       return state.blueprintId === event.blueprintId
         ? state
         : { ...state, blueprintId: event.blueprintId }
+    case "select-chat-model":
+      return state.chatModelId === event.chatModelId
+        ? state
+        : { ...state, chatModelId: event.chatModelId }
     case "back": {
       const step = firstRunBackStep(state.step, ctx)
       if (!step) return state

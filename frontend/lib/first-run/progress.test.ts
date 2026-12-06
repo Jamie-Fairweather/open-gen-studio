@@ -67,6 +67,26 @@ describe("firstRunInstallProgress", () => {
     ).toBe(100)
   })
 
+  it("only fills once the Blueprint and the chat model have both finished", () => {
+    const blueprintDone = firstRunInstallProgress({
+      runtimeSteps: comfy(5),
+      blueprintSteps: [model({ status: "done", bytesTotal: 100 })],
+      chatModelSteps: [model({ bytesTotal: 100 })],
+      runtimeDetailPct: null,
+    })
+    expect(blueprintDone.pct).toBeCloseTo(
+      (COMFY_PROGRESS_SHARE + (1 - COMFY_PROGRESS_SHARE) * 0.5) * 100
+    )
+    expect(
+      firstRunInstallProgress({
+        runtimeSteps: comfy(5),
+        blueprintSteps: [model({ status: "done", bytesTotal: 100 })],
+        chatModelSteps: [model({ status: "done", bytesTotal: 100 })],
+        runtimeDetailPct: null,
+      }).pct
+    ).toBe(100)
+  })
+
   it("weighs Blueprint files by size once every size is known", () => {
     const progress = firstRunInstallProgress({
       runtimeSteps: comfy(5),

@@ -34,7 +34,13 @@ function state(
   step: FirstRunStep,
   partial: Partial<FirstRunState> = {}
 ): FirstRunState {
-  return { step, blueprintId: "krea2-turbo", specsBypassed: false, ...partial }
+  return {
+    step,
+    blueprintId: "krea2-turbo",
+    specsBypassed: false,
+    chatModelId: null,
+    ...partial,
+  }
 }
 
 const CONTINUE: FirstRunWizardEvent = { type: "continue" }
@@ -137,6 +143,54 @@ describe("firstRunWizardTransition", () => {
   })
 })
 
+describe("firstRunWizardTransition with Chat mode on", () => {
+  const chat = ctx({ chatEnabled: true })
+
+  it("goes Blueprint → Chat model → Install", () => {
+    expect(next(state("blueprint"), CONTINUE, chat).step).toBe("chat-model")
+    expect(
+      next(state("chat-model", { chatModelId: "qwen3.5-9b" }), CONTINUE, chat)
+    ).toEqual(state("install", { chatModelId: "qwen3.5-9b" }))
+  })
+
+  it("can't skip the Chat model step: Continue needs a pick, and nothing else moves on", () => {
+    const noPick = state("chat-model")
+    expect(next(noPick, CONTINUE, chat)).toBe(noPick)
+    // Blueprint never jumps past it to Install while Chat is on.
+    expect(next(state("blueprint"), CONTINUE, chat).step).not.toBe("install")
+    // Picking a model alone doesn't move either.
+    const picked = next(
+      noPick,
+      { type: "select-chat-model", chatModelId: "qwen3.5-4b" },
+      chat
+    )
+    expect(picked).toEqual(state("chat-model", { chatModelId: "qwen3.5-4b" }))
+  })
+
+  it("ignores re-selecting the same chat model", () => {
+    const from = state("chat-model", { chatModelId: "qwen3.5-9b" })
+    expect(
+      next(from, { type: "select-chat-model", chatModelId: "qwen3.5-9b" }, chat)
+    ).toBe(from)
+  })
+
+  it("goes back Install → Chat model → Blueprint, keeping both picks", () => {
+    const install = state("install", { chatModelId: "qwen3.5-4b" })
+    const chatModel = next(install, BACK, chat)
+    expect(chatModel).toEqual(
+      state("chat-model", { chatModelId: "qwen3.5-4b" })
+    )
+    expect(next(chatModel, BACK, chat)).toEqual(
+      state("blueprint", { chatModelId: "qwen3.5-4b" })
+    )
+  })
+
+  it("skips the Chat model step while Chat is off", () => {
+    expect(next(state("blueprint"), CONTINUE).step).toBe("install")
+    expect(next(state("install"), BACK).step).toBe("blueprint")
+  })
+})
+
 describe("firstRunBackStep", () => {
   it("matches what Back does", () => {
     const steps: FirstRunStep[] = [
@@ -144,9 +198,14 @@ describe("firstRunBackStep", () => {
       "storage",
       "gpu",
       "blueprint",
+      "chat-model",
       "install",
     ]
-    for (const context of [ctx(), ctx({ specs: weakPc, gpu: mixedGpu })]) {
+    for (const context of [
+      ctx(),
+      ctx({ specs: weakPc, gpu: mixedGpu }),
+      ctx({ chatEnabled: true }),
+    ]) {
       for (const step of steps) {
         const back = firstRunBackStep(step, context)
         const moved = next(state(step), BACK, context)

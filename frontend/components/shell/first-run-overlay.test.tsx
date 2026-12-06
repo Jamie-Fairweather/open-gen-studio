@@ -3,8 +3,13 @@ import type React from "react"
 import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { Blueprint, DownloadSpec } from "@/lib/host"
-import { makeDownloadJob, makeGpuAdapter, makeGpuInfo } from "@/test/fixtures"
+import type { Blueprint, DownloadSpec, PromptToolsModels } from "@/lib/host"
+import {
+  makeDownloadJob,
+  makeGpuAdapter,
+  makeGpuInfo,
+  makePromptToolsModels,
+} from "@/test/fixtures"
 import type { HostFns } from "@/test/mocks/host"
 
 const useMediaQuery = vi.hoisted(() => vi.fn(() => false))
@@ -115,7 +120,16 @@ const store = vi.hoisted(() => ({
   passInstallGates: vi.fn<
     (row: { kind: "blueprint"; id: string }) => Promise<boolean>
   >(async () => true),
+  promptToolsModels: null as PromptToolsModels | null,
+  setPromptToolsModels: vi.fn((models: PromptToolsModels) => {
+    store.promptToolsModels = models
+  }),
+  refreshPromptToolsModels: vi.fn(async () => {}),
 }))
+
+// Chat mode's flag: off unless a test turns it on.
+const chatFlag = vi.hoisted(() => ({ on: false }))
+vi.mock("@/lib/chat/flag", () => ({ chatEnabled: () => chatFlag.on }))
 
 const host = await vi.hoisted(async () => {
   const { makeDownloadJob } = await import("@/test/fixtures")
@@ -163,6 +177,13 @@ const host = await vi.hoisted(async () => {
       queued: [],
       history: [],
     })),
+    listPromptToolsModels: vi.fn<HostFns["listPromptToolsModels"]>(),
+    setPromptToolsModel: vi.fn<HostFns["setPromptToolsModel"]>(async () => {}),
+    ensureDownload: vi.fn<HostFns["ensureDownload"]>(async () => ({
+      status: "queued",
+      jobId: "chat-job",
+      message: null,
+    })),
   }
 })
 
@@ -193,6 +214,11 @@ vi.mock("@/lib/host", () => ({
     host.getDriveSpace(...a),
   listDownloads: (...a: Parameters<typeof host.listDownloads>) =>
     host.listDownloads(...a),
+  listPromptToolsModels: () => host.listPromptToolsModels(),
+  setPromptToolsModel: (...a: Parameters<typeof host.setPromptToolsModel>) =>
+    host.setPromptToolsModel(...a),
+  ensureDownload: (...a: Parameters<typeof host.ensureDownload>) =>
+    host.ensureDownload(...a),
   gallerySrc: (p: string) => p,
 }))
 
@@ -216,6 +242,8 @@ vi.mock("@/components/shell/first-run-install-progress", () => ({
 }))
 
 import { FirstRunOverlay } from "./first-run-overlay"
+
+const GB = 1024 ** 3
 
 function readyComfy() {
   return {
@@ -269,6 +297,16 @@ describe("FirstRunOverlay", () => {
       jobId: "bp-job",
     })
     store.reloadBlueprints.mockResolvedValue(true)
+    chatFlag.on = false
+    store.promptToolsModels = null
+    host.listPromptToolsModels.mockResolvedValue(
+      makePromptToolsModels({ recommended: "qwen3.5-9b", vramBytes: 12 * GB })
+    )
+    host.ensureDownload.mockResolvedValue({
+      status: "queued",
+      jobId: "chat-job",
+      message: null,
+    })
     store.startupHydrated = true
     store.firstRunComplete = false
     store.blueprintsLoaded = true
@@ -749,6 +787,7 @@ describe("FirstRunOverlay", () => {
         step: "install",
         blueprintId: "other-official",
         specsBypassed: false,
+        chatModelId: null,
       })
     )
   })
@@ -850,6 +889,7 @@ describe("FirstRunOverlay", () => {
           step: "install",
           blueprintId: "flux3-image-klein",
           specsBypassed: false,
+          chatModelId: null,
         })
       )
     })
@@ -883,6 +923,7 @@ describe("FirstRunOverlay", () => {
           step: "install",
           blueprintId: "z-image-turbo",
           specsBypassed: false,
+          chatModelId: null,
         })
       )
     })
@@ -1031,6 +1072,191 @@ describe("FirstRunOverlay", () => {
     expect(store.handleInstallComfy).not.toHaveBeenCalled()
   })
 
+  describe("Chat model step (Chat mode on)", () => {
+    beforeEach(() => {
+      chatFlag.on = true
+    })
+
+    it("comes after Blueprint, can't be skipped, preselects the recommended model and saves the pick", async () => {
+      const user = userEvent.setup()
+      render(<FirstRunOverlay />)
+      await screen.findByText("Pick your first Blueprint")
+      await user.click(screen.getByRole("button", { name: /Other Pack/i }))
+      await waitForEnabled("Continue")
+      await user.click(screen.getByRole("button", { name: "Continue" }))
+
+      expect(
+        await screen.findByText("Choose your chat model")
+      ).toBeInTheDocument()
+      expect(screen.getByText("Setup · Chat model")).toBeInTheDocument()
+      const nine = screen.getByText("Qwen3.5 9B").closest("button")!
+      const four = screen.getByText("Qwen3.5 4B").closest("button")!
+      expect(nine).toHaveAttribute("aria-pressed", "true")
+      expect(four).toHaveAttribute("aria-pressed", "false")
+      expect(nine).toHaveTextContent("needs about 12 GB of GPU memory")
+      expect(four).toHaveTextContent("needs about 8 GB of GPU memory")
+      expect(
+        screen.queryByRole("button", { name: /skip|later/i })
+      ).not.toBeInTheDocument()
+
+      await user.click(four)
+      await waitForEnabled("Continue")
+      await user.click(screen.getByRole("button", { name: "Continue" }))
+      expect(await screen.findByText("Installing")).toBeInTheDocument()
+      expect(host.setSetting).toHaveBeenCalledWith(
+        "ui_first_run_v1",
+        JSON.stringify({
+          step: "install",
+          blueprintId: "other-official",
+          specsBypassed: false,
+          chatModelId: "qwen3.5-4b",
+        })
+      )
+      expect(
+        screen.getByRole("button", { name: "Change chat model" })
+      ).toBeInTheDocument()
+    })
+
+    it("goes back from the Chat model step to Blueprint", async () => {
+      const user = userEvent.setup()
+      host.listSettings.mockResolvedValue({
+        ui_first_run_v1: JSON.stringify({
+          step: "chat-model",
+          blueprintId: "krea2-turbo",
+        }),
+      })
+      render(<FirstRunOverlay />)
+      expect(
+        await screen.findByText("Choose your chat model")
+      ).toBeInTheDocument()
+      await waitForEnabled("Back")
+      await user.click(screen.getByRole("button", { name: "Back" }))
+      expect(
+        await screen.findByText("Pick your first Blueprint")
+      ).toBeInTheDocument()
+    })
+
+    it("asks for a chat model when an older save on Install has none", async () => {
+      host.listSettings.mockResolvedValue({
+        ui_first_run_v1: JSON.stringify({
+          step: "install",
+          blueprintId: "krea2-turbo",
+          specsBypassed: false,
+        }),
+      })
+      render(<FirstRunOverlay />)
+      expect(
+        await screen.findByText("Choose your chat model")
+      ).toBeInTheDocument()
+    })
+
+    it("starts the chat model download with the Blueprint, and finishes only once both are installed", async () => {
+      host.listSettings.mockResolvedValue({
+        ui_first_run_v1: JSON.stringify({
+          step: "install",
+          blueprintId: "krea2-turbo",
+          specsBypassed: false,
+          chatModelId: "qwen3.5-9b",
+        }),
+      })
+      host.listDownloads.mockResolvedValue({
+        active: null,
+        paused: [],
+        queued: [
+          makeDownloadJob({
+            id: "chat-job",
+            kind: "prompt-tools",
+            spec: { kind: "prompt-tools", provider: "qwen3.5-9b" },
+            status: "queued",
+          }),
+        ],
+        history: [],
+      })
+      store.runtimes = [readyComfy()] as never[]
+      const { rerender } = render(<FirstRunOverlay />)
+      await waitFor(() => {
+        expect(store.requestBlueprintInstall).toHaveBeenCalledWith(
+          "krea2-turbo",
+          { notify: false }
+        )
+      })
+      await waitFor(() => {
+        expect(host.ensureDownload).toHaveBeenCalledWith({
+          kind: "prompt-tools",
+          provider: "qwen3.5-9b",
+        })
+      })
+
+      // The Blueprint lands first: setup keeps waiting for the chat model.
+      store.blueprints = [
+        { ...store.blueprints[0]!, modelsReady: 1 },
+      ] as never[]
+      rerender(<FirstRunOverlay />)
+      await act(async () => {})
+      expect(store.markFirstRunComplete).not.toHaveBeenCalled()
+
+      store.promptToolsModels = makePromptToolsModels({
+        installed: ["qwen3.5-9b"],
+        recommended: "qwen3.5-9b",
+      })
+      rerender(<FirstRunOverlay />)
+      await waitFor(() => {
+        expect(store.markFirstRunComplete).toHaveBeenCalledTimes(1)
+      })
+      expect(host.setPromptToolsModel).toHaveBeenCalledWith("qwen3.5-9b")
+    })
+
+    it("saves the chat model and finishes once, even when it re-renders during the save", async () => {
+      host.listSettings.mockResolvedValue({
+        ui_first_run_v1: JSON.stringify({
+          step: "install",
+          blueprintId: "krea2-turbo",
+          chatModelId: "qwen3.5-4b",
+        }),
+      })
+      let saved!: () => void
+      host.setPromptToolsModel.mockImplementation(
+        () => new Promise<void>((resolve) => (saved = resolve))
+      )
+      store.runtimes = [readyComfy()] as never[]
+      store.blueprints = [
+        { ...store.blueprints[0]!, modelsReady: 1 },
+      ] as never[]
+      host.listPromptToolsModels.mockResolvedValue(
+        makePromptToolsModels({ installed: ["qwen3.5-4b"] })
+      )
+      const { rerender } = render(<FirstRunOverlay />)
+      await waitFor(() => {
+        expect(host.setPromptToolsModel).toHaveBeenCalledWith("qwen3.5-4b")
+      })
+
+      // A Catalog reload lands while the save is still on its way.
+      store.blueprints = [...store.blueprints] as never[]
+      rerender(<FirstRunOverlay />)
+      await act(async () => {})
+      await act(async () => saved())
+      await waitFor(() => {
+        expect(store.markFirstRunComplete).toHaveBeenCalledTimes(1)
+      })
+      expect(host.setPromptToolsModel).toHaveBeenCalledTimes(1)
+    })
+
+    it("shows a chat model download that failed with Retry", async () => {
+      host.listSettings.mockResolvedValue({
+        ui_first_run_v1: JSON.stringify({
+          step: "install",
+          blueprintId: "krea2-turbo",
+          chatModelId: "qwen3.5-9b",
+        }),
+      })
+      host.ensureDownload.mockRejectedValue(new Error("Disk full"))
+      store.runtimes = [readyComfy()] as never[]
+      render(<FirstRunOverlay />)
+      expect(await screen.findByText("error:Disk full")).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument()
+    })
+  })
+
   describe("Install step controls", () => {
     function resumeOnInstall() {
       host.listSettings.mockResolvedValue({
@@ -1100,6 +1326,59 @@ describe("FirstRunOverlay", () => {
       expect(store.pauseDownload).toHaveBeenCalledWith("bp-job")
     })
 
+    it("pauses and resumes the chat model download with the Blueprint's (Chat mode on)", async () => {
+      const user = userEvent.setup()
+      chatFlag.on = true
+      host.listSettings.mockResolvedValue({
+        ui_first_run_v1: JSON.stringify({
+          step: "install",
+          blueprintId: "krea2-turbo",
+          chatModelId: "qwen3.5-9b",
+        }),
+      })
+      store.runtimes = [readyComfy()] as never[]
+      const blueprintJob = makeDownloadJob({
+        id: "bp-job",
+        kind: "blueprint",
+        spec: { kind: "blueprint", id: "krea2-turbo" },
+        status: "running",
+      })
+      const chatJob = makeDownloadJob({
+        id: "chat-job",
+        kind: "prompt-tools",
+        spec: { kind: "prompt-tools", provider: "qwen3.5-9b" },
+        status: "queued",
+      })
+      store.downloadSnapshot = {
+        active: blueprintJob,
+        paused: [],
+        queued: [chatJob],
+        history: [],
+      }
+      const { rerender } = render(<FirstRunOverlay />)
+      expect(await screen.findByText("Installing")).toBeInTheDocument()
+      await waitForEnabled("Pause")
+      await user.click(screen.getByRole("button", { name: "Pause" }))
+      expect(store.pauseDownload).toHaveBeenCalledWith("bp-job")
+      expect(store.pauseDownload).toHaveBeenCalledWith("chat-job")
+
+      store.downloadSnapshot = {
+        active: null,
+        paused: [
+          { ...blueprintJob, status: "paused" },
+          { ...chatJob, status: "paused" },
+        ],
+        queued: [],
+        history: [],
+      } as never
+      rerender(<FirstRunOverlay />)
+      expect(await screen.findByText("Installing (paused)")).toBeInTheDocument()
+      await waitForEnabled("Resume")
+      await user.click(screen.getByRole("button", { name: "Resume" }))
+      expect(store.resumeDownload).toHaveBeenCalledWith("bp-job")
+      expect(store.resumeDownload).toHaveBeenCalledWith("chat-job")
+    })
+
     it("Change Blueprint cancels only the Blueprint download and goes back to the picker", async () => {
       const user = userEvent.setup()
       resumeOnInstall()
@@ -1146,6 +1425,7 @@ describe("FirstRunOverlay", () => {
           step: "blueprint",
           blueprintId: "krea2-turbo",
           specsBypassed: false,
+          chatModelId: null,
         })
       )
 

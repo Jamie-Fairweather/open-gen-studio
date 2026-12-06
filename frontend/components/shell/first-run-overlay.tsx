@@ -3,6 +3,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react"
 import { BrandMark } from "@/components/brand/brand-mark"
 import { BlueprintStep } from "@/components/shell/first-run/blueprint-step"
+import { ChatModelStep } from "@/components/shell/first-run/chat-model-step"
 import { GpuStep } from "@/components/shell/first-run/gpu-step"
 import { InstallStep } from "@/components/shell/first-run/install-step"
 import { SpecsStep } from "@/components/shell/first-run/specs-step"
@@ -19,6 +20,7 @@ import { InstallGateDialogs } from "@/components/studio/install-gate-dialogs"
 import { useStudioStore } from "@/components/studio/store"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import { useModalLayer } from "@/hooks/use-modal-layer"
+import { chatEnabled } from "@/lib/chat/flag"
 import {
   bytesToGb,
   firstRunBackStep,
@@ -43,6 +45,7 @@ import {
   getDataDirInfo,
   getSystemSpecs,
   isTauri,
+  listPromptToolsModels,
   listSettings,
   setSetting,
   type DataDirInfo,
@@ -55,13 +58,19 @@ const INITIAL_WIZARD: FirstRunState = {
   step: "blueprint",
   blueprintId: null,
   specsBypassed: false,
+  chatModelId: null,
+}
+
+function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
 }
 
 /**
  * First-run wizard: a modal cover over the studio until ComfyUI and the first Blueprint
- * are installed, then it saves `first_run_complete` and never shows again. It loads and
- * saves progress, runs `firstRunWizardTransition` for every step move, and renders one
- * step component at a time (`./first-run/*`).
+ * (and, with Chat mode on, the chat model) are installed, then it saves
+ * `first_run_complete` and never shows again. It loads and saves progress, runs
+ * `firstRunWizardTransition` for every step move, and renders one step component at a
+ * time (`./first-run/*`).
  */
 export function FirstRunOverlay() {
   const startupHydrated = useStudioStore((s) => s.startupHydrated)
@@ -77,8 +86,12 @@ export function FirstRunOverlay() {
   const setGpuVendorDialogOpen = useStudioStore((s) => s.setGpuVendorDialogOpen)
   const setFirstRunCoverReady = useStudioStore((s) => s.setFirstRunCoverReady)
   const passInstallGates = useStudioStore((s) => s.passInstallGates)
+  const promptToolsModels = useStudioStore((s) => s.promptToolsModels)
+  const setPromptToolsModels = useStudioStore((s) => s.setPromptToolsModels)
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)")
   const coverRef = useRef<HTMLDivElement>(null)
+  // Chat mode on: setup asks for the chat model and installs it with the Blueprint.
+  const chatOn = chatEnabled()
 
   const [wizard, setWizard] = useState<FirstRunState>(INITIAL_WIZARD)
   const [bootstrapped, setBootstrapped] = useState(false)
@@ -91,6 +104,8 @@ export function FirstRunOverlay() {
   const [accountDeclinedId, setAccountDeclinedId] = useState<string | null>(
     null
   )
+  // Why the chat model list couldn't be loaded (the Chat model step shows it with Retry).
+  const [chatModelsError, setChatModelsError] = useState<string | null>(null)
 
   const gateOpen = isTauri() && needsFirstRun(firstRunComplete)
   const cover = useCoverPhase({
@@ -115,6 +130,8 @@ export function FirstRunOverlay() {
   const install = useFirstRunInstall({
     step: wizard.step,
     blueprintId: wizard.blueprintId,
+    chatModelRequired: chatOn,
+    chatModelId: wizard.chatModelId,
     hidden: phase === "hidden",
   })
   const stage = useStageHandoff({ step: wizard.step, reducedMotion })
@@ -136,13 +153,24 @@ export function FirstRunOverlay() {
       // Startup already asked for the GPU; reuse it. If that answer hasn't landed yet,
       // the backend shares its single probe with this call rather than probing again.
       const knownGpu = useStudioStore.getState().gpu
-      const [settings, dataDir, specsRaw, gpuInfo] = await Promise.all([
-        listSettings().catch(() => ({}) as Record<string, string>),
-        getDataDirInfo().catch(() => null),
-        getSystemSpecs().catch(() => null),
-        knownGpu ? null : detectGpu().catch(() => null),
-      ])
+      const withChat = chatEnabled()
+      const [settings, dataDir, specsRaw, gpuInfo, chatModels] =
+        await Promise.all([
+          listSettings().catch(() => ({}) as Record<string, string>),
+          getDataDirInfo().catch(() => null),
+          getSystemSpecs().catch(() => null),
+          knownGpu ? null : detectGpu().catch(() => null),
+          // The Chat model step's choices: sizes, and the one this GPU suits.
+          withChat
+            ? listPromptToolsModels().then(
+                (models) => ({ models, error: null }),
+                (e: unknown) => ({ models: null, error: errorText(e) })
+              )
+            : null,
+        ])
       if (cancelled) return
+      if (chatModels?.models) setPromptToolsModels(chatModels.models)
+      setChatModelsError(chatModels?.error ?? null)
       if (dataDir) setStorageInfo(dataDir)
       if (gpuInfo) setGpu(gpuInfo)
       const gpu = gpuInfo ?? useStudioStore.getState().gpu
@@ -159,6 +187,7 @@ export function FirstRunOverlay() {
         catalog: officialBlueprintsForFirstRun(
           useStudioStore.getState().blueprints
         ),
+        chatEnabled: withChat,
       })
       applyResume(resume)
       // First-run GPU pick lives in this overlay — never open the dialog.
@@ -176,6 +205,7 @@ export function FirstRunOverlay() {
     bootstrapped,
     setGpu,
     setGpuVendorDialogOpen,
+    setPromptToolsModels,
   ])
 
   // Signal StartupOverlay only once we're fully covering (opaque shell + content).
@@ -188,13 +218,20 @@ export function FirstRunOverlay() {
     gpu,
     specs: systemSpecs,
     storageChosen: storageInfo?.storageChosen ?? true,
+    chatEnabled: chatOn,
   }
   const catalog = officialBlueprintsForFirstRun(blueprints)
   const vramGb = bytesToGb(systemSpecs?.vramBytes)
 
-  /** Move the wizard and save the new step (a Blueprint pick alone isn't saved). */
-  async function send(event: FirstRunWizardEvent) {
-    const next = firstRunWizardTransition(wizard, event, wizardContext)
+  /**
+   * Move the wizard through `events` in order and save the new step (a pick alone isn't
+   * saved).
+   */
+  async function send(...events: FirstRunWizardEvent[]) {
+    const next = events.reduce(
+      (state, event) => firstRunWizardTransition(state, event, wizardContext),
+      wizard
+    )
     if (next === wizard) return
     setWizard(next)
     if (next.step === wizard.step) return
@@ -223,6 +260,16 @@ export function FirstRunOverlay() {
       if (!passed) return
     }
     await send({ type: "continue" })
+  }
+
+  /** Load the chat model list again, after it failed (the Chat model step's Retry). */
+  async function retryChatModels() {
+    try {
+      setPromptToolsModels(await listPromptToolsModels())
+      setChatModelsError(null)
+    } catch (e) {
+      setChatModelsError(errorText(e))
+    }
   }
 
   const goBack = () => void send({ type: "back" })
@@ -306,11 +353,34 @@ export function FirstRunOverlay() {
             onBack={goBack}
           />
         )
+      case "chat-model":
+        return (
+          <ChatModelStep
+            models={promptToolsModels}
+            loadError={chatModelsError}
+            selectedId={wizard.chatModelId}
+            onSelect={(id) =>
+              void send({ type: "select-chat-model", chatModelId: id })
+            }
+            onRetry={retryChatModels}
+            // The step shows the recommended model as picked until the user picks one,
+            // so Continue records what it shows before moving on.
+            onContinue={(id) =>
+              void send(
+                { type: "select-chat-model", chatModelId: id },
+                { type: "continue" }
+              )
+            }
+            onBack={goBack}
+          />
+        )
       case "install":
         return (
           <InstallStep
             title={install.status.title}
             blueprintId={wizard.blueprintId}
+            chatModelId={chatOn ? wizard.chatModelId : null}
+            backLabel={chatOn ? "Change chat model" : "Change Blueprint"}
             comfyReady={install.status.runtimeReady}
             error={install.error}
             onRetry={install.retry}

@@ -3,6 +3,8 @@ import { blueprintVramFit, hasAtLeastGb } from "@/lib/hardware-fit"
 import type {
   Blueprint,
   GpuInfo,
+  PromptToolsModelId,
+  PromptToolsModels,
   RuntimeInstall,
   SettingKey,
   SystemSpecs,
@@ -14,18 +16,28 @@ export const SETTING_FIRST_RUN_STATE = "ui_first_run_v1" satisfies SettingKey
 export const SETTING_FIRST_RUN_COMPLETE =
   "first_run_complete" satisfies SettingKey
 
-/** First-run wizard page; `resolveFirstRunStep` may skip GPU/Specs when they don't apply. */
-export type FirstRunStep = "specs" | "storage" | "gpu" | "blueprint" | "install"
+/**
+ * First-run wizard page; `resolveFirstRunStep` may skip GPU/Specs when they don't apply,
+ * and Chat model while Chat mode is off (`chatEnabled`).
+ */
+export type FirstRunStep =
+  "specs" | "storage" | "gpu" | "blueprint" | "chat-model" | "install"
 
 /**
  * Persisted first-run snapshot (`ui_first_run_v1`); invalid/unknown `step` parses as null.
- * Older saves also carry `hfSkipped`; nothing reads it, so parsing drops it.
+ * Older saves also carry `hfSkipped`; nothing reads it, so parsing drops it. Saves from
+ * before the Chat model step have no `chatModelId` and parse with null.
  */
 export type FirstRunState = {
   step: FirstRunStep
   blueprintId: string | null
   /** User bypassed the under-spec hardware warning. */
   specsBypassed: boolean
+  /**
+   * The chat model picked on the Chat model step (a Prompt Tools model), or null before a
+   * pick. Only used while Chat mode is on.
+   */
+  chatModelId: PromptToolsModelId | null
 }
 
 /** Product floor for local generation (Surface / iGPU machines typically fail this). */
@@ -70,8 +82,34 @@ const FIRST_RUN_STEPS: FirstRunStep[] = [
   "storage",
   "gpu",
   "blueprint",
+  "chat-model",
   "install",
 ]
+
+/** The chat models setup offers (the Prompt Tools models), largest first. */
+const CHAT_MODEL_IDS = [
+  "qwen3.5-9b",
+  "qwen3.5-4b",
+] as const satisfies readonly PromptToolsModelId[]
+
+function parseChatModelId(raw: unknown): PromptToolsModelId | null {
+  return CHAT_MODEL_IDS.find((id) => id === raw) ?? null
+}
+
+/**
+ * The chat model to show as picked: `preferred` when the Prompt Tools model list has it,
+ * else the one the host recommends for this GPU. Null until the list has loaded.
+ */
+export function pickChatModelId(
+  models: PromptToolsModels | null | undefined,
+  preferred: PromptToolsModelId | null | undefined
+): PromptToolsModelId | null {
+  if (!models) return null
+  if (preferred && models.models.some((m) => m.id === preferred)) {
+    return preferred
+  }
+  return models.recommended
+}
 
 /**
  * Steps older versions saved that no longer exist, and where they resume now. First-run
@@ -103,6 +141,7 @@ export function parseFirstRunState(
           ? parsed.blueprintId
           : null,
       specsBypassed: Boolean(parsed.specsBypassed),
+      chatModelId: parseChatModelId(parsed.chatModelId),
     }
   } catch {
     return null
@@ -310,8 +349,9 @@ export function stepAfterStorage(
 }
 
 /**
- * First-run order: Specs (if under min) → Storage → GPU (if needed) → Blueprint → Install.
- * A pick that needs a token asks for it (and its licences) on the Blueprint step.
+ * First-run order: Specs (if under min) → Storage → GPU (if needed) → Blueprint → Chat
+ * model (while Chat mode is on) → Install. A pick that needs a token asks for it (and its
+ * licences) on the Blueprint step.
  */
 export function resolveFirstRunStep(opts: {
   persisted: FirstRunState | null
@@ -319,6 +359,8 @@ export function resolveFirstRunStep(opts: {
   savedVendor: string | null | undefined
   storageChosen: boolean
   specs: SystemSpecs | null
+  /** Chat mode is on, so setup asks for a chat model. Off when left out. */
+  chatEnabled?: boolean
 }): FirstRunStep {
   const { persisted, gpu, savedVendor, storageChosen, specs } = opts
   // Force flag: re-show Hardware on each cold start (session Continue still works).
@@ -328,13 +370,18 @@ export function resolveFirstRunStep(opts: {
   if (needsSpecsStep({ specs, gpu, specsBypassed })) return "specs"
   if (!storageChosen) return "storage"
   const afterStorage = stepAfterStorage(gpu, savedVendor)
-  // Install needs a pick and a saved GPU: the ComfyUI download is built for that GPU.
+  // Chat model and Install need a pick and a saved GPU: the ComfyUI download is built for
+  // that GPU. While Chat mode is on, Install also needs a chat model pick, so a save from
+  // before that step asks for one first. With Chat off the Chat model step doesn't apply.
   if (
-    persisted?.step === "install" &&
+    (persisted?.step === "install" || persisted?.step === "chat-model") &&
     persisted.blueprintId &&
     afterStorage === "blueprint"
   ) {
-    return "install"
+    if (!opts.chatEnabled) return "install"
+    return persisted.step === "install" && persisted.chatModelId
+      ? "install"
+      : "chat-model"
   }
   // Everything else (Specs, Storage, GPU, Blueprint, nothing saved) resumes at the first
   // step after Storage that still applies.

@@ -24,6 +24,8 @@ import type {
   DownloadJobView,
   DownloadSnapshot,
   DownloadStepView,
+  PromptToolsModelId,
+  PromptToolsModelInfo,
 } from "@/lib/host"
 
 /** The runtime job's steps (`download_manager::plan::runtime_steps`): ComfyUI only. */
@@ -104,10 +106,37 @@ export function previewBlueprintSteps(
   ]
 }
 
+/**
+ * Placeholder step for the chat model until its download job is enqueued: its one file,
+ * sized from the Prompt Tools model list when that has loaded.
+ */
+export function previewChatModelSteps(
+  id: PromptToolsModelId,
+  model: PromptToolsModelInfo | null
+): DownloadStepView[] {
+  return [
+    {
+      id: `chat-model-preview-${id}`,
+      idx: 0,
+      stepKind: "http",
+      label: model?.name ?? id,
+      status: "queued",
+      bytesDone: 0,
+      bytesTotal: model?.downloadBytes ?? null,
+      error: null,
+      checking: null,
+    },
+  ]
+}
+
 /** First-run install rail props: download snapshot, blueprint, and retry ownership. */
 export type FirstRunInstallProgressProps = {
   snapshot: DownloadSnapshot
   blueprintId: string | null
+  /** The chat model setup installs too (Chat mode on), or null / left out for none. */
+  chatModelId?: PromptToolsModelId | null
+  /** That chat model's row in the Prompt Tools model list, for its preview step. */
+  chatModel?: PromptToolsModelInfo | null
   comfyReady: boolean
   speedBps: number
   runtimeMessage: string | null
@@ -118,12 +147,15 @@ export type FirstRunInstallProgressProps = {
 }
 
 /**
- * First-run install rail: merges runtime + blueprint jobs, using preview steps until the
- * blueprint job exists. One bar covers both (`firstRunInstallProgress`), in whole percents.
+ * First-run install rail: merges the runtime, blueprint and (with Chat on) chat model
+ * jobs, using preview steps until a model job exists. One bar covers them all
+ * (`firstRunInstallProgress`), in whole percents.
  */
 export function FirstRunInstallProgress({
   snapshot,
   blueprintId,
+  chatModelId = null,
+  chatModel = null,
   comfyReady,
   speedBps,
   runtimeMessage,
@@ -137,6 +169,13 @@ export function FirstRunInstallProgress({
         snapshot,
         (j) => j.kind === "blueprint" && blueprintIdOf(j) === blueprintId
       )
+    : null
+  const isChatModelJob = (j: DownloadJobView) =>
+    chatModelId != null &&
+    j.spec.kind === "prompt-tools" &&
+    j.spec.provider === chatModelId
+  const chatModelJob = chatModelId
+    ? currentOrLatestJob(snapshot, isChatModelJob)
     : null
 
   const needsPreview = Boolean(blueprintId && !blueprintJob?.steps.length)
@@ -181,20 +220,27 @@ export function FirstRunInstallProgress({
     : needsPreview && blueprintPreview?.id === blueprintId
       ? blueprintPreview.steps
       : []
+  const chatModelSteps = chatModelJob?.steps.length
+    ? chatModelJob.steps
+    : chatModelId
+      ? previewChatModelSteps(chatModelId, chatModel)
+      : []
   const combined = [
     ...runtimeSteps.map((s) => ({ step: s, key: `runtime:${s.id}` })),
     ...blueprintSteps.map((s) => ({ step: s, key: `blueprint:${s.id}` })),
+    ...chatModelSteps.map((s) => ({ step: s, key: `chat-model:${s.id}` })),
   ]
 
   const activeJob =
     snapshot.active &&
     (snapshot.active.kind === "runtime" ||
       (snapshot.active.kind === "blueprint" &&
-        blueprintIdOf(snapshot.active) === blueprintId))
+        blueprintIdOf(snapshot.active) === blueprintId) ||
+      isChatModelJob(snapshot.active))
       ? snapshot.active
       : !comfyReady
         ? runtimeJob
-        : blueprintJob
+        : (blueprintJob ?? chatModelJob)
 
   const activeStep = activeStepOf(activeJob)
   // Live backend line — used for % sub-progress (extract), not as the title.
@@ -210,6 +256,7 @@ export function FirstRunInstallProgress({
   const progress = firstRunInstallProgress({
     runtimeSteps,
     blueprintSteps,
+    chatModelSteps,
     runtimeDetailPct: detailProgress,
   })
   // Keep the title on the active step label so it matches the list. Only show

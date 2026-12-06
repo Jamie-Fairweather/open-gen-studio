@@ -42,20 +42,23 @@ export function resumeFirstRun(
     savedVendor: input.savedVendor,
     storageChosen: input.storageChosen,
     specs: input.specs,
+    chatEnabled: input.chatEnabled,
   })
   const blueprintId = pickFirstRunBlueprintId(
     input.catalog,
     input.persisted?.blueprintId,
     bytesToGb(input.specs?.vramBytes)
   )
-  // Install carries on with the saved pick only. With none (e.g. the Catalog failed to
-  // load) go back to Blueprint, which shows the load error and Retry instead of waiting
-  // forever; with one the Catalog no longer lists (a Blueprint an update retired), go back
-  // so the user picks again rather than installing a Blueprint they never chose.
+  // Chat model and Install carry on with the saved pick only. With none (e.g. the Catalog
+  // failed to load) go back to Blueprint, which shows the load error and Retry instead of
+  // waiting forever; with one the Catalog no longer lists (a Blueprint an update retired),
+  // go back so the user picks again rather than installing a Blueprint they never chose.
   const keepsPick = blueprintId === input.persisted?.blueprintId
+  const afterBlueprint = step === "chat-model" || step === "install"
   return {
-    step: step === "install" && !keepsPick ? "blueprint" : step,
+    step: afterBlueprint && !keepsPick ? "blueprint" : step,
     blueprintId,
     specsBypassed: Boolean(input.persisted?.specsBypassed),
+    chatModelId: input.persisted?.chatModelId ?? null,
   }
 }

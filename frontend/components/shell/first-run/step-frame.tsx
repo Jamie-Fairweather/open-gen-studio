@@ -11,6 +11,7 @@ const STEP_LABEL: Record<FirstRunStep, string> = {
   storage: "Storage",
   gpu: "GPU",
   blueprint: "Blueprint",
+  "chat-model": "Chat model",
   install: "Install",
 }
 

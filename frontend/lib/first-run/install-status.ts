@@ -5,6 +5,8 @@ import type {
   Blueprint,
   DownloadJobView,
   DownloadSnapshot,
+  PromptToolsModelId,
+  PromptToolsModels,
   RuntimeInstall,
 } from "@/lib/host"
 import { latestFinishedJob } from "./downloads"
@@ -20,6 +22,13 @@ export type FirstRunInstallInput = {
   runtimes: RuntimeInstall[]
   blueprints: Blueprint[]
   blueprintId: string | null
+  /**
+   * The chat model setup installs with the Blueprint (Chat mode on). Null or left out
+   * when there is none to install (Chat off, or nothing picked yet).
+   */
+  chatModelId?: PromptToolsModelId | null
+  /** The Prompt Tools model list, which says whether the chat model is installed. */
+  promptToolsModels?: PromptToolsModels | null
 }
 
 /** Where the first-run install stands, read from the runtimes, Catalog and download queue. */
@@ -45,9 +54,18 @@ export type FirstRunInstallStatus = {
    * failure: in setup only "Change Blueprint" cancels, and picking it again starts afresh.
    */
   blueprintJobFailed: boolean
+  /** The picked chat model's file is installed; false when there is no chat model to install. */
+  chatModelInstalled: boolean
+  /** The picked chat model's running, paused or queued (and not failed) job. */
+  pendingChatModelJob: DownloadJobView | null
+  /** The picked chat model's job is running (and not failed) or queued. */
+  chatModelJobPending: boolean
+  /** The picked chat model's last job failed, once ComfyUI is done (like the Blueprint's). */
+  chatModelJobFailed: boolean
   /**
    * The setup job Pause / Resume acts on: ComfyUI's while it installs, else the picked
-   * Blueprint's. Null while neither has a job running, paused or queued.
+   * Blueprint's, else the chat model's. Null while none has a job running, paused or
+   * queued.
    */
   setupJob: DownloadJobView | null
   /** The message for whatever failed, or null while nothing has. */
@@ -61,6 +79,7 @@ export function deriveFirstRunInstall(
   input: FirstRunInstallInput
 ): FirstRunInstallStatus {
   const { snapshot, runtimes, blueprints, blueprintId } = input
+  const chatModelId = input.chatModelId ?? null
   const comfy = runtimes.find((r) => r.engine === "comfyui")
   const runtimeReady = isComfyReady(runtimes)
   const blueprint = blueprintId
@@ -73,6 +92,14 @@ export function deriveFirstRunInstall(
     blueprintId != null &&
     blueprintIdOf(job) === blueprintId
   const isRuntimeJob = (job: DownloadJobView) => job.kind === "runtime"
+  const isChatModelJob = (job: DownloadJobView) =>
+    chatModelId != null &&
+    job.spec.kind === "prompt-tools" &&
+    job.spec.provider === chatModelId
+  const chatModelInstalled = Boolean(
+    chatModelId &&
+    input.promptToolsModels?.models.some((m) => m.id === chatModelId && m.ready)
+  )
 
   // A paused job is still this setup's job: it waits for Resume, not for a new start.
   const unfinished = unfinishedJobs(snapshot)
@@ -86,6 +113,10 @@ export function deriveFirstRunInstall(
       (job) => isPickedBlueprintJob(job) && job.status !== "error"
     ) ?? null
   const blueprintJobPending = pendingBlueprintJob != null
+  const pendingChatModelJob =
+    unfinished.find((job) => isChatModelJob(job) && job.status !== "error") ??
+    null
+  const chatModelJobPending = pendingChatModelJob != null
   const pendingRuntimeJob = unfinished.find(isRuntimeJob) ?? null
   const runtimeJobPending = pendingRuntimeJob != null
 
@@ -100,6 +131,12 @@ export function deriveFirstRunInstall(
       ? null
       : (failedJob(activeBlueprintJob, ["error"]) ??
         failedJob(latestFinishedJob(snapshot, isPickedBlueprintJob), ["error"]))
+  // Same rules as the Blueprint: it only starts once ComfyUI is done.
+  const failedChatModelJob =
+    chatModelJobPending || !runtimeReady || runtimeJobPending
+      ? null
+      : (failedJob(unfinished.find(isChatModelJob) ?? null, ["error"]) ??
+        failedJob(latestFinishedJob(snapshot, isChatModelJob), ["error"]))
 
   // A queued or running runtime job is a fresh attempt: the saved "failed" from the last
   // one stays until that job starts, and must not show as an error meanwhile.
@@ -115,20 +152,29 @@ export function deriveFirstRunInstall(
     blueprintJobPending,
     pendingBlueprintJob,
     blueprintJobFailed: failedBlueprintJob != null,
-    setupJob: pendingRuntimeJob ?? pendingBlueprintJob,
+    chatModelInstalled,
+    pendingChatModelJob,
+    chatModelJobPending,
+    chatModelJobFailed: failedChatModelJob != null,
+    setupJob: pendingRuntimeJob ?? pendingBlueprintJob ?? pendingChatModelJob,
     error: comfyFailed
       ? comfy?.error || "ComfyUI install failed"
       : failedRuntimeJob
         ? failedRuntimeJob.error || "ComfyUI install failed"
         : failedBlueprintJob
           ? failedBlueprintJob.error || "Blueprint install failed"
-          : null,
-    // One title for the whole setup install: the bar under it tracks ComfyUI and the
-    // Blueprint together, and the step list names each part. Configure marks the
-    // runtime ready before the extensions step finishes, so a running or queued runtime
-    // job still counts as installing.
+          : failedChatModelJob
+            ? failedChatModelJob.error || "Chat model install failed"
+            : null,
+    // One title for the whole setup install: the bar under it tracks ComfyUI, the
+    // Blueprint and the chat model together, and the step list names each part.
+    // Configure marks the runtime ready before the extensions step finishes, so a running
+    // or queued runtime job still counts as installing.
     title:
-      !runtimeReady || runtimeJobPending || (blueprint && !blueprintInstalled)
+      !runtimeReady ||
+      runtimeJobPending ||
+      (blueprint && !blueprintInstalled) ||
+      (chatModelId && !chatModelInstalled)
         ? "Installing"
         : "Finishing setup",
   }

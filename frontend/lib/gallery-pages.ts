@@ -41,11 +41,11 @@ export const NO_GALLERY_PAGING: GalleryPaging = Object.freeze({
 
 /**
  * The gallery a studio tab works from: its own on a media tab, the images on Tools
- * (Image to Prompt picks from them), none elsewhere.
+ * (Image to Prompt picks from them) and on Chat (its rail shows them), none elsewhere.
  */
 export function galleryTabFor(tab: StudioTab): MediaCategory | null {
   if (tab === "image" || tab === "video" || tab === "audio") return tab
-  return tab === "tools" ? "image" : null
+  return tab === "tools" || tab === "chat" ? "image" : null
 }
 
 /**

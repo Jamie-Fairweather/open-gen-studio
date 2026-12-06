@@ -109,6 +109,7 @@ describe("layoutRequest", () => {
       layoutRequest({ ...input, layoutBoxes: [box({ label: "  " })] })
     ).toBeNull()
     expect(layoutRequest({ ...input, studioTab: "video" })).toBeNull()
+    expect(layoutRequest({ ...input, studioTab: "chat" })).toBeNull()
     expect(layoutRequest({ ...input, activeArch: "sdxl" })).toBeNull()
     expect(layoutRequest({ ...input, activeArch: null })).toBeNull()
   })

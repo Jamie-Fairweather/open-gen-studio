@@ -132,6 +132,10 @@ describe("findMissingModels", () => {
       findMissingModels(input({ upscaleEnabled: true, studioTab: "video" }))
         .upscaler
     ).toBeNull()
+    expect(
+      findMissingModels(input({ upscaleEnabled: true, studioTab: "chat" }))
+        .upscaler
+    ).toBeNull()
     // The list has not loaded yet: leave it to the host's own check.
     expect(
       findMissingModels(input({ upscaleEnabled: true, upscaleModels: [] }))

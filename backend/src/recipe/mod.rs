@@ -44,9 +44,10 @@ pub(crate) use edit::edit_method;
 pub use edit::EditMethod;
 pub use img2img::{
     inpaint_output_size, read_img2img, set_img2img_image, set_img2img_mask,
-    typescript_img2img_consts, Img2ImgRequest, RecipeFlow, IMG2IMG_DENOISE_DEFAULT, IMG2IMG_KEY,
+    typescript_img2img_consts, Img2ImgRequest, RecipeFlow, IMG2IMG_DENOISE_DEFAULT,
+    IMG2IMG_DENOISE_MIN, IMG2IMG_KEY,
 };
-pub use inpaint::{painted_box, typescript_inpaint_consts, PixelBox};
+pub use inpaint::{painted_box, typescript_inpaint_consts, InpaintArea, PixelBox};
 pub use layout::{
     layout_labels, typescript_layout_consts, LayoutMethod, LayoutRequest, LAYOUT_KEY,
 };

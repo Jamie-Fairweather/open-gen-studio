@@ -125,7 +125,10 @@ pub fn queue_select_mask(app: &AppHandle, image_path: &str, query: &str) -> Resu
 ///
 /// # Errors
 /// What is wrong, in plain words.
-#[expect(dead_code, reason = "the chat tool host (#404) queues with a chat ref")]
+#[expect(
+    dead_code,
+    reason = "the chat tool host calls it once the turn loop (#410) runs"
+)]
 pub fn queue_select_mask_for_chat(
     app: &AppHandle,
     image_path: &str,
@@ -325,7 +328,10 @@ pub fn queue_remove_background(app: &AppHandle, source_id: &str) -> Result<Job, 
 ///
 /// # Errors
 /// What is wrong, in plain words.
-#[expect(dead_code, reason = "the chat tool host (#404) queues with a chat ref")]
+#[expect(
+    dead_code,
+    reason = "the chat tool host calls it once the turn loop (#410) runs"
+)]
 pub fn queue_remove_background_for_chat(
     app: &AppHandle,
     source_id: &str,

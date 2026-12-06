@@ -3,13 +3,17 @@
 // Only the chat model job calls the agent until the chat turn loop lands (#409, #410).
 #[allow(dead_code)]
 mod agent;
-// Nothing outside tests decides with these until the chat tools land (#405).
+// Only the chat tools decide with these, and nothing calls them until the turn loop lands
+// (#410).
 #[allow(dead_code)]
 mod choice;
 pub(crate) mod events;
 pub(crate) mod job;
 pub(crate) mod keep_untouched;
 pub(crate) mod store;
+// Nothing outside tests plans or queues a tool call until the turn loop lands (#410).
+#[allow(dead_code)]
+mod tools;
 
 /// The agent's reply types, for the job runner's tests.
 #[cfg(test)]

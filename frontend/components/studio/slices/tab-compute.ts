@@ -3,9 +3,10 @@ import { isInstalled } from "@/lib/blueprint-helpers"
 import type { DetailLoad } from "./catalog"
 
 /**
- * Blueprints scoped to the active tab. Tools works on the Image tab's Blueprints: Prompt
- * Tools write prompts for the active Image Blueprint (its arch picks "Auto", its negative
- * control takes Use in Studio's negative), so that Blueprint stays loaded on /tools.
+ * Blueprints scoped to the active tab. Tools and Chat work on the Image tab's Blueprints:
+ * Prompt Tools write prompts for the active Image Blueprint (its arch picks "Auto", its
+ * negative control takes Use in Studio's negative), and a new chat thread makes pictures
+ * with it, so that Blueprint stays loaded on /tools and /chat.
  */
 export function computeTabBlueprints(
   blueprints: Blueprint[],
@@ -13,7 +14,8 @@ export function computeTabBlueprints(
 ): Blueprint[] {
   if (studioTab === "downloads") return blueprints
   if (studioTab === "creator" || studioTab === "settings") return []
-  const category = studioTab === "tools" ? "image" : studioTab
+  const category =
+    studioTab === "tools" || studioTab === "chat" ? "image" : studioTab
   return blueprints.filter((bp) => bp.category === category)
 }
 

@@ -34,7 +34,7 @@ impl From<JsonValue> for Value {
 }
 
 /// Transparent JSON object map that Specta exports as `any`.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(transparent)]
 pub struct JsonMap(pub HashMap<String, Value>);
 

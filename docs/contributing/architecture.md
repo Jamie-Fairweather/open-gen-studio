@@ -97,6 +97,8 @@ Tables are machine-local. Catalog Blueprints are not rows here.
 
 Only the Image tab shows for now. Video and Audio get a tab once a Blueprint of that kind can generate. A Blueprint's `category` and a gallery row's `category` are the same `MediaCategory` enum (`backend/src/media.rs`).
 
+**Chat mode** is being built behind a flag: `chatEnabled()` (`frontend/lib/chat/flag.ts`) is off in every build. In a dev build, run `localStorage.setItem('ogs.chat','1')` in devtools and reload to get the Chat tab, first in the nav. `/chat?thread=<id>` shows the thread rail, the open thread and the image Gallery rail. Chat is a studio tab, not a `MediaCategory`: it works with the Image tab's Blueprints and the image gallery, like Tools.
+
 **Creator Mode**: New blueprint / Edit blueprint picks a model family, fills its model slots (Hugging Face or Civitai links) and defaults, and saves to the Catalog as Mine (`blueprints/user/<id>/` in the library folder). The LoRA Creator does the same for LoRA packs. Promoting a user pack into `content/blueprints/` is a manual copy and PR; the app never writes Official files.
 
 ## Blueprints

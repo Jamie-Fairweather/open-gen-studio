@@ -94,7 +94,7 @@ pub struct UpscaleModelInfo {
 
 /// What the Studio sends as `values.upscale` when Refine is on. The host adds the model's
 /// `filename`, `scale` and `kind` before compiling (`resolve_for_generate`).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct UpscaleRequest {
     /// Upscale catalog id; empty or missing means [`DEFAULT_UPSCALE_ID`].

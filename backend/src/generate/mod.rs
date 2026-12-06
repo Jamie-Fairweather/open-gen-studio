@@ -30,20 +30,11 @@ pub(crate) use queue::{queue_generate_on, tests as queue_tests};
 pub use reuse::find_reuse_images;
 pub use run::{check_before_queue, resolve_random_seeds, run_generate, GenerateOutput};
 pub use segment::{
-    queue_remove_background, queue_select_mask, run_remove_background, run_select_mask,
-    SelectMaskOutcome, REMOVE_BACKGROUND_LABEL, SELECT_MASK_LABEL,
+    queue_remove_background, queue_remove_background_for_chat, queue_select_mask,
+    queue_select_mask_for_chat, run_remove_background, run_select_mask, SelectMaskOutcome,
+    REMOVE_BACKGROUND_LABEL, SELECT_MASK_LABEL,
 };
-#[expect(
-    unused_imports,
-    reason = "the chat tool host (#404) queues these with a chat ref"
-)]
-pub use segment::{queue_remove_background_for_chat, queue_select_mask_for_chat};
-#[expect(
-    unused_imports,
-    reason = "the chat tool host (#404) queues these with a chat ref"
-)]
-pub use upscale::queue_upscale_for_chat;
-pub use upscale::{queue_upscale, run_upscale};
+pub use upscale::{queue_upscale, queue_upscale_for_chat, run_upscale};
 pub use wait::{cleanup_job_previews, clear_live_previews, wait_for_text, TextOutputs};
 pub(crate) use wait::{connect_comfy_ws, ComfySocket};
 

@@ -30,7 +30,16 @@ export type {
   EnsureResult,
   EnsureStatus,
   FileCheckProgress,
+  ChatAssetView,
   ChatJobRef,
+  ChatMessage,
+  ChatMessageView,
+  ChatRole,
+  ChatStatus,
+  ChatThread,
+  ChatThreadSettings,
+  ChatThreadUpdated,
+  ChatThreadView,
   GalleryBlueprint,
   GalleryChatFilter,
   GalleryExport,
@@ -110,9 +119,12 @@ export type BlueprintModelEntry = BlueprintModelInfo
 /** A model host that takes an API token (Hugging Face, CivitAI); any other link has none. */
 export type ModelProvider = ProviderKind
 
-/** Top-level studio route, including non-media panels. */
+/**
+ * Top-level studio route, including non-media panels. Chat is a place in the app, not a
+ * kind of output, so it is not a `MediaCategory`.
+ */
 export type StudioTab =
-  MediaCategory | "creator" | "downloads" | "tools" | "settings"
+  MediaCategory | "chat" | "creator" | "downloads" | "tools" | "settings"
 
 /** In-memory handoff into Tools pages (not URL query - prompts can be large). */
 export type ToolsHandoff = {

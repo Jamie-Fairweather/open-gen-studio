@@ -8,9 +8,7 @@ mod agent;
 mod choice;
 pub(crate) mod events;
 pub(crate) mod job;
-// Nothing outside tests runs the pass until chat Edit saves call it (#407).
-#[allow(dead_code)]
-mod keep_untouched;
+pub(crate) mod keep_untouched;
 pub(crate) mod store;
 
 /// The agent's reply types, for the job runner's tests.

@@ -161,11 +161,21 @@ pub(super) fn saved_values(
     let mut saved = values.clone();
     let size = crate::recipe::inpaint_output_size(compile_values)
         .or_else(|| crate::recipe::edit_output_size(manifest, compile_values));
-    if let Some((width, height)) = size {
-        saved.insert("width".into(), serde_json::json!(width));
-        saved.insert("height".into(), serde_json::json!(height));
+    if let Some(size) = size {
+        set_saved_size(&mut saved, size);
     }
     saved
+}
+
+/// Record `width` x `height` as the saved picture's size in its saved `values`: what
+/// [`saved_values`] does for an inpaint or an edit, and what a chat Edit's save does again
+/// once "keep untouched areas" has put the blend at the original's full size.
+pub(super) fn set_saved_size(
+    values: &mut HashMap<String, serde_json::Value>,
+    (width, height): (u32, u32),
+) {
+    values.insert("width".into(), serde_json::json!(width));
+    values.insert("height".into(), serde_json::json!(height));
 }
 
 /// The gallery row a Vary started from, for the new image's record.

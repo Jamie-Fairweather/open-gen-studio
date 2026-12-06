@@ -1,7 +1,8 @@
 //! The pass's tuning values (spec section 7, "Values to tune"), with their starting defaults.
 //!
-//! [`KeepUntouchedParams`] rides on a chat Edit job's params next to `blueprintId`, never in
-//! `values` (#407), and the agent tools fill it from the thread's settings (#405).
+//! [`KeepUntouchedParams`] rides on a chat Edit job's params next to `blueprintId`
+//! (`GenerateParams::keep_untouched`), never in `values`, and the agent tools fill it from
+//! the thread's settings (#405).
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -14,7 +15,7 @@ use specta::Type;
 /// Colour difference scores are CIE76 ΔE (about 2.3 is the smallest difference people see).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct KeepUntouchedParams {
+pub struct KeepUntouchedParams {
     /// Whether the pass runs at all. The host reads it; [`super::keep_untouched`] doesn't.
     pub on: bool,
     /// Long edge of the analysis copy, in pixels. Start: 1024.

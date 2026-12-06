@@ -333,7 +333,7 @@ pub fn run_upscale(
     };
     let comfy = run_workflow(&run, &workflow)?;
     // An upscale is not checked: its image is already in the gallery.
-    save_run_images(&run, &comfy, &stem, None, |image| {
+    save_run_images(&run, &comfy, &stem, None, None, |image| {
         source.upscaled_metadata(params, &values, &comfy.prompt_id, &image.filename)
     })
 }

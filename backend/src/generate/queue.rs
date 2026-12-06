@@ -5,6 +5,7 @@
 
 use super::{check_before_queue, plan_batch};
 use crate::blueprints;
+use crate::chat::keep_untouched::KeepUntouchedParams;
 use crate::db::Job;
 use crate::gpu_jobs::{self, JobKind};
 use crate::ipc::{ChatJobRef, GenerateParams};
@@ -31,6 +32,10 @@ pub struct QueueGenerate {
     /// The user's own words, when Chat's agent rewrote them into the prompt. Kept only with
     /// `chat`.
     pub instruction: Option<String>,
+    /// How "keep untouched areas" runs on a chat Edit's pictures, from the thread's
+    /// settings. Kept only with `chat`, on each job's params next to its Blueprint, never in
+    /// `values` ([`GenerateParams::keep_untouched`]).
+    pub keep_untouched: Option<KeepUntouchedParams>,
 }
 
 /// Queue `req.count` generate jobs, each with its own seed (random for a random seed, else the
@@ -121,6 +126,7 @@ pub(crate) fn queue_generate_on(
     };
     let next = req.chat.is_some();
     let instruction = req.instruction.filter(|_| next);
+    let keep_untouched = req.keep_untouched.filter(|_| next);
     let params: Vec<String> = jobs
         .into_iter()
         .map(|job| {
@@ -130,6 +136,7 @@ pub(crate) fn queue_generate_on(
                 batch: job.batch,
                 chat: req.chat.clone(),
                 instruction: instruction.clone(),
+                keep_untouched: keep_untouched.clone(),
             }
             .to_json()
         })
@@ -239,6 +246,7 @@ pub(crate) mod tests {
             wildcards,
             chat: None,
             instruction: None,
+            keep_untouched: None,
         }
     }
 
@@ -287,6 +295,7 @@ pub(crate) mod tests {
             QueueGenerate {
                 chat: Some(chat.clone()),
                 instruction: Some("three foxes".into()),
+                keep_untouched: Some(KeepUntouchedParams::default()),
                 ..request("a fox", 3, false)
             },
         )
@@ -318,24 +327,31 @@ pub(crate) mod tests {
             let params = GenerateParams::parse(&job.params_json).unwrap();
             assert_eq!(params.chat.as_ref(), Some(&chat));
             assert_eq!(params.instruction.as_deref(), Some("three foxes"));
+            // The pass's settings sit next to the Blueprint, never in `values`.
+            assert_eq!(params.keep_untouched, Some(KeepUntouchedParams::default()));
+            assert!(!params.values.0.contains_key("keepUntouched"));
         }
         for job in &image {
             let params = GenerateParams::parse(&job.params_json).unwrap();
             assert_eq!(params.chat, None);
             assert_eq!(params.instruction, None);
+            assert_eq!(params.keep_untouched, None);
         }
 
-        // Words with no chat marker are dropped, and the job goes to the back.
+        // Words and pass settings with no chat marker are dropped, and the job goes to the
+        // back.
         let unmarked = queue_generate_on(
             &host,
             QueueGenerate {
                 instruction: Some("ignored".into()),
+                keep_untouched: Some(KeepUntouchedParams::default()),
                 ..request("a dog", 1, false)
             },
         )
         .unwrap();
         let params = GenerateParams::parse(&unmarked[0].params_json).unwrap();
         assert_eq!(params.instruction, None);
+        assert_eq!(params.keep_untouched, None);
         let last =
             t.db.lock()
                 .unwrap()

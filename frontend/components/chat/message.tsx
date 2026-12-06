@@ -36,8 +36,8 @@ function pictureSrc(asset: ChatAssetView): string | null {
   return asset.path ? gallerySrc(asset.path) : null
 }
 
-/** A small URL of a picture, for a handle named in reply text. */
-function pictureThumbSrc(asset: ChatAssetView): string | null {
+/** A small URL of a picture, for a handle named in reply text; null when nothing is left. */
+export function pictureThumbSrc(asset: ChatAssetView): string | null {
   if (asset.deleted) return null
   if (asset.galleryItem) return galleryThumbSrc(asset.galleryItem)
   return asset.path ? gallerySrc(asset.path) : null
@@ -176,7 +176,7 @@ export function Message({ view, handles }: MessageProps) {
     return (
       <article
         aria-label="Your message"
-        className="flex flex-col items-end gap-2"
+        className="group/message flex flex-col items-end gap-2"
       >
         {pictures.length > 0 ? (
           <div className="flex flex-wrap justify-end gap-2">
@@ -203,7 +203,7 @@ export function Message({ view, handles }: MessageProps) {
   const running = isTurnActive(message.status)
   const ended = endLine(message)
   return (
-    <article aria-label="Reply" className="flex flex-col gap-3">
+    <article aria-label="Reply" className="group/message flex flex-col gap-3">
       {message.content.trim() ? (
         <ReplyText text={message.content} handles={handles} />
       ) : null}

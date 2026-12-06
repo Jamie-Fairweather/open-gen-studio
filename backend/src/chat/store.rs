@@ -136,6 +136,9 @@ pub struct ChatMessageView {
     pub sibling_index: u32,
     /// How many versions there are, itself included.
     pub sibling_count: u32,
+    /// Every version's id, oldest first, so `sibling_ids[sibling_index]` is this message:
+    /// the switcher shows the one before or after it with `chat_switch_branch`.
+    pub sibling_ids: Vec<String>,
     /// The pictures it lists, in order.
     pub assets: Vec<ChatAssetView>,
 }
@@ -326,12 +329,19 @@ pub(crate) fn thread_view(db: &Db, id: &str) -> Result<ChatThreadView, String> {
         Some(head) => db.chat_branch(head)?,
         None => Vec::new(),
     };
-    let positions = db.chat_sibling_positions(id)?;
+    // A branch has one message per parent, so each group is taken once.
+    let mut versions = db.chat_versions(id)?;
     let messages = branch
         .into_iter()
         .map(|message| {
-            let (sibling_index, sibling_count) =
-                positions.get(&message.id).copied().unwrap_or((0, 1));
+            let sibling_ids = versions
+                .remove(&message.parent_id)
+                .filter(|ids| ids.contains(&message.id))
+                .unwrap_or_else(|| vec![message.id.clone()]);
+            let sibling_index = sibling_ids
+                .iter()
+                .position(|sibling| *sibling == message.id)
+                .unwrap_or(0);
             let assets = db
                 .list_chat_assets(&message.id)?
                 .into_iter()
@@ -339,8 +349,9 @@ pub(crate) fn thread_view(db: &Db, id: &str) -> Result<ChatThreadView, String> {
                 .collect::<Result<_, _>>()?;
             Ok(ChatMessageView {
                 message,
-                sibling_index,
-                sibling_count,
+                sibling_index: u32::try_from(sibling_index).unwrap_or(u32::MAX),
+                sibling_count: u32::try_from(sibling_ids.len()).unwrap_or(u32::MAX),
+                sibling_ids,
                 assets,
             })
         })
@@ -623,6 +634,10 @@ mod tests {
             .map(|m| (m.sibling_index, m.sibling_count))
             .collect();
         assert_eq!(places, [(0, 1), (0, 1), (0, 2), (0, 1)]);
+        // The switcher's ids: every version, oldest first; a message with one version is alone.
+        assert_eq!(view.messages[2].sibling_ids, [red.clone(), blue.clone()]);
+        assert_eq!(view.messages[0].sibling_ids, [first]);
+        assert_eq!(view.messages[3].sibling_ids, [red_done]);
 
         db.set_chat_head(&thread, Some(&blue)).unwrap();
         let view = thread_view(db, &thread).unwrap();
@@ -634,6 +649,7 @@ mod tests {
             ),
             (1, 2)
         );
+        assert_eq!(view.messages[2].sibling_ids, [red, blue]);
     }
 
     #[test]

@@ -566,7 +566,7 @@ impl Db {
         not(test),
         expect(
             dead_code,
-            reason = "the screens read versions through `chat_sibling_positions`"
+            reason = "the screens read versions through `chat_versions`"
         )
     )]
     pub fn chat_siblings(&self, id: &str) -> Result<Vec<ChatMessage>, String> {
@@ -582,28 +582,31 @@ impl Db {
         )
     }
 
-    /// Where each message of thread `thread_id` sits among its siblings (see
-    /// [`Self::chat_siblings`]): message id to (index from 0, how many siblings with it).
-    pub fn chat_sibling_positions(
+    /// Every message of thread `thread_id` grouped by its parent (`None` for first
+    /// messages): each parent to its replies' ids, ordered as [`Self::chat_siblings`] orders
+    /// them (oldest first, ties: first written first). A message's versions are its group.
+    pub fn chat_versions(
         &self,
         thread_id: &str,
-    ) -> Result<HashMap<String, (u32, u32)>, String> {
+    ) -> Result<HashMap<Option<String>, Vec<String>>, String> {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id,
-                   row_number() OVER (PARTITION BY parent_id ORDER BY created_at, rowid) - 1,
-                   count(*) OVER (PARTITION BY parent_id)
-                 FROM chat_messages WHERE thread_id = ?1",
+                "SELECT id, parent_id FROM chat_messages WHERE thread_id = ?1
+                 ORDER BY created_at, rowid",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map(params![thread_id], |row| {
-                Ok((row.get::<_, String>(0)?, (row.get(1)?, row.get(2)?)))
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
             })
             .map_err(|e| e.to_string())?;
-        rows.collect::<Result<HashMap<_, _>, _>>()
-            .map_err(|e| e.to_string())
+        let mut versions: HashMap<Option<String>, Vec<String>> = HashMap::new();
+        for row in rows {
+            let (id, parent) = row.map_err(|e| e.to_string())?;
+            versions.entry(parent).or_default().push(id);
+        }
+        Ok(versions)
     }
 
     /// The newest message with no reply at or below message `id` (newest by time, ties: last
@@ -1085,6 +1088,14 @@ mod tests {
         );
         assert_eq!(texts(db.chat_siblings(&parent).unwrap()), ["reply"]);
         assert!(db.chat_siblings("gone").unwrap().is_empty());
+
+        // The same groups and order, for the whole thread at once.
+        let versions = db.chat_versions(&thread.id).unwrap();
+        assert_eq!(versions[&Some(parent.clone())], [early, tie_a, tie_b, late]);
+        assert_eq!(versions[&None], [first.clone(), retry_b]);
+        assert_eq!(versions[&Some(first)], [parent]);
+        assert_eq!(versions.len(), 3, "only this thread's messages");
+        assert!(db.chat_versions("gone").unwrap().is_empty());
     }
 
     #[test]

@@ -1205,6 +1205,11 @@ export type ChatMessageView = {
   siblingIndex: number
   /**  How many versions there are, itself included. */
   siblingCount: number
+  /**
+   *  Every version's id, oldest first, so `sibling_ids[sibling_index]` is this message:
+   *  the switcher shows the one before or after it with `chat_switch_branch`.
+   */
+  siblingIds: string[]
   /**  The pictures it lists, in order. */
   assets: ChatAssetView[]
 }

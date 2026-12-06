@@ -305,13 +305,10 @@ fn stage_mask_into(
 }
 
 /// True when `path` is an upload this app saved (an image the user dropped, pasted or
-/// picked), so a job may read it. Gallery images are checked with
-/// [`crate::generate::ensure_under_gallery`].
-///
-/// # Errors
-/// When the library folder can't be found.
-pub(crate) fn is_saved_upload(app: &AppHandle, path: &Path) -> Result<bool, String> {
-    Ok(is_upload(&uploads_dir(app)?, path))
+/// picked) in the library at `library`, so a job may read it. Gallery images and chat
+/// inputs are checked with [`crate::generate::allowed_input`].
+pub(crate) fn is_library_upload(library: &Path, path: &Path) -> bool {
+    is_upload(&library.join(UPLOADS_DIR), path)
 }
 
 /// Copy `src` into `input_dir` as `{prefix}<id>.<ext>`. An image with a side longer than
@@ -592,6 +589,14 @@ pub fn discard_upload(app: &AppHandle, path: &str) -> Result<(), String> {
     }
 }
 
+/// The uploads in the library at `library` that `keep` (path keys) doesn't name. Only
+/// `prompt-tools/upload_*` files are ever listed: a chat thread's copies of its inputs and
+/// masks live in `chat/<thread>/inputs/`, which no sweep touches
+/// (`docs/adr/0003-chat-input-storage.md`).
+pub(crate) fn unused_library_uploads(library: &Path, keep: &HashSet<String>) -> Vec<PathBuf> {
+    unused_uploads(&library.join(UPLOADS_DIR), keep)
+}
+
 /// Image copies that may be deleted now: uploads no queued job reads and the saved Studio
 /// session doesn't show, and staged inputs while no job is running (any GPU job kind may be
 /// reading one: Prompt Tools, an Upscale, or a Vary generate).
@@ -601,7 +606,7 @@ pub fn discard_upload(app: &AppHandle, path: &str) -> Result<(), String> {
 pub(crate) fn leftover_files(app: &AppHandle) -> Result<Vec<PathBuf>, String> {
     let mut keep = paths_in_use(&active_jobs(app)?);
     keep.extend(session_paths(app)?);
-    let mut out = unused_uploads(&uploads_dir(app)?, &keep);
+    let mut out = unused_library_uploads(&crate::app_paths::app_data_dir(app)?, &keep);
     if gpu_jobs::running_kind().is_none() {
         if let Ok(input) = comfy_input_dir(app) {
             out.extend(staged_inputs(&input));

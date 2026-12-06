@@ -6,8 +6,11 @@ use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 use uuid::Uuid;
 
+/// The gallery folder's name under the library.
+pub(crate) const GALLERY_DIR: &str = "gallery";
+
 pub fn gallery_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(crate::app_paths::app_data_dir(app)?.join("gallery"))
+    Ok(crate::app_paths::app_data_dir(app)?.join(GALLERY_DIR))
 }
 
 /// `path` resolved, when it is inside the gallery folder. Anything else on disk is refused, so
@@ -18,6 +21,14 @@ pub fn gallery_dir(app: &AppHandle) -> Result<PathBuf, String> {
 pub(crate) fn ensure_under_gallery(app: &AppHandle, path: &Path) -> Result<PathBuf, String> {
     let dir = gallery_dir(app)?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    resolve_under_gallery(&dir, path)
+}
+
+/// `path` resolved (links followed), when it is inside the gallery folder `dir`.
+///
+/// # Errors
+/// When `dir` or `path` is missing, or `path` is outside `dir`.
+pub(crate) fn resolve_under_gallery(dir: &Path, path: &Path) -> Result<PathBuf, String> {
     let root = dir
         .canonicalize()
         .map_err(|e| format!("gallery dir: {e}"))?;

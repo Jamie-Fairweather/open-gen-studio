@@ -10,6 +10,10 @@ mod runtimes;
 mod settings;
 mod types;
 
+pub use chat::{AssetRole, ChatAsset, ChatMessage, ChatThread};
+/// Writing chat messages, for other modules' tests (the turn loop, #410, is the real writer).
+#[cfg(test)]
+pub(crate) use chat::{ChatRole, ChatStatus, NewChatMessage};
 pub use gallery::FoundGalleryFile;
 /// Throwaway job DBs for other modules' tests.
 #[cfg(test)]

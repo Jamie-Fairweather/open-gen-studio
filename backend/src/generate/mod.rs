@@ -22,7 +22,7 @@ pub(crate) use gallery::ensure_under_gallery;
 pub use gallery::{
     ensure_gallery_thumbnails, gallery_dir, thumbnails_dir, write_gallery_thumbnail,
 };
-pub(crate) use img2img::is_input_image;
+pub(crate) use img2img::{allowed_input, is_input_image};
 pub use queue::{queue_generate, QueueGenerate};
 #[cfg(test)]
 pub(crate) use queue::{queue_generate_on, tests as queue_tests};

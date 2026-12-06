@@ -223,6 +223,19 @@ pub struct RuntimeUpdated(pub RuntimeInstall);
 #[tauri_specta(event_name = "data-dir://close-blocked")]
 pub struct DataDirCloseBlocked(pub String);
 
+/// `chat://thread-updated` payload: a chat thread was made, changed (its head moved, a
+/// branch was deleted) or deleted. The screens read it again with `chat_get_thread`, or drop
+/// it when `deleted`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Event)]
+#[tauri_specta(event_name = "chat://thread-updated")]
+#[serde(rename_all = "camelCase")]
+pub struct ChatThreadUpdated {
+    /// The thread (`chat_threads.id`).
+    pub thread_id: String,
+    /// The thread is gone.
+    pub deleted: bool,
+}
+
 /// What a generate job stores in `jobs.params_json`: the Blueprint and the control values the
 /// Studio sent. The seed is resolved before the job is stored, and the upscale request is
 /// filled in (filename, scale, kind) once the run starts.

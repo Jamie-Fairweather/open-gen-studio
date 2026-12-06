@@ -1,6 +1,7 @@
 //! Tauri IPC command handlers, split by domain (mirrors `providers/` layout).
 
 mod blueprints;
+mod chat;
 mod control_models;
 mod data_dir;
 mod downloads;
@@ -136,6 +137,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             prompt_tools::discard_temp_tool_image,
             prompt_tools::run_image_to_prompt,
             prompt_tools::run_prompt_enhance,
+            chat::chat_create_thread,
+            chat::chat_list_threads,
+            chat::chat_get_thread,
+            chat::chat_switch_branch,
+            chat::chat_delete_thread,
+            chat::chat_delete_branch,
             updater::get_update_channel,
             updater::get_update_blocker,
             updater::check_for_update,
@@ -165,6 +172,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             crate::ipc::RuntimeUpdated,
             crate::app_paths::DataDirProgress,
             crate::ipc::DataDirCloseBlocked,
+            crate::ipc::ChatThreadUpdated,
             crate::updater::UpdateProgress,
         ])
         // Not all of these appear in command signatures (allowlists, stored JSON).
@@ -243,6 +251,7 @@ mod tests {
     fn slow_commands_never_run_on_the_main_thread() {
         let sources = [
             include_str!("blueprints.rs"),
+            include_str!("chat.rs"),
             include_str!("data_dir.rs"),
             include_str!("downloads.rs"),
             include_str!("gallery.rs"),

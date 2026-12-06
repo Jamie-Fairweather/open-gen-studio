@@ -7,15 +7,15 @@
 //! see V18). Each message lists the Jobs its turn queued (`chat_turn_jobs`) and the pictures
 //! it shows or made (`chat_message_assets`). Pictures are ordinary gallery rows; deleting a
 //! thread never deletes them.
-// The chat commands (#399) and the turn loop are the callers; until they land only the tests
-// below use this module. Remove this once they do (`expect` warns when nothing is unused).
+// The chat commands (`commands/chat.rs`) read and delete threads; writing messages, assets
+// and turn jobs waits for the turn loop (#410). Remove this once it lands (`expect` warns
+// when nothing is unused).
 #![cfg_attr(
     not(test),
-    expect(
-        dead_code,
-        reason = "the chat commands and turn loop are not built yet"
-    )
+    expect(dead_code, reason = "the chat turn loop is not built yet")
 )]
+
+use std::collections::HashMap;
 
 use rusqlite::{params, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
@@ -409,6 +409,18 @@ impl Db {
         Ok(changed > 0)
     }
 
+    /// Name thread `id` `title`, unless it already has a title. Returns whether it changed.
+    pub fn set_chat_title_if_empty(&self, id: &str, title: &str) -> Result<bool, String> {
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE chat_threads SET title = ?2 WHERE id = ?1 AND title = ''",
+                params![id, title],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(changed > 0)
+    }
+
     /// Add a message, dated now, and mark its thread active. Fails when the thread doesn't
     /// exist or the parent isn't a message of that thread.
     pub fn insert_chat_message(&self, new: &NewChatMessage<'_>) -> Result<ChatMessage, String> {
@@ -570,6 +582,49 @@ impl Db {
         )
     }
 
+    /// Where each message of thread `thread_id` sits among its siblings (see
+    /// [`Self::chat_siblings`]): message id to (index from 0, how many siblings with it).
+    pub fn chat_sibling_positions(
+        &self,
+        thread_id: &str,
+    ) -> Result<HashMap<String, (u32, u32)>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id,
+                   row_number() OVER (PARTITION BY parent_id ORDER BY created_at, rowid) - 1,
+                   count(*) OVER (PARTITION BY parent_id)
+                 FROM chat_messages WHERE thread_id = ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![thread_id], |row| {
+                Ok((row.get::<_, String>(0)?, (row.get(1)?, row.get(2)?)))
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<HashMap<_, _>, _>>()
+            .map_err(|e| e.to_string())
+    }
+
+    /// The newest message with no reply at or below message `id` (newest by time, ties: last
+    /// written), so `id` itself when nothing follows it. `None` when `id` doesn't exist.
+    pub fn chat_newest_leaf(&self, id: &str) -> Result<Option<String>, String> {
+        self.conn
+            .query_row(
+                &format!(
+                    "{SUBTREE}
+                     SELECT m.id FROM subtree s JOIN chat_messages m ON m.id = s.id
+                     WHERE NOT EXISTS (SELECT 1 FROM chat_messages c WHERE c.parent_id = m.id)
+                     ORDER BY m.created_at DESC, m.rowid DESC
+                     LIMIT 1"
+                ),
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
     /// Message `id` and every message below it, `id` first, then each level down in turn
     /// (oldest first within a level). Empty when `id` doesn't exist.
     pub fn chat_subtree(&self, id: &str) -> Result<Vec<ChatMessage>, String> {
@@ -683,6 +738,17 @@ impl Db {
             .query_map(params![message_id], |row| asset_from_row(row, &self.root))
             .map_err(|e| e.to_string())?;
         rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())
+    }
+
+    /// Whether any message still lists the file at `path` (an asset outside the gallery).
+    pub fn is_chat_asset_path_listed(&self, path: &str) -> Result<bool, String> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM chat_message_assets WHERE path = ?1)",
+                params![self.root.store(path)],
+                |row| row.get(0),
+            )
             .map_err(|e| e.to_string())
     }
 

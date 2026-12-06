@@ -403,16 +403,36 @@ pub(crate) mod tests {
         }
     }
 
+    impl TempDb {
+        /// The library folder the DB lives in.
+        pub(crate) fn dir(&self) -> &std::path::Path {
+            &self.dir
+        }
+    }
+
     pub(crate) fn temp_db() -> TempDb {
         let dir = std::env::temp_dir().join(format!("ogs-jobs-db-{}", uuid::Uuid::new_v4()));
         let db = Db::open(&dir).unwrap();
         TempDb { db, dir }
     }
 
+    /// Run `sql` on `db` as it is, for a test that sets up a row the API never writes (an old
+    /// date, an archived thread).
+    pub(crate) fn execute(db: &Db, sql: &str, params: impl rusqlite::Params) {
+        db.conn.execute(sql, params).unwrap();
+    }
+
     /// A throwaway DB behind a `Mutex`, the way `AppState` holds it. Removed on drop.
     pub(crate) struct SharedTempDb {
         pub db: std::sync::Mutex<Db>,
         dir: PathBuf,
+    }
+
+    impl SharedTempDb {
+        /// The library folder the DB lives in.
+        pub(crate) fn dir(&self) -> &std::path::Path {
+            &self.dir
+        }
     }
 
     impl Drop for SharedTempDb {

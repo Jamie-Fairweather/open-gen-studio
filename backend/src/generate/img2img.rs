@@ -1,8 +1,10 @@
 //! The image a Vary (img2img) generate starts from. The Studio sends its path in
-//! `values.img2img` ([`crate::recipe::Img2ImgRequest`]); only a gallery image or an image the
-//! user dropped, pasted or picked (an upload) is read, never any other file on disk.
+//! `values.img2img` ([`crate::recipe::Img2ImgRequest`]); only a gallery image, an image the
+//! user dropped, pasted or picked (an upload), or a chat thread's copy of one
+//! (`chat/<thread>/inputs/`, see `docs/adr/0003-chat-input-storage.md`) is read, never any
+//! other file on disk.
 
-use super::gallery::ensure_under_gallery;
+use super::gallery::{resolve_under_gallery, GALLERY_DIR};
 use crate::blueprints::ManifestFile;
 use crate::prompt_tools::StagedInput;
 use std::collections::HashMap;
@@ -13,14 +15,42 @@ use tauri::AppHandle;
 const NOT_ALLOWED: &str =
     "Vary can only start from a gallery image or an image you dropped, pasted or picked.";
 
+/// `file` as a generate may read it, when it is a gallery image (resolved), an upload, or a
+/// picture a chat thread copied in (resolved) in the library at `library`; `None` for any
+/// other file on disk. Doesn't check that the file exists.
+pub(crate) fn allowed_input(library: &Path, file: &Path) -> Option<PathBuf> {
+    if let Ok(resolved) = resolve_under_gallery(&library.join(GALLERY_DIR), file) {
+        return Some(resolved);
+    }
+    if crate::prompt_tools::is_library_upload(library, file) {
+        return Some(file.to_path_buf());
+    }
+    crate::chat::store::chat_input_file(library, file)
+}
+
 /// An image a generate reads (a Vary's start image, a ControlNet's control image): `path`
-/// when it exists and is a gallery image or an upload. `gone` and `not_allowed` are the
+/// when it exists and is an input [`allowed_input`] accepts. `gone` and `not_allowed` are the
 /// errors for a missing file and for any other file on disk.
 ///
 /// # Errors
-/// When the file is gone, or is some other file on disk.
+/// When the library can't be found, or the file is gone or is some other file on disk.
 pub(super) fn input_image_file(
     app: &AppHandle,
+    path: &str,
+    gone: &str,
+    not_allowed: &str,
+) -> Result<PathBuf, String> {
+    input_image_in(
+        &crate::app_paths::app_data_dir(app)?,
+        path,
+        gone,
+        not_allowed,
+    )
+}
+
+/// [`input_image_file`] in the library at `library`.
+pub(super) fn input_image_in(
+    library: &Path,
     path: &str,
     gone: &str,
     not_allowed: &str,
@@ -29,25 +59,24 @@ pub(super) fn input_image_file(
     if !file.is_file() {
         return Err(gone.into());
     }
-    if let Ok(resolved) = ensure_under_gallery(app, file) {
-        return Ok(resolved);
-    }
-    if crate::prompt_tools::is_saved_upload(app, file)? {
-        return Ok(file.to_path_buf());
-    }
-    Err(not_allowed.into())
+    allowed_input(library, file).ok_or_else(|| not_allowed.into())
 }
 
-/// Whether `path` is on disk and an image a generate may read: a gallery image or an upload
-/// (see [`input_image_file`]).
+/// Whether `path` is on disk and an image a generate may read: a gallery image, an upload or
+/// a chat input (see [`input_image_file`]).
 pub(crate) fn is_input_image(app: &AppHandle, path: &str) -> bool {
     input_image_file(app, path, "", "").is_ok()
 }
 
 /// The start image's file (see [`input_image_file`]).
 fn start_image_file(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
-    input_image_file(
-        app,
+    start_image_in(&crate::app_paths::app_data_dir(app)?, path)
+}
+
+/// [`start_image_file`] in the library at `library`.
+fn start_image_in(library: &Path, path: &str) -> Result<PathBuf, String> {
+    input_image_in(
+        library,
         path,
         "The image to start from is gone. Pick it again.",
         NOT_ALLOWED,
@@ -55,10 +84,15 @@ fn start_image_file(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
 }
 
 /// The inpaint mask's file (see [`input_image_file`]): the Studio saves a painted mask as an
-/// upload.
+/// upload, and a chat thread keeps its masks in `chat/<thread>/inputs/`.
 fn mask_file(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
-    input_image_file(
-        app,
+    mask_in(&crate::app_paths::app_data_dir(app)?, path)
+}
+
+/// [`mask_file`] in the library at `library`.
+fn mask_in(library: &Path, path: &str) -> Result<PathBuf, String> {
+    input_image_in(
+        library,
         path,
         "The inpaint mask is gone. Paint it again.",
         "Inpaint can only use a mask painted in the app.",
@@ -144,9 +178,69 @@ pub(super) fn start_image_source_id(values: &HashMap<String, serde_json::Value>)
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A throwaway library folder holding a 1-byte file at each of `files` (relative, `/`).
+    pub(crate) fn library_with(files: &[&str]) -> PathBuf {
+        let library = std::env::temp_dir().join(format!("ogs-inputs-{}", uuid::Uuid::new_v4()));
+        for rel in files {
+            let path = rel.split('/').fold(library.clone(), |p, c| p.join(c));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"x").unwrap();
+        }
+        library
+    }
+
+    /// `rel` (`/`-separated) under `library`, as the Studio would send it.
+    pub(crate) fn at(library: &Path, rel: &str) -> String {
+        rel.split('/')
+            .fold(library.to_path_buf(), |p, c| p.join(c))
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    #[test]
+    fn a_vary_and_its_mask_may_read_a_chat_input_but_no_other_file() {
+        let thread = "6f1c2a8e-4b1d-4c55-9a43-0c2d7e9b1f10";
+        let input = format!("chat/{thread}/inputs/input_a.png");
+        let mask = format!("chat/{thread}/inputs/mask_a.png");
+        let raw = format!("chat/{thread}/raw_a.png");
+        let library = library_with(&[
+            &input,
+            &mask,
+            &raw,
+            "gallery/2026-12-06/a.png",
+            "prompt-tools/upload_a.png",
+            "secret.png",
+        ]);
+        for ok in [
+            input.as_str(),
+            "gallery/2026-12-06/a.png",
+            "prompt-tools/upload_a.png",
+        ] {
+            assert!(start_image_in(&library, &at(&library, ok)).is_ok(), "{ok}");
+        }
+        assert!(mask_in(&library, &at(&library, &mask)).is_ok());
+
+        assert_eq!(
+            start_image_in(&library, &at(&library, "secret.png")).unwrap_err(),
+            NOT_ALLOWED
+        );
+        // A chat file outside `inputs/` (a raw edit) is not an input.
+        assert_eq!(
+            start_image_in(&library, &at(&library, &raw)).unwrap_err(),
+            NOT_ALLOWED
+        );
+        assert!(mask_in(&library, &at(&library, "secret.png"))
+            .unwrap_err()
+            .contains("painted in the app"));
+        assert!(start_image_in(&library, &at(&library, "gone.png"))
+            .unwrap_err()
+            .contains("gone"));
+        let _ = std::fs::remove_dir_all(&library);
+    }
 
     #[test]
     fn a_vary_records_the_gallery_image_it_started_from() {

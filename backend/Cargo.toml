@@ -143,6 +143,8 @@ windows = { version = "0.61", features = [
   "Win32_System_Threading",
   # `ShellExecuteW` opens links in the default browser without going through cmd.exe.
   "Win32_UI_Shell",
+  # Item ID lists for `SHOpenFolderAndSelectItems` (Show in Explorer selects the file).
+  "Win32_UI_Shell_Common",
   # `SendInput` presses Win+Z to open Snap Layouts for the custom maximize button.
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",

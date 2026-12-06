@@ -10,6 +10,7 @@
 use super::lane::{global, CancelToken, Lane};
 use super::queue::{display_order, moved_queue, restore_plan};
 use super::summary::{generate_batch, job_chat_ref, label_for_job_cached, summarize_params};
+use crate::chat::events::{self as chat_events, ChatJobEnding};
 use crate::comfy;
 use crate::commands::AppState;
 use crate::db::JobKind;
@@ -298,6 +299,9 @@ pub fn cancel(app: &AppHandle, id: &str) -> Result<Job, String> {
             let _ = JobUpdated::new(job.clone()).emit(app);
             emit_history_changed(app);
             let _ = JobProgress::new(&job, JobStage::Cancelled, "Cancelled").emit(app);
+            // A waiting or paused job never reaches the runner, which tells the chat channel
+            // for the rest.
+            chat_events::job_ended(&job, ChatJobEnding::Cancelled);
             emit_snapshot(app);
             // A cancelled paused job no longer holds the lane.
             global().wake();
@@ -393,6 +397,7 @@ pub fn clear(app: &AppHandle, waiting_only: bool) -> Result<JobQueueSnapshot, St
     for job in &cancelled {
         let _ = JobUpdated::new(job.clone()).emit(app);
         let _ = JobProgress::new(job, JobStage::Cancelled, "Cancelled").emit(app);
+        chat_events::job_ended(job, ChatJobEnding::Cancelled);
     }
     if !cancelled.is_empty() {
         emit_history_changed(app);

@@ -185,8 +185,13 @@ pub fn cancel_prompt(port: u16, prompt_id: &str) -> Result<(), String> {
     deleted.and(interrupted)
 }
 
-/// Ask ComfyUI to unload models and free VRAM (`POST /free`).
+/// Ask ComfyUI to unload models and free VRAM (`POST /free`). ComfyUI answers with an empty
+/// body, so only the status is checked.
+///
+/// Every call resets the record of what is on the card ([`crate::gpu_jobs::vram`]), even one
+/// that fails: afterwards nobody knows what is loaded, so the next job frees first.
 pub fn free_vram(port: u16) -> Result<(), String> {
+    crate::gpu_jobs::vram::forget();
     let url = format!("http://127.0.0.1:{port}/free");
     let res = comfy_client()?
         .post(&url)

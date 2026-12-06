@@ -1,6 +1,6 @@
 # GPU support
 
-How Open Gen Studio picks the ComfyUI Windows Portable build for the user's graphics card, and what is still untested. The rest of the runtime install is in [How the app is built](./architecture.md#comfyui-runtime).
+How Open Gen Studio picks the ComfyUI Windows Portable build for the user's graphics card, what Chat mode costs in graphics memory, and what is still untested. The rest of the runtime install is in [How the app is built](./architecture.md#comfyui-runtime).
 
 ## The four builds (ComfyUI `v0.46.0`)
 
@@ -57,6 +57,104 @@ The GPU also decides which model files some Blueprints download: int8 files on N
 ## Bumping the ComfyUI pin
 
 Change the version in `comfy_version!` in `pins.rs` and the `sha256` of **all four** archives (the GitHub release lists each asset's digest). Then smoke-test at least the NVIDIA build: a fresh install, ComfyUI starts, one Official Blueprint generates, Prompt Tools runs.
+
+## Chat mode memory
+
+Chat's model and an image model won't share a 16 GB card, so the app keeps one kind on the card at a time and swaps only when needed: back-to-back chat calls keep the chat model loaded, and `/free` runs only when the next Job needs the other kind (`backend/src/gpu_jobs/vram.rs`; [How the app is built](./architecture.md#chat-mode)). These tables record what that costs on each card size, so we know swapping is fast enough and where it is slowest. They cover everything section 8 of the Chat mode spec ([#391](https://github.com/Jamie-Fairweather/open-gen-studio/issues/391)) asks to measure, and [#418](https://github.com/Jamie-Fairweather/open-gen-studio/issues/418) fills them in.
+
+How to measure:
+
+- Use a dev build with Chat on (`localStorage.setItem('ogs.chat','1')`). Time each call from queueing to finish.
+- **Cold load:** reboot first, so the model file isn't in the Windows file cache, then time the first chat message. **First call, file cached:** the same with the file already read once since boot.
+- **VRAM:** the most the card used (Task Manager's dedicated GPU memory, or `nvidia-smi`).
+- **Right after an image Job, no `/free`:** run an image Job, then a chat message with the free skipped, and note whether it runs out of memory and how long it takes. The app always frees between kinds, so this needs a throwaway local build where `needs_free` in `gpu_jobs/vram.rs` returns false for chat after an image Job. It shows whether keeping both models loaded (a later idea) could work on that card; the 4B on 8 GB cards already spills into system memory.
+- **Out-of-memory errors:** anything `frontend/lib/explain-error.ts` reads as out of memory, in any run.
+- Write the card's name next to its size. Mark a cell you couldn't run "not tested"; "—" is still to measure.
+
+### The chat model
+
+One row per card, model and thinking setting.
+
+| Card  | Model | Thinking          | Cold load    | First call, file cached | VRAM while loaded | Short reply, model loaded | ~9k-token prompt + one full-HD picture | Right after an image Job, no `/free` |
+| ----- | ----- | ----------------- | ------------ | ----------------------- | ----------------- | ------------------------- | -------------------------------------- | ------------------------------------ |
+| 8 GB  | 4B    | off               | —            | —                       | —                 | —                         | —                                      | —                                    |
+| 8 GB  | 4B    | on                | —            | —                       | —                 | —                         | —                                      | —                                    |
+| 8 GB  | 9B    | off               | —            | —                       | —                 | —                         | —                                      | —                                    |
+| 8 GB  | 9B    | on                | —            | —                       | —                 | —                         | —                                      | —                                    |
+| 12 GB | 4B    | off               | —            | —                       | —                 | —                         | —                                      | —                                    |
+| 12 GB | 4B    | on                | —            | —                       | —                 | —                         | —                                      | —                                    |
+| 12 GB | 9B    | off               | —            | —                       | —                 | —                         | —                                      | —                                    |
+| 12 GB | 9B    | on                | —            | —                       | —                 | —                         | —                                      | —                                    |
+| 16 GB | 4B    | off               | —            | —                       | —                 | —                         | —                                      | —                                    |
+| 16 GB | 4B    | on                | —            | —                       | —                 | —                         | —                                      | —                                    |
+| 16 GB | 9B    | off               | —            | —                       | —                 | —                         | —                                      | —                                    |
+| 16 GB | 9B    | on                | —            | —                       | —                 | —                         | —                                      | —                                    |
+| 16 GB | 9B    | gate (not split)¹ | not measured | 2.6 s                   | ~9.4 GB           | 0.5–0.8 s                 | ~5 s                                   | not measured                         |
+| 24 GB | 4B    | off               | —            | —                       | —                 | —                         | —                                      | —                                    |
+| 24 GB | 4B    | on                | —            | —                       | —                 | —                         | —                                      | —                                    |
+| 24 GB | 9B    | off               | —            | —                       | —                 | —                         | —                                      | —                                    |
+| 24 GB | 9B    | on                | —            | —                       | —                 | —                         | —                                      | —                                    |
+
+¹ From the raw-mode gate test ([#392](https://github.com/Jamie-Fairweather/open-gen-studio/issues/392)), 2026-12-06: RTX 4080 SUPER 16 GB, 64 GB of system memory, ComfyUI v0.46.0, `qwen3.5_9b_int8_convrot`, with the model file already in the Windows file cache. The gate didn't keep thinking on and off apart for these timings, so #418 measures both rows again.
+
+### Time per call as the thread grows
+
+Each cell is the time for one chat call, then the peak VRAM, with the chat model already loaded: for example `0.7 s · 9.6 GB`.
+
+| Card  | Model | Thinking | 1 turn, 1 picture | 1 turn, 3 pictures | 5 turns, 1 picture | 5 turns, 3 pictures | 15 turns, 1 picture | 15 turns, 3 pictures |
+| ----- | ----- | -------- | ----------------- | ------------------ | ------------------ | ------------------- | ------------------- | -------------------- |
+| 8 GB  | 4B    | off      | —                 | —                  | —                  | —                   | —                   | —                    |
+| 8 GB  | 4B    | on       | —                 | —                  | —                  | —                   | —                   | —                    |
+| 8 GB  | 9B    | off      | —                 | —                  | —                  | —                   | —                   | —                    |
+| 8 GB  | 9B    | on       | —                 | —                  | —                  | —                   | —                   | —                    |
+| 12 GB | 4B    | off      | —                 | —                  | —                  | —                   | —                   | —                    |
+| 12 GB | 4B    | on       | —                 | —                  | —                  | —                   | —                   | —                    |
+| 12 GB | 9B    | off      | —                 | —                  | —                  | —                   | —                   | —                    |
+| 12 GB | 9B    | on       | —                 | —                  | —                  | —                   | —                   | —                    |
+| 16 GB | 4B    | off      | —                 | —                  | —                  | —                   | —                   | —                    |
+| 16 GB | 4B    | on       | —                 | —                  | —                  | —                   | —                   | —                    |
+| 16 GB | 9B    | off      | —                 | —                  | —                  | —                   | —                   | —                    |
+| 16 GB | 9B    | on       | —                 | —                  | —                  | —                   | —                   | —                    |
+| 24 GB | 4B    | off      | —                 | —                  | —                  | —                   | —                   | —                    |
+| 24 GB | 4B    | on       | —                 | —                  | —                  | —                   | —                   | —                    |
+| 24 GB | 9B    | off      | —                 | —                  | —                  | —                   | —                   | —                    |
+| 24 GB | 9B    | on       | —                 | —                  | —                  | —                   | —                   | —                    |
+
+### Image models after the chat model
+
+The time to load each model again after a chat call freed the card, from queueing to the first step. These don't depend on the chat model, so there is one row per card.
+
+| Card  | `flux2-klein-4b` (Edit) | `qwen-image-edit-2511` (Edit) | SeedVR2 3B (the default upscaler) |
+| ----- | ----------------------- | ----------------------------- | --------------------------------- |
+| 8 GB  | —                       | —                             | —                                 |
+| 12 GB | —                       | —                             | —                                 |
+| 16 GB | —                       | —                             | —                                 |
+| 24 GB | —                       | —                             | —                                 |
+
+### The whole script: generate → edit → edit → inpaint
+
+One thread, four messages, timed from the first message to the last picture. **Swap every call** is the baseline: the chat model and the image model are freed around every call, as Prompt Tools does today (on the 16 GB reference PC with the 9B and thinking on, one Prompt Enhance takes 20–32 s and one Image to Prompt 13–21 s, mostly loading).
+
+| Card  | Model | Thinking | Swap only when needed | Swap every call (baseline) | Out-of-memory errors |
+| ----- | ----- | -------- | --------------------- | -------------------------- | -------------------- |
+| 8 GB  | 4B    | off      | —                     | —                          | —                    |
+| 8 GB  | 4B    | on       | —                     | —                          | —                    |
+| 8 GB  | 9B    | off      | —                     | —                          | —                    |
+| 8 GB  | 9B    | on       | —                     | —                          | —                    |
+| 12 GB | 4B    | off      | —                     | —                          | —                    |
+| 12 GB | 4B    | on       | —                     | —                          | —                    |
+| 12 GB | 9B    | off      | —                     | —                          | —                    |
+| 12 GB | 9B    | on       | —                     | —                          | —                    |
+| 16 GB | 4B    | off      | —                     | —                          | —                    |
+| 16 GB | 4B    | on       | —                     | —                          | —                    |
+| 16 GB | 9B    | off      | —                     | —                          | —                    |
+| 16 GB | 9B    | on       | —                     | —                          | —                    |
+| 24 GB | 4B    | off      | —                     | —                          | —                    |
+| 24 GB | 4B    | on       | —                     | —                          | —                    |
+| 24 GB | 9B    | off      | —                     | —                          | —                    |
+| 24 GB | 9B    | on       | —                     | —                          | —                    |
+
+Keep untouched areas on a 2 MP original, on the reference PC (`cargo test --release -- --ignored keep_untouched_timing --nocapture` in `backend/`; the target is under 1 s): —
 
 ## Still open
 

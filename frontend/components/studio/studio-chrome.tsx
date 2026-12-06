@@ -3,30 +3,36 @@
 import { SettingsIcon } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useState, type ReactNode } from "react"
+import { useState, useSyncExternalStore, type ReactNode } from "react"
 import { BrandMark } from "@/components/brand/brand-mark"
 import { JobQueueRail } from "@/components/jobs/job-queue-rail"
 import { RuntimeStartBanner } from "@/components/studio/runtime-start-banner"
 import { StudioDialogs } from "@/components/studio/studio-dialogs"
 import { useStudioStore } from "@/components/studio/store"
 import {
-  MEDIA_TABS,
   SETTINGS_TAB,
   UTILITY_TABS,
+  navTabs,
 } from "@/components/studio/studio-tabs"
 import { DiscardChangesDialog, Titlebar } from "@/components/shell"
 import { Button } from "@/components/ui/button"
 import { WithTooltip } from "@/components/ui/tooltip"
+import { chatEnabled } from "@/lib/chat/flag"
 import { hasUnfinishedDownloads } from "@/lib/download-snapshot"
 import { cn } from "@/lib/utils"
+
+const subscribeNoop = () => () => {}
 
 /**
  * Desktop shell: titlebar tabs, job-queue rail, and store-wired dialogs. Browser visitors
  * get a desktop-only notice. While a page has unsaved edits, the tabs ask before leaving.
+ * The Chat tab leads the nav only while Chat is on (`chatEnabled`).
  */
 export function StudioChrome({ children }: { children: ReactNode }) {
   const desktop = useStudioStore((s) => s.desktop)
   const studioTab = useStudioStore((s) => s.studioTab)
+  // Off while prerendering (no localStorage there), so the static page hydrates cleanly.
+  const chatOn = useSyncExternalStore(subscribeNoop, chatEnabled, () => false)
   // Only the yes/no the dot shows: the snapshot itself changes every progress tick.
   const downloading = useStudioStore((s) =>
     hasUnfinishedDownloads(s.downloadSnapshot)
@@ -71,7 +77,7 @@ export function StudioChrome({ children }: { children: ReactNode }) {
         }
       >
         <nav className="flex min-w-0 [scrollbar-width:none] items-center gap-0.5 overflow-x-auto text-sm [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
-          {MEDIA_TABS.map((tab) => {
+          {navTabs(chatOn).map((tab) => {
             const active = studioTab === tab.id
             return (
               <Link

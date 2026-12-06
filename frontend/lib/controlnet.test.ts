@@ -140,6 +140,8 @@ describe("controlnet", () => {
     for (const off of [
       { controlImage: null },
       { studioTab: "video" as const },
+      // Chat makes its pictures from the conversation, never the Image form.
+      { studioTab: "chat" as const },
       { activeArch: "flux2" },
       { activeArch: null },
     ]) {

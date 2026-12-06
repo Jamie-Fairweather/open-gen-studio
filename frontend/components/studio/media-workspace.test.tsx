@@ -162,7 +162,9 @@ vi.mock("./use-advanced-rail-props", () => ({
     upscalePendingIds: [],
   }),
 }))
-vi.mock("./use-gallery-rail-props", () => ({
+vi.mock("./use-gallery-rail-props", async (importOriginal) => ({
+  // The real shared view, so the rail gets what the store bindings say.
+  ...(await importOriginal<typeof import("./use-gallery-rail-props")>()),
   useGalleryRailProps: () => ({
     gallery,
     tabGallery: [{ id: "g1", path: "/a.png" }],

@@ -10,8 +10,10 @@ import {
   selectTabGalleryPaging,
 } from "@/components/studio/selectors"
 import { useStudioSelector, useStudioStore } from "@/components/studio/store"
+import type { GalleryViewProps } from "@/components/workspace/gallery-panel"
 import { controlNetFamily } from "@/lib/controlnet"
 import { galleryTabFor } from "@/lib/gallery-pages"
+import { listGalleryBlueprints } from "@/lib/host"
 import { inpaintSupported } from "@/lib/inpaint"
 import { editBlueprints } from "@/lib/vary"
 
@@ -71,4 +73,45 @@ export function useGalleryRailProps() {
   }
 
   return { gallery, tabGallery, imageActions }
+}
+
+/** What `useGalleryRailProps` returns. */
+export type GalleryRailProps = ReturnType<typeof useGalleryRailProps>
+
+/**
+ * The gallery view props every page with a gallery rail passes (the Image page and Chat):
+ * the list, its filter and paging, and the actions that work anywhere. A page adds the
+ * Image-only hand-offs (Vary, Edit, Upscale…) and its stage's live tile and viewer itself.
+ */
+export function sharedGalleryView(
+  { gallery, tabGallery, imageActions }: GalleryRailProps,
+  title: string
+): GalleryViewProps {
+  return {
+    title,
+    items: tabGallery,
+    selectedId: gallery.selectedId,
+    onSelect: gallery.selectItem,
+    onDelete: gallery.onDelete,
+    onCopy: gallery.onCopy,
+    onReveal: gallery.onReveal,
+    onReusePrompt: gallery.onReusePrompt,
+    onReuseSettings: gallery.onReuseSettings,
+    onImageToPrompt: gallery.onImageToPrompt,
+    // Edit with no Blueprint that can: the Blueprint picker installs one.
+    onInstallEditBlueprint: () => gallery.setPickerOpen(true),
+    imageActions,
+    hasMore: gallery.hasMore,
+    total: gallery.total,
+    onLoadMore: gallery.onLoadMore,
+    filter: gallery.filter,
+    onFilterChange: gallery.onFilterChange,
+    loadBlueprints: listGalleryBlueprints,
+    category: gallery.category,
+    onFavorite: gallery.onFavorite,
+    onDeleteMany: gallery.onDeleteMany,
+    onExport: gallery.onExport,
+    onSaveAs: gallery.onSaveAs,
+    onDragOut: gallery.onDragOut,
+  }
 }

@@ -4,6 +4,7 @@ import type {
   BlueprintDetail,
   GalleryItem,
   MediaCategory,
+  StudioTab,
 } from "@/lib/host"
 import type { StudioStore } from "../studio-store-types"
 import {
@@ -20,10 +21,12 @@ import {
   selectGallerySeed,
   selectPreviewItem,
   selectPromptToolsArch,
+  selectRailGalleryTab,
   selectSelected,
   selectSupportsLoras,
   selectTabBlueprints,
   selectTabGallery,
+  selectTabGalleryPaging,
 } from "./select-catalog"
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -156,6 +159,28 @@ describe("selectCanEdit and selectEditing", () => {
   })
 })
 
+describe("selectRailGalleryTab / selectTabGalleryPaging", () => {
+  const paging = {
+    image: { next: { at: 5, seq: 5 }, unloaded: 3 },
+    video: { next: null, unloaded: 0 },
+    audio: { next: null, unloaded: 0 },
+  }
+
+  it("pages the image gallery on Image and Chat, and nothing on tabs without a rail", () => {
+    const on = (studioTab: StudioTab) =>
+      s({ studioTab, galleryPaging: paging } as Partial<StudioStore>)
+    expect(selectRailGalleryTab(on("image"))).toBe("image")
+    expect(selectRailGalleryTab(on("chat"))).toBe("image")
+    expect(selectTabGalleryPaging(on("chat"))).toBe(paging.image)
+    expect(selectTabGalleryPaging(on("video"))).toBe(paging.video)
+    // Tools picks images in its own panels: no rail, no paging.
+    for (const tab of ["tools", "creator", "downloads", "settings"] as const) {
+      expect(selectRailGalleryTab(on(tab)), tab).toBeNull()
+      expect(selectTabGalleryPaging(on(tab)), tab).toBeNull()
+    }
+  })
+})
+
 describe("select-catalog", () => {
   it("scopes blueprints/gallery and derives active selection", () => {
     const list = [bp({ id: "i" }), bp({ id: "v", category: "video" })]
@@ -163,6 +188,7 @@ describe("select-catalog", () => {
       selectTabBlueprints(s({ blueprints: list })).map((b) => b.id)
     ).toEqual(["i"])
     expect(selectTabGallery(s({ studioTab: "tools" }))).toEqual([])
+    expect(selectTabGallery(s({ studioTab: "creator" }))).toEqual([])
     const g: GalleryItem = {
       id: "g1",
       jobId: null,
@@ -457,6 +483,8 @@ describe("select-catalog", () => {
       const video = selectTabGallery(s({ gallery, studioTab: "video" }))
       expect(video.map((g) => g.id)).toEqual(["v1"])
       expect(selectTabGallery(s({ gallery }))).toBe(first)
+      // Chat's rail shows the image gallery: the very same list.
+      expect(selectTabGallery(s({ gallery, studioTab: "chat" }))).toBe(first)
 
       // A new gallery array (a row added) filters again, still parsing nothing.
       const grown = [row("i0", "image"), ...gallery]

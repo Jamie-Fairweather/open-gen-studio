@@ -40,4 +40,23 @@ describe("select-tabs", () => {
       studioTab: "image",
     })
   })
+
+  it("gives Chat the gallery rail but not Image's generate form", () => {
+    expect(selectStudioLabel(s("chat"))).toBe("Chat")
+    // Chat shows the image Gallery rail on the right…
+    expect(selectShowGalleryRail(s("chat"))).toBe(true)
+    // …but its pictures come from the conversation, not the Image prompt bar and rails.
+    expect(selectCanGenerate(s("chat"))).toBe(false)
+    expect(selectShowAdvancedRail(s("chat"))).toBe(false)
+    expect(selectTabFlags(s("chat"))).toMatchObject({
+      canGenerate: false,
+      showCreator: false,
+      showDownloads: false,
+      showTools: false,
+      showGalleryRail: true,
+      showAdvancedRail: false,
+      studioLabel: "Chat",
+      studioTab: "chat",
+    })
+  })
 })

@@ -5,6 +5,7 @@ import {
   type GalleryItem,
   type LoraPack,
   type LoraStackEntry,
+  type MediaCategory,
 } from "@/lib/host"
 import { lockedSeed } from "@/lib/blueprint-helpers"
 import {
@@ -37,26 +38,27 @@ const NO_GALLERY: GalleryItem[] = []
 const tabGalleryCache = new WeakMap<GalleryItem[], Map<string, GalleryItem[]>>()
 
 /**
- * Gallery items for the active studio tab; empty on Creator, Downloads, and Tools.
- * Returns the same array until the gallery or the tab changes.
+ * The gallery the active tab's rail shows: its own on a media tab, the images on Chat.
+ * Null on tabs with no gallery rail, Tools included (it picks images in its own panels).
+ */
+export function selectRailGalleryTab(s: StudioStore): MediaCategory | null {
+  return s.studioTab === "tools" ? null : galleryTabFor(s.studioTab)
+}
+
+/**
+ * Gallery items for the active studio tab's rail; empty on Creator, Downloads, Tools and
+ * Settings. Returns the same array until the gallery or the tab changes.
  */
 export function selectTabGallery(s: StudioStore): GalleryItem[] {
-  if (
-    s.studioTab === "creator" ||
-    s.studioTab === "downloads" ||
-    s.studioTab === "tools" ||
-    s.studioTab === "settings"
-  ) {
-    return NO_GALLERY
-  }
+  const tab = selectRailGalleryTab(s)
+  if (!tab) return NO_GALLERY
   let byTab = tabGalleryCache.get(s.gallery)
   if (!byTab) {
     byTab = new Map()
     tabGalleryCache.set(s.gallery, byTab)
   }
-  let items = byTab.get(s.studioTab)
+  let items = byTab.get(tab)
   if (!items) {
-    const tab = s.studioTab
     items = s.gallery.filter((item) => item.category === tab)
     byTab.set(tab, items)
   }
@@ -67,8 +69,7 @@ export function selectTabGallery(s: StudioStore): GalleryItem[] {
 export function selectTabGalleryPaging(
   s: StudioStore
 ): GalleryTabPaging | null {
-  if (s.studioTab === "tools") return null
-  const tab = galleryTabFor(s.studioTab)
+  const tab = selectRailGalleryTab(s)
   return tab ? s.galleryPaging[tab] : null
 }
 

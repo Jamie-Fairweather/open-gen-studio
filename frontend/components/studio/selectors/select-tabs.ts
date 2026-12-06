@@ -32,7 +32,10 @@ export function selectShowSettings(s: StudioStore): boolean {
   return s.studioTab === "settings"
 }
 
-/** Gallery rail is for media tabs only; hidden on Creator, Downloads, Tools, and Settings. */
+/**
+ * Gallery rail is for media tabs and Chat (which shows the image gallery); hidden on
+ * Creator, Downloads, Tools, and Settings.
+ */
 export function selectShowGalleryRail(s: StudioStore): boolean {
   return (
     !selectShowCreator(s) &&

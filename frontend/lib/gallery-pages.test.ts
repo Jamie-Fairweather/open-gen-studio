@@ -39,6 +39,8 @@ describe("gallery pages", () => {
     expect(galleryTabFor("audio")).toBe("audio")
     // Image to Prompt picks from the images.
     expect(galleryTabFor("tools")).toBe("image")
+    // Chat's rail shows the images.
+    expect(galleryTabFor("chat")).toBe("image")
     expect(galleryTabFor("settings")).toBeNull()
     expect(galleryTabFor("creator")).toBeNull()
     expect(galleryTabFor("downloads")).toBeNull()

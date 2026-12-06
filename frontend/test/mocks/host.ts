@@ -3,6 +3,8 @@ import type * as Host from "@/lib/host"
 import { segmentationModel } from "@/lib/host/segment"
 import {
   makeBlueprintDetail,
+  makeChatThread,
+  makeChatThreadView,
   makeGpuInfo,
   makeJob,
   makeRuntimeInstall,
@@ -279,6 +281,18 @@ function defaultImpls() {
     onBlueprintsUpdated: unlisten,
     onBlueprintSizes: unlisten,
     onBlueprintProbe: unlisten,
+    createChatThread: async (blueprintId: string | null) =>
+      makeChatThread({
+        settingsJson: JSON.stringify({ blueprintId, keepUntouched: true }),
+      }),
+    listChatThreads: async () => [],
+    getChatThread: async (id: string) =>
+      makeChatThreadView(makeChatThread({ id })),
+    switchChatBranch: async (threadId: string) =>
+      makeChatThreadView(makeChatThread({ id: threadId })),
+    deleteChatThread: async () => {},
+    deleteChatBranch: async () => makeChatThreadView(),
+    onChatThreadUpdated: unlisten,
   } satisfies Partial<HostFns>
 }
 

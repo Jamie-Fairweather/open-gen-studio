@@ -4,6 +4,8 @@ import type {
   Blueprint,
   BlueprintControl,
   BlueprintDetail,
+  ChatThread,
+  ChatThreadView,
   DownloadJobView,
   GalleryItem,
   GalleryRecipe,
@@ -176,6 +178,31 @@ export function makeGalleryItem(
     favorite: false,
     category: "image",
     ...partial,
+  }
+}
+
+/** A complete, untitled `ChatThread` with no messages; pass only the fields a test cares about. */
+export function makeChatThread(partial: Partial<ChatThread> = {}): ChatThread {
+  return {
+    id: "t1",
+    title: "",
+    headMessageId: null,
+    settingsJson: "{}",
+    archived: false,
+    createdAt: 0,
+    updatedAt: 0,
+    ...partial,
+  }
+}
+
+/** A `ChatThreadView` of `thread` (default `makeChatThread()`) with no messages yet. */
+export function makeChatThreadView(
+  thread: ChatThread = makeChatThread()
+): ChatThreadView {
+  return {
+    thread,
+    settings: { blueprintId: null, keepUntouched: true },
+    messages: [],
   }
 }
 

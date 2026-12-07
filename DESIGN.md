@@ -239,6 +239,8 @@ Desktop studio, full-bleed void, framed by the titlebar on top and the job queue
 
 **The Stage Center Rule.** On Image (and future media) surfaces, the artwork owns the center; chrome and controls orbit it.
 
+**The Chat Reads Like a Chat Rule.** Chat is the simple, conversational mode, so it doesn't follow the Stage Center Rule. Your messages are bubbles on the right; replies sit on the left, a short line of text over the picture. A reply's picture is modest (at most 480 px wide and 45% of the window's height, its shape kept), so a message, its reply and the composer fit on one screen; clicking it opens the viewer. Actions stay small: an Edit pill on the picture (on hover or keyboard focus) and one row of icon buttons with a ⋯ menu under it. Chat never shows how the agent worked (Blueprint, settings, prompts, reasoning); that is what Image mode is for.
+
 ## Elevation & Depth
 
 Hybrid: **tonal layering first**, soft shadows second. Surfaces are mostly flat at rest. The titlebar and job queue strip are flat: a tonal step and a hairline. Things that float over the image (side rails, the prompt card, the lightbox toolbar) take a deep shadow so they read as above the stage. Controls use hairline borders and tiny inset highlights (coss before-shadows), not stacked material cards.

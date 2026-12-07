@@ -1,6 +1,5 @@
 "use client"
 
-import { ImageOffIcon } from "lucide-react"
 import {
   chatPictureElementId,
   isConversationPicture,
@@ -9,7 +8,6 @@ import {
 } from "@/lib/chat/picture-handles"
 import { isTurnActive } from "@/lib/chat/turn-state"
 import {
-  galleryImageSrc,
   gallerySrc,
   galleryThumbSrc,
   type ChatAssetView,
@@ -17,8 +15,9 @@ import {
   type ChatMessageView,
 } from "@/lib/host"
 import { cn } from "@/lib/utils"
-import { MessageFooter } from "./message-footer"
-import { PictureActions } from "./picture-actions"
+import { ChatPicture, REPLY_PICTURES } from "./chat-picture"
+import { LicenseQuestion } from "./license-question"
+import { MessageActions } from "./message-actions"
 import { ResultCard } from "./result-card"
 import { StatusLine } from "./status-line"
 
@@ -28,13 +27,6 @@ export const STOPPED_LINE = "Stopped."
 export const INTERRUPTED_FALLBACK = "This turn was interrupted."
 /** What a failed turn says when the host gave no reason. */
 export const FAILED_FALLBACK = "Something went wrong, so I stopped."
-
-/** The full-size URL of a picture a message lists; null when nothing is left to show. */
-function pictureSrc(asset: ChatAssetView): string | null {
-  if (asset.deleted) return null
-  if (asset.galleryItem) return galleryImageSrc(asset.galleryItem)
-  return asset.path ? gallerySrc(asset.path) : null
-}
 
 /** A small URL of a picture, for a handle named in reply text; null when nothing is left. */
 export function pictureThumbSrc(asset: ChatAssetView): string | null {
@@ -46,47 +38,6 @@ export function pictureThumbSrc(asset: ChatAssetView): string | null {
 /** The number in a handle (`img_2` → 2), for words a screen reader says. */
 function handleNumber(handle: string): string {
   return handle.replace(/^img_/, "")
-}
-
-/**
- * One picture in the conversation. Under the Stage Center Rule a picture is the artwork,
- * so a reply's pictures fill the centre column; pictures the user sent show smaller, on
- * their side.
- */
-function ChatPicture({
-  message,
-  asset,
-  sent,
-}: {
-  message: ChatMessage
-  asset: ChatAssetView
-  sent: boolean
-}) {
-  const src = pictureSrc(asset)
-  const id = chatPictureElementId(message.id, asset.idx)
-  if (!src) {
-    return (
-      <div
-        id={id}
-        className="flex min-h-24 w-full max-w-sm items-center justify-center gap-2 rounded-lg border border-dashed border-border px-4 text-sm text-muted-foreground"
-      >
-        <ImageOffIcon aria-hidden className="size-4" />
-        This picture was deleted.
-      </div>
-    )
-  }
-  return (
-    // eslint-disable-next-line @next/next/no-img-element -- a local library picture
-    <img
-      id={id}
-      src={src}
-      alt={sent ? "Sent by you" : "Made in this chat"}
-      className={cn(
-        "scroll-mt-6 rounded-lg bg-muted object-contain",
-        sent ? "max-h-64 max-w-[min(20rem,100%)]" : "max-h-[75vh] w-full"
-      )}
-    />
-  )
 }
 
 /**
@@ -163,10 +114,13 @@ export type MessageProps = {
 }
 
 /**
- * One message of the conversation. Yours: your words, with the pictures you sent. A
- * reply: its words, its pictures large, and while its turn runs the status line; a turn
- * that failed, stopped or was interrupted ends with its plain line. The footer and each
- * picture's actions are slots that result cards and branching fill.
+ * One message of the conversation, read like a chat. Yours: a bubble on the right with
+ * your words, and the pictures you sent above it. A reply, on the left: its words, then
+ * its pictures at a modest size (side by side when there are several), each with its
+ * Edit pill and its row of icon buttons; the license question when an Edit waits for a
+ * yes; and while its turn runs, one quiet status line. A turn that failed, stopped or was
+ * interrupted ends with its plain line. How the agent worked (its steps, prompts and
+ * reasoning) never shows here: that is what Image mode is for.
  */
 export function Message({ view, handles }: MessageProps) {
   const { message } = view
@@ -176,7 +130,7 @@ export function Message({ view, handles }: MessageProps) {
     return (
       <article
         aria-label="Your message"
-        className="group/message flex flex-col items-end gap-2"
+        className="group/message flex flex-col items-end gap-1.5"
       >
         {pictures.length > 0 ? (
           <div className="flex flex-wrap justify-end gap-2">
@@ -195,7 +149,7 @@ export function Message({ view, handles }: MessageProps) {
             {message.content}
           </p>
         ) : null}
-        <MessageFooter view={view} />
+        <MessageActions view={view} />
       </article>
     )
   }
@@ -203,18 +157,34 @@ export function Message({ view, handles }: MessageProps) {
   const running = isTurnActive(message.status)
   const ended = endLine(message)
   return (
-    <article aria-label="Reply" className="group/message flex flex-col gap-3">
+    <article
+      aria-label="Reply"
+      className="group/message flex flex-col items-start gap-2"
+    >
       {message.content.trim() ? (
         <ReplyText text={message.content} handles={handles} />
       ) : null}
-      {pictures.map((asset) => (
-        <figure key={asset.idx} className="flex flex-col gap-2">
-          <ResultCard view={view} asset={asset}>
-            <ChatPicture message={message} asset={asset} sent={false} />
-          </ResultCard>
-          <PictureActions message={message} asset={asset} />
-        </figure>
-      ))}
+      {pictures.length > 0 ? (
+        <div
+          data-slot="reply-pictures"
+          className={cn(
+            "w-full",
+            REPLY_PICTURES,
+            pictures.length > 1 ? "grid grid-cols-2 gap-2" : "flex flex-col"
+          )}
+        >
+          {pictures.map((asset, i) => (
+            <ResultCard
+              key={asset.idx}
+              view={view}
+              asset={asset}
+              // Retry redoes the whole reply, so it sits once, under its last picture.
+              retry={!running && i === pictures.length - 1}
+            />
+          ))}
+        </div>
+      ) : null}
+      <LicenseQuestion message={message} />
       {running ? <StatusLine messageId={message.id} /> : null}
       {ended ? (
         <p
@@ -228,7 +198,7 @@ export function Message({ view, handles }: MessageProps) {
           {ended}
         </p>
       ) : null}
-      <MessageFooter view={view} />
+      <MessageActions view={view} />
     </article>
   )
 }

@@ -12,11 +12,13 @@ import {
 import { GalleryPanel } from "@/components/workspace"
 import { ChatEditNote } from "./chat-model-gate"
 import { Conversation } from "./conversation"
+import { ChatPictureViewer } from "./picture-viewer"
 import { ThreadRail, threadTitle } from "./thread-rail"
 
 /**
  * The Chat page: the thread rail on the left, the open thread's conversation and the
- * composer in the centre, and the image Gallery rail on the right.
+ * composer in the centre, and the image Gallery rail on the right. A picture clicked in
+ * the conversation opens large in the viewer over all of it.
  */
 export function ChatWorkspace() {
   const threads = useStudioStore((s) => s.chatThreads)
@@ -97,6 +99,7 @@ export function ChatWorkspace() {
         {...sharedGalleryView(rail, "Image Gallery")}
         open={gallery.open}
       />
+      <ChatPictureViewer />
     </>
   )
 }

@@ -9,6 +9,7 @@ import {
   XIcon,
 } from "lucide-react"
 import {
+  useEffect,
   useId,
   useRef,
   useState,
@@ -82,18 +83,40 @@ export type ComposerProps = {
  * Where the user writes to Chat: words, plus pictures dropped on it, pasted (Ctrl+V or
  * Paste), uploaded or picked from the Gallery. Enter sends and Shift+Enter starts a new
  * line. While a turn runs, Stop ends it (the chat model thinking or a picture being made).
- * The Thinking switch is Chat's one setting for every thread; the host keeps it.
+ * The Thinking switch is Chat's one setting for every thread; the host keeps it. A
+ * picture's Edit pill puts "Edit this picture: " in an empty composer and focuses it.
  */
 export function Composer({ running, onSend, onStop }: ComposerProps) {
   const gallery = useStudioStore((s) => s.gallery)
   const thinking = useStudioStore((s) => s.chatThinking)
   const changeChatThinking = useStudioStore((s) => s.changeChatThinking)
+  const fill = useStudioStore((s) => s.chatComposerFill)
   const [text, setText] = useState("")
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [sending, setSending] = useState(false)
   const [dropping, setDropping] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
+  // The last fill taken, so each new one lands once; one from before this composer
+  // mounted counts as taken.
+  const [takenFill, setTakenFill] = useState(fill)
   const fileRef = useRef<HTMLInputElement>(null)
+  const textRef = useRef<HTMLTextAreaElement>(null)
+  const focusedFill = useRef(fill)
+
+  if (fill !== takenFill) {
+    setTakenFill(fill)
+    // Words already written stay: the pill only starts an empty message.
+    if (fill && !text.trim()) setText(fill.text)
+  }
+
+  useEffect(() => {
+    if (!fill || fill === focusedFill.current) return
+    focusedFill.current = fill
+    const el = textRef.current
+    if (!el) return
+    el.focus()
+    el.setSelectionRange(el.value.length, el.value.length)
+  }, [fill])
   const hintId = useId()
   const thinkingId = useId()
   const pickerId = useId()
@@ -334,6 +357,7 @@ export function Composer({ running, onSend, onStop }: ComposerProps) {
         ) : null}
 
         <textarea
+          ref={textRef}
           aria-label="Message"
           aria-describedby={hintId}
           aria-keyshortcuts="Enter"

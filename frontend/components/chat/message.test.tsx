@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { render, screen } from "@testing-library/react"
+import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
 vi.mock("@/lib/host", async () => {
@@ -26,6 +26,8 @@ import { expectNoAxeViolations } from "@/test/axe"
 import {
   makeChatAsset,
   makeChatMessageView,
+  makeChatThread,
+  makeChatThreadView,
   makeGalleryItem,
 } from "@/test/fixtures"
 import {
@@ -34,6 +36,7 @@ import {
   Message,
   STOPPED_LINE,
 } from "./message"
+import { ChatPictureViewer } from "./picture-viewer"
 
 const initial = useStudioStore.getState()
 
@@ -74,7 +77,7 @@ describe("chat message", () => {
     await expectNoAxeViolations()
   })
 
-  it("shows a reply's pictures large, and no masks", () => {
+  it("shows a reply's picture at a modest size, shape kept, and no masks", () => {
     renderMessage(
       makeChatMessageView({ content: "Here is your fox." }, [
         makeChatAsset({ idx: 0 }),
@@ -88,8 +91,105 @@ describe("chat message", () => {
     )
     const pictures = screen.getAllByRole("img", { name: "Made in this chat" })
     expect(pictures).toHaveLength(1)
-    expect(pictures[0]).toHaveClass("w-full")
+    // At most 45% of the window's height and its column's width, never cropped.
+    expect(pictures[0]).toHaveClass(
+      "max-h-[45vh]",
+      "max-w-full",
+      "h-auto",
+      "w-auto",
+      "object-contain",
+      "rounded-xl"
+    )
+    expect(pictures[0]).not.toHaveClass("w-full")
+    // The column is at most 480 px wide.
+    const column = pictures[0]!.closest('[data-slot="reply-pictures"]')
+    expect(column).toHaveClass("max-w-120")
+    expect(column).not.toHaveClass("grid")
     expect(screen.getByText("Here is your fox.")).toHaveClass("text-sm")
+  })
+
+  it("puts several pictures of a reply side by side", () => {
+    renderMessage(
+      makeChatMessageView({}, [
+        makeChatAsset({ idx: 0 }),
+        makeChatAsset({
+          idx: 1,
+          galleryItem: makeGalleryItem({ id: "g2", path: "C:/gallery/g2.png" }),
+        }),
+      ])
+    )
+    const pictures = screen.getAllByRole("img", { name: "Made in this chat" })
+    expect(pictures).toHaveLength(2)
+    const column = pictures[0]!.closest('[data-slot="reply-pictures"]')
+    expect(column).toHaveClass("max-w-120", "grid", "grid-cols-2")
+    expect(column).toContainElement(pictures[1]!)
+    // Retry redoes the whole reply: once, under the last picture.
+    expect(screen.getAllByRole("button", { name: "Retry" })).toHaveLength(1)
+  })
+
+  it("keeps pictures the user sent small, on their side", () => {
+    renderMessage(
+      makeChatMessageView({ id: "u1", role: "user", content: "Like this" }, [
+        makeChatAsset({ role: "input" }),
+      ])
+    )
+    expect(screen.getByRole("img", { name: "Sent by you" })).toHaveClass(
+      "max-h-48",
+      "object-contain"
+    )
+    expect(
+      screen.queryByRole("group", { name: "Picture actions" })
+    ).not.toBeInTheDocument()
+  })
+
+  it("opens a picture large in the viewer when clicked", async () => {
+    const fox = makeChatMessageView({ id: "m1" }, [makeChatAsset({ idx: 0 })])
+    const cat = makeChatMessageView({ id: "m2" }, [
+      makeChatAsset({
+        idx: 0,
+        galleryItem: makeGalleryItem({ id: "cat", path: "C:/gallery/cat.png" }),
+      }),
+    ])
+    useStudioStore.setState({
+      activeChatThreadId: "t1",
+      chatThreadView: makeChatThreadView(makeChatThread({ id: "t1" }), [
+        fox,
+        cat,
+      ]),
+    })
+    render(
+      <main>
+        <Message view={fox} handles={pictureHandles([fox, cat])} />
+        <Message view={cat} handles={pictureHandles([fox, cat])} />
+        <ChatPictureViewer />
+      </main>
+    )
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+
+    await userEvent.click(
+      screen.getAllByRole("button", { name: "Show this picture large" })[0]!
+    )
+    const viewer = await screen.findByRole("dialog", { name: "Image viewer" })
+    expect(
+      within(viewer).getByRole("img", { name: "Made in this chat" })
+    ).toHaveAttribute("src", "asset://C:/gallery/g1.png")
+
+    // The arrows step through the conversation's pictures.
+    expect(
+      within(viewer).queryByRole("button", { name: "Previous image" })
+    ).not.toBeInTheDocument()
+    await userEvent.click(
+      within(viewer).getByRole("button", { name: "Next image" })
+    )
+    expect(
+      within(viewer).getByRole("img", { name: "Made in this chat" })
+    ).toHaveAttribute("src", "asset://C:/gallery/cat.png")
+
+    await userEvent.keyboard("{Escape}")
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    )
+    expect(useStudioStore.getState().chatViewing).toBeNull()
   })
 
   it("shows a placeholder for a picture that was deleted", () => {

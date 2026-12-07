@@ -2,6 +2,7 @@ import type { StateCreator } from "zustand"
 import {
   createChatThread,
   deleteChatBranch,
+  deleteGalleryItems,
   deleteChatThread,
   editChatMessage,
   getChatThinking,
@@ -33,11 +34,15 @@ import { computeActiveSelectedId, computeTabBlueprints } from "./tab-compute"
 /** One toast for a failed thread-list load, so retries replace it instead of stacking. */
 const THREADS_TOAST_ID = "chat-threads"
 
-/** No thread open: nothing on screen and nothing to continue from. */
+/** What the Edit pill puts in an empty composer, for the user to say what to change. */
+export const EDIT_PICTURE_TEXT = "Edit this picture: "
+
+/** No thread open: nothing on screen, nothing to continue from and no picture shown large. */
 const CLOSED = {
   activeChatThreadId: null,
   chatThreadView: null,
   chatContinueFrom: null,
+  chatViewing: null,
 } satisfies Partial<ChatSlice>
 
 /**
@@ -110,6 +115,27 @@ export type ChatSlice = {
   chatContinueFrom: ChatPictureRef | null
   /** Pick the picture the next Send continues from; null follows the branch on screen. */
   continueChatFrom: (picture: ChatPictureRef | null) => void
+  /**
+   * Text for the composer to take next (the Edit pill's {@link EDIT_PICTURE_TEXT}), with a
+   * count that goes up each time, so the same text asked for twice still lands. Null until
+   * something asks.
+   */
+  chatComposerFill: { text: string; seq: number } | null
+  /**
+   * The Edit pill on a picture: the next Send continues from `picture` (Continue from
+   * here), and the composer gets "Edit this picture: " and the focus.
+   */
+  editChatPicture: (picture: ChatPictureRef) => void
+  /** The picture of the open thread shown large in the viewer; null when none is. */
+  chatViewing: ChatPictureRef | null
+  /** Show `picture` large in the viewer; null closes it. */
+  viewChatPicture: (picture: ChatPictureRef | null) => void
+  /**
+   * Delete a chat picture from the library (the screens confirm first): it goes to the
+   * Recycle Bin like a Gallery delete, and the host's `gallery://deleted` event turns it
+   * into its "deleted" placeholder in the thread. Shows its own failure.
+   */
+  deleteChatPicture: (galleryItemId: string) => Promise<void>
   /** Read the thinking switch from the host. Shows its own failure. */
   loadChatThinking: () => Promise<void>
   /**
@@ -211,15 +237,20 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
   /**
    * Show `view` as the open thread. A picture picked to continue from stays picked only
    * while its message is in the branch on screen, so Send never branches from a picture
-   * the user can't see.
+   * the user can't see; the viewer closes the same way.
    */
   function showView(view: ChatThreadView) {
     set((s) => {
-      const picked = s.chatContinueFrom
-      const shown =
-        picked !== null &&
-        view.messages.some((m) => m.message.id === picked.messageId)
-      return { chatThreadView: view, chatContinueFrom: shown ? picked : null }
+      const listed = (picture: ChatPictureRef | null) =>
+        picture !== null &&
+        view.messages.some((m) => m.message.id === picture.messageId)
+      return {
+        chatThreadView: view,
+        chatContinueFrom: listed(s.chatContinueFrom)
+          ? s.chatContinueFrom
+          : null,
+        chatViewing: listed(s.chatViewing) ? s.chatViewing : null,
+      }
     })
   }
 
@@ -254,8 +285,29 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
     chatJobs: {},
     chatThinking: null,
     chatContinueFrom: null,
+    chatComposerFill: null,
+    chatViewing: null,
 
     continueChatFrom: (picture) => set({ chatContinueFrom: picture }),
+
+    editChatPicture: (picture) =>
+      set((s) => ({
+        chatContinueFrom: picture,
+        chatComposerFill: {
+          text: EDIT_PICTURE_TEXT,
+          seq: (s.chatComposerFill?.seq ?? 0) + 1,
+        },
+      })),
+
+    viewChatPicture: (picture) => set({ chatViewing: picture }),
+
+    deleteChatPicture: async (galleryItemId) => {
+      try {
+        await deleteGalleryItems([galleryItemId])
+      } catch (e) {
+        notifyHostError(e, "Couldn't delete the picture")
+      }
+    },
 
     loadChatThinking: async () => {
       const seq = ++thinkingSeq
@@ -347,6 +399,7 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
           activeChatThreadId: id,
           chatThreadView: null,
           chatContinueFrom: null,
+          chatViewing: null,
         })
       }
       await readView(id, "Couldn't open the chat")

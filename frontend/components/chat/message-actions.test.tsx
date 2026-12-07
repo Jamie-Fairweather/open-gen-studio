@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { render, screen, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
@@ -87,15 +88,42 @@ describe("message actions", () => {
     ).not.toBeInTheDocument()
   })
 
-  it("offers Continue from here on a reply's pictures, but not a deleted one", () => {
+  it("offers Continue from here on a reply's pictures, but not a deleted one", async () => {
     renderBranch([
       makeChatMessageView({ id: "m1" }, [
         makeChatAsset({ idx: 0 }),
         makeChatAsset({ idx: 1, galleryItem: null, deleted: true }),
       ]),
     ])
+    // The deleted picture has no menu (and no Edit pill) to continue from.
     expect(
-      screen.getAllByRole("button", { name: "Continue from here" })
+      screen.getAllByRole("button", { name: "More actions" })
     ).toHaveLength(1)
+    expect(screen.getAllByRole("button", { name: "Edit" })).toHaveLength(1)
+    await userEvent.click(screen.getByRole("button", { name: "More actions" }))
+    expect(
+      within(await screen.findByRole("menu")).getByRole("menuitemcheckbox", {
+        name: "Continue from here",
+      })
+    ).toBeInTheDocument()
+  })
+
+  it("shows nothing under a finished reply with one version and a picture", () => {
+    renderBranch([
+      makeChatMessageView({ id: "m1" }, [makeChatAsset({ idx: 0 })]),
+    ])
+    const reply = screen.getByRole("article", { name: "Reply" })
+    // Retry sits in the picture's row; nothing else waits on hover.
+    expect(
+      within(reply).getAllByRole("button", { name: "Retry" })
+    ).toHaveLength(1)
+    expect(
+      within(reply).queryByRole("button", { name: "Delete this version" })
+    ).not.toBeInTheDocument()
+  })
+
+  it("keeps Retry beside a reply without pictures", () => {
+    renderBranch([makeChatMessageView({ id: "m1", content: "Hi!" })])
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument()
   })
 })

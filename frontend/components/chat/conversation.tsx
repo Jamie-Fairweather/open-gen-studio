@@ -14,11 +14,17 @@ export type ConversationProps = {
   hasThread: boolean
 }
 
+/** How close to the bottom (in px) still counts as reading the newest message. */
+const FOLLOW_SLACK = 48
+
 /**
- * The centre of the Chat page: the open thread's branch, first message first, and the
- * composer under it. Pictures fill the centre column and text stays small around them
- * (the Stage Center Rule, with the chat's pictures as the artwork). It follows the newest
- * message as the turn writes it. With no thread open, Send starts a new one.
+ * The centre of the Chat page, read like a chat: the open thread's branch, first message
+ * first, with your messages on the right and the replies on the left, and the composer
+ * under it at the same width. Pictures stay modest so a message, its reply and the
+ * composer fit on one screen. A new message (yours after Send, or the reply starting)
+ * scrolls to the bottom; while the reply grows and its pictures load, the newest message
+ * stays in view unless the user scrolled up to read. With no thread open, Send starts a
+ * new one.
  */
 export function Conversation({ hasThread }: ConversationProps) {
   const view = useStudioStore((s) => s.chatThreadView)
@@ -26,17 +32,25 @@ export function Conversation({ hasThread }: ConversationProps) {
   const loadChatThinking = useStudioStore((s) => s.loadChatThinking)
   const submitChatMessage = useStudioStore((s) => s.submitChatMessage)
   const stopChat = useStudioStore((s) => s.stopChat)
-  const endRef = useRef<HTMLDivElement>(null)
+  const scrollRef = useRef<HTMLElement>(null)
+  // The user is at the bottom, so growth below keeps the newest message in view.
+  const following = useRef(true)
 
   const messages = view?.messages ?? []
   const handles = pictureHandles(messages)
   const running = threadTurnRunning(view)
+  const threadId = view?.thread.id ?? null
+  const count = messages.length
   const last = messages.at(-1)
-  // Changes whenever the newest message grows: a new message, new words, a new picture
-  // or a new status.
+  // Changes whenever the newest message grows: new words, a new picture or a new status.
   const tail = last
-    ? `${messages.length}:${last.message.id}:${last.message.status}:${last.message.content.length}:${last.assets.length}`
+    ? `${last.message.id}:${last.message.status}:${last.message.content.length}:${last.assets.length}`
     : ""
+
+  function toBottom() {
+    const el = scrollRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }
 
   useEffect(() => {
     // loadChatThinking shows its own failure.
@@ -44,22 +58,38 @@ export function Conversation({ hasThread }: ConversationProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per visit
   }, [])
 
+  // A new message, or another thread: go to the bottom and follow it.
   useEffect(() => {
-    if (tail) endRef.current?.scrollIntoView?.({ block: "end" })
+    following.current = true
+    toBottom()
+  }, [count, threadId])
+
+  // The newest message grew: keep it in view, unless the user scrolled up.
+  useEffect(() => {
+    if (following.current) toBottom()
   }, [tail])
 
   return (
     <>
       <section
+        ref={scrollRef}
         aria-label="Conversation"
         className="min-h-0 flex-1 overflow-y-auto"
+        onScroll={(e) => {
+          const el = e.currentTarget
+          following.current =
+            el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_SLACK
+        }}
+        // A picture that finished loading grew the conversation after the scroll.
+        onLoadCapture={() => {
+          if (following.current) toBottom()
+        }}
       >
         {messages.length > 0 ? (
-          <div className="mx-auto flex max-w-3xl flex-col gap-8 px-6 py-6">
+          <div className="mx-auto flex max-w-3xl flex-col gap-5 px-6 py-5">
             {messages.map((m) => (
               <Message key={m.message.id} view={m} handles={handles} />
             ))}
-            <div ref={endRef} />
           </div>
         ) : hasThread ? (
           <div className="flex h-full items-center justify-center p-6">

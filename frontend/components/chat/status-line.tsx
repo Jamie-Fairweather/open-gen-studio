@@ -3,13 +3,16 @@
 import { Loader2Icon, PauseIcon } from "lucide-react"
 import { useStudioStore } from "@/components/studio/store"
 import { gallerySrc } from "@/lib/host"
+import { cn } from "@/lib/utils"
+import { LIVE_PREVIEW } from "./chat-picture"
 import { chatStatusPhase, chatStatusText } from "./status-phase"
 
 /**
- * One assistant message's status line while its turn runs: waiting for the queue, loading
- * models, reading the conversation, thinking (with tokens), then making (with steps and
- * the live preview, shown large like the pictures). It reads the Jobs the turn queued, so
- * it carries on wherever the turn is when the thread opens.
+ * One assistant message's status line while its turn runs, small and quiet: waiting for
+ * the queue, loading models, reading the conversation, thinking (with tokens), then
+ * making (with steps and the live preview, at the same modest size as the pictures). It
+ * reads the Jobs the turn queued, so it carries on wherever the turn is when the thread
+ * opens.
  */
 export function StatusLine({ messageId }: { messageId: string }) {
   const jobs = useStudioStore((s) => s.chatJobs)
@@ -23,7 +26,7 @@ export function StatusLine({ messageId }: { messageId: string }) {
       : null
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex w-full flex-col gap-2">
       <p
         role="status"
         className="flex items-center gap-2 text-sm text-muted-foreground"
@@ -55,7 +58,10 @@ export function StatusLine({ messageId }: { messageId: string }) {
         <img
           src={gallerySrc(making.previewPath, making.previewRev)}
           alt="Live preview"
-          className="max-h-[70vh] w-full rounded-lg bg-muted object-contain"
+          className={cn(
+            "block h-auto w-auto rounded-xl bg-muted object-contain",
+            LIVE_PREVIEW
+          )}
         />
       ) : null}
     </div>

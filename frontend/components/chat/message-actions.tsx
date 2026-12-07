@@ -14,11 +14,46 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { WithTooltip } from "@/components/ui/tooltip"
+import { isConversationPicture } from "@/lib/chat/picture-handles"
 import { isTurnActive, threadTurnRunning } from "@/lib/chat/turn-state"
 import type { ChatMessageView } from "@/lib/host"
 import { cn } from "@/lib/utils"
 import { BranchSwitcher } from "./branch-switcher"
 import { EditMessageForm } from "./edit-message-form"
+
+/** Props for {@link RetryButton}. */
+export type RetryButtonProps = {
+  /** The reply to retry. */
+  messageId: string
+  /** The button's size: `icon-xs` beside the version switcher, `icon-sm` under a picture. */
+  size: "icon-xs" | "icon-sm"
+}
+
+/**
+ * Retry a finished reply: a new reply beside the old one, so nothing is lost. It waits
+ * while a turn runs in the thread.
+ */
+export function RetryButton({ messageId, size }: RetryButtonProps) {
+  const running = useStudioStore((s) => threadTurnRunning(s.chatThreadView))
+  const retryChatReply = useStudioStore((s) => s.retryChatReply)
+  return (
+    <WithTooltip label="Retry">
+      <Button
+        type="button"
+        size={size}
+        variant="ghost"
+        aria-label="Retry"
+        disabled={running}
+        onClick={() => {
+          // retryChatReply shows its own failure.
+          retryChatReply(messageId).catch(() => {})
+        }}
+      >
+        <RotateCcwIcon />
+      </Button>
+    </WithTooltip>
+  )
+}
 
 /** Props for {@link MessageActions}. */
 export type MessageActionsProps = {
@@ -28,15 +63,16 @@ export type MessageActionsProps = {
 
 /**
  * Branching under a message: the `‹ 2 / 3 ›` switcher when it has other versions, then,
- * on hover or focus, Edit message on the user's own messages, Retry on a finished reply,
- * and Delete this version (asks first, since it can't be undone) when there are others to
- * fall back on. Edit and Retry add a version beside the old one, so nothing is lost. All of
- * it waits while a turn runs in the thread.
+ * on hover or focus, Edit message on the user's own messages, Retry on a finished reply
+ * without pictures (a reply's pictures carry Retry in their own row), and Delete this
+ * version (asks first, since it can't be undone) when there are others to fall back on.
+ * Edit and Retry add a version beside the old one, so nothing is lost. All of it waits
+ * while a turn runs in the thread. Nothing at all when none of it applies, so the
+ * conversation stays tight.
  */
 export function MessageActions({ view }: MessageActionsProps) {
   const running = useStudioStore((s) => threadTurnRunning(s.chatThreadView))
   const showChatBranch = useStudioStore((s) => s.showChatBranch)
-  const retryChatReply = useStudioStore((s) => s.retryChatReply)
   const reviseChatMessage = useStudioStore((s) => s.reviseChatMessage)
   const removeChatBranch = useStudioStore((s) => s.removeChatBranch)
   const [editing, setEditing] = useState(false)
@@ -55,8 +91,12 @@ export function MessageActions({ view }: MessageActionsProps) {
     )
   }
 
-  const canRetry = message.role === "assistant" && !isTurnActive(message.status)
+  const canRetry =
+    message.role === "assistant" &&
+    !isTurnActive(message.status) &&
+    !view.assets.some(isConversationPicture)
   const canDelete = view.siblingIds.length > 1
+  if (!mine && !canRetry && !canDelete) return null
 
   return (
     <div className={cn("flex items-center gap-1", mine && "flex-row-reverse")}>
@@ -84,21 +124,7 @@ export function MessageActions({ view }: MessageActionsProps) {
           </WithTooltip>
         ) : null}
         {canRetry ? (
-          <WithTooltip label="Retry">
-            <Button
-              type="button"
-              size="icon-xs"
-              variant="ghost"
-              aria-label="Retry"
-              disabled={running}
-              onClick={() => {
-                // retryChatReply shows its own failure.
-                retryChatReply(message.id).catch(() => {})
-              }}
-            >
-              <RotateCcwIcon />
-            </Button>
-          </WithTooltip>
+          <RetryButton messageId={message.id} size="icon-xs" />
         ) : null}
         {canDelete ? (
           <WithTooltip label="Delete this version">

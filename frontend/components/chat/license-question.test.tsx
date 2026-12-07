@@ -35,7 +35,7 @@ import {
   makeChatThreadView,
 } from "@/test/fixtures"
 import { Message } from "./message"
-import { approvalText } from "./what-i-did"
+import { approvalText, termsWords } from "./license-question"
 
 const initial = useStudioStore.getState()
 
@@ -108,35 +108,11 @@ function renderThread(
   )
 }
 
-const generate: ChatPart[] = [
-  {
-    type: "reply",
-    text: "Making a fox.",
-    reasoning: "They want one picture.",
-    call: {
-      name: "generate_image",
-      arguments: [
-        ["prompt", "a fox in a yellow raincoat, watercolour"],
-        ["count", "1"],
-      ],
-    },
-    echo: "",
-  },
-  {
-    type: "toolResult",
-    tool: "generate_image",
-    blueprintId: "zimg",
-    ok: true,
-    images: ["img_1"],
-    response: '{"ok":true,"new_images":["img_1"]}',
-  },
-]
-
 const edit: ChatPart[] = [
   {
     type: "reply",
     text: "Making it red.",
-    reasoning: null,
+    reasoning: "They want the raincoat red.",
     call: {
       name: "edit_image",
       arguments: [
@@ -156,88 +132,6 @@ const edit: ChatPart[] = [
       '{"ok":true,"new_images":["img_2"],"kept_untouched":"14% of the picture changed"}',
   },
 ]
-
-describe("What I did", () => {
-  it("lists each tool call with its Blueprint, the prompt sent and the result", async () => {
-    renderThread([reply([...generate, ...edit])])
-    await userEvent.click(screen.getByText("What I did"))
-    const steps = screen.getAllByRole("listitem")
-    expect(steps).toHaveLength(2)
-
-    await userEvent.click(steps[0].querySelector("summary")!)
-    expect(within(steps[0]).getByText("Z-Image Turbo")).toBeInTheDocument()
-    expect(
-      within(steps[0]).getByText("a fox in a yellow raincoat, watercolour")
-    ).toBeInTheDocument()
-    expect(within(steps[0]).getAllByText("Made 1 picture.")).not.toHaveLength(0)
-    // The thread's own Blueprint: no license badge.
-    expect(
-      within(steps[0]).queryByText("Non-commercial")
-    ).not.toBeInTheDocument()
-
-    await userEvent.click(steps[1].querySelector("summary")!)
-    expect(within(steps[1]).getByText("Flux.2 Klein")).toBeInTheDocument()
-    expect(
-      within(steps[1]).getByText("make the raincoat red leather")
-    ).toBeInTheDocument()
-    expect(
-      within(steps[1]).getByText(
-        "Keep untouched areas: 14% of the picture changed"
-      )
-    ).toBeInTheDocument()
-    await expectNoAxeViolations()
-  })
-
-  it("shows the license badge when the host switched Blueprint", () => {
-    renderThread([reply(edit)])
-    const step = screen.getByRole("listitem")
-    // On the fold's own line, so it shows without opening the step.
-    expect(
-      within(step.querySelector("summary")!).getByText("Non-commercial")
-    ).toBeInTheDocument()
-    expect(
-      within(step).getByText("(switched for this step)")
-    ).toBeInTheDocument()
-    expect(
-      within(step).getByRole("button", {
-        name: "Open the FLUX.2 Non-Commercial license",
-      })
-    ).toBeInTheDocument()
-  })
-
-  it("shows no switch when the thread has no Blueprint of its own", () => {
-    const messages = [reply(edit)]
-    renderThread(messages, {
-      chatThreadView: {
-        ...makeChatThreadView(makeChatThread({ id: "t1" }), messages),
-        settings: { blueprintId: null, keepUntouched: true },
-      },
-    })
-    const step = screen.getByRole("listitem")
-    expect(within(step).getByText("Flux.2 Klein")).toBeInTheDocument()
-    expect(
-      within(step).queryByText("(switched for this step)")
-    ).not.toBeInTheDocument()
-    expect(within(step).queryByText("Non-commercial")).not.toBeInTheDocument()
-  })
-
-  it("shows the reasoning fold when the model thought first", async () => {
-    renderThread([reply(generate)])
-    await userEvent.click(screen.getByText("Show reasoning"))
-    expect(screen.getByText("They want one picture.")).toBeInTheDocument()
-  })
-
-  it("adds nothing to a reply that called no tool, nor to the user's message", () => {
-    renderThread([
-      makeChatMessageView({ id: "u1", role: "user", content: "Hi" }),
-      reply([
-        { type: "reply", text: "Hi!", reasoning: null, call: null, echo: "" },
-      ]),
-    ])
-    expect(screen.queryByText("What I did")).not.toBeInTheDocument()
-    expect(screen.queryByText("Show reasoning")).not.toBeInTheDocument()
-  })
-})
 
 describe("license question", () => {
   const confirm: ChatPart[] = [
@@ -303,5 +197,23 @@ describe("license question", () => {
     expect(
       screen.queryByRole("button", { name: "Use Flux.2 Klein" })
     ).not.toBeInTheDocument()
+  })
+
+  it("shows nothing about how the reply was made", () => {
+    renderThread([reply(confirm)])
+    for (const text of ["What I did", "Show reasoning", "Prompt sent"]) {
+      expect(screen.queryByText(text)).not.toBeInTheDocument()
+    }
+    expect(
+      screen.queryByText("make the raincoat red leather")
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByText("They want the raincoat red.")
+    ).not.toBeInTheDocument()
+  })
+
+  it("says each license's terms in a few words", () => {
+    expect(termsWords("revenueCap")).toBe("free under a revenue cap")
+    expect(termsWords(null)).toBe("your own model")
   })
 })

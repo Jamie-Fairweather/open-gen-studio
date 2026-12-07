@@ -227,6 +227,23 @@ const shown = () =>
     .getAllByRole("article")
     .map((a) => a.querySelector("p")?.textContent ?? "")
 
+/** Open the ⋯ menu under the first reply's (the fox's) picture. */
+async function openFoxMenu() {
+  await userEvent.click(
+    within(replies()[0]!).getByRole("button", { name: "More actions" })
+  )
+  return screen.findByRole("menu")
+}
+
+/** Pick the fox picture with Continue from here, from its ⋯ menu. */
+async function continueFromFox() {
+  await userEvent.click(
+    within(await openFoxMenu()).getByRole("menuitemcheckbox", {
+      name: "Continue from here",
+    })
+  )
+}
+
 /** Every message in `ids` is still kept by the host. */
 function expectKept(ids: string[]) {
   expect(tree.ids()).toEqual(expect.arrayContaining(ids))
@@ -354,11 +371,13 @@ describe("branching", () => {
   it("continue from here makes the next message branch from that picture", async () => {
     await openPage()
     const before = tree.ids()
-    const fox = within(replies()[0]!).getByRole("button", {
-      name: "Continue from here",
-    })
-    await userEvent.click(fox)
-    expect(fox).toHaveAttribute("aria-pressed", "true")
+    await continueFromFox()
+    expect(
+      within(await openFoxMenu()).getByRole("menuitemcheckbox", {
+        name: "Continue from here",
+      })
+    ).toHaveAttribute("aria-checked", "true")
+    await userEvent.keyboard("{Escape}")
     const composer = screen.getByTestId("chat-composer")
     expect(composer).toHaveTextContent(
       "Your next message continues from this picture."
@@ -394,11 +413,44 @@ describe("branching", () => {
     expectKept(before)
   })
 
+  it("the Edit pill starts a message that edits that picture", async () => {
+    await openPage()
+    const box = screen.getByRole("textbox", { name: "Message" })
+    await userEvent.click(
+      within(replies()[0]!).getByRole("button", { name: "Edit" })
+    )
+    expect(box).toHaveValue("Edit this picture: ")
+    expect(box).toHaveFocus()
+    expect(screen.getByTestId("chat-composer")).toHaveTextContent(
+      "Your next message continues from this picture."
+    )
+
+    await userEvent.type(box, "make it blue{Enter}")
+    expect(host.sendChatMessage).toHaveBeenCalledWith({
+      threadId: "t1",
+      text: "Edit this picture: make it blue",
+      images: [],
+      continueFrom: { messageId: "m2", idx: 0 },
+    })
+    await waitFor(() =>
+      expect(shown().at(-1)).toBe("Done: Edit this picture: make it blue")
+    )
+
+    // Words already written stay when the pill is pressed.
+    await userEvent.type(box, "keep this")
+    await userEvent.click(
+      within(replies()[0]!).getByRole("button", { name: "Edit" })
+    )
+    expect(box).toHaveValue("keep this")
+    expect(useStudioStore.getState().chatContinueFrom).toEqual({
+      messageId: "m2",
+      idx: 0,
+    })
+  })
+
   it("continue from here can be taken back before sending", async () => {
     await openPage()
-    await userEvent.click(
-      within(replies()[0]!).getByRole("button", { name: "Continue from here" })
-    )
+    await continueFromFox()
     await userEvent.click(
       screen.getByRole("button", { name: "Don't continue from this picture" })
     )

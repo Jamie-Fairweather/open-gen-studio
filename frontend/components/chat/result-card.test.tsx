@@ -1,11 +1,15 @@
 /** @vitest-environment jsdom */
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { render, screen, waitFor } from "@testing-library/react"
+import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+
+const { host } = vi.hoisted(() => ({
+  host: { deleteGalleryItems: vi.fn(async (_ids: string[]) => {}) },
+}))
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
-  return createHostMock()
+  return createHostMock({ deleteGalleryItems: host.deleteGalleryItems })
 })
 
 vi.mock(
@@ -19,6 +23,7 @@ vi.mock(
   }
 )
 
+import { EDIT_PICTURE_TEXT } from "@/components/studio/slices/chat"
 import { useStudioStore } from "@/components/studio/store"
 import { CHANGE_LIME } from "@/lib/chat/change-overlay"
 import { pictureHandles } from "@/lib/chat/picture-handles"
@@ -28,10 +33,13 @@ import {
   makeBlueprint,
   makeChatAsset,
   makeChatMessageView,
+  makeChatThread,
+  makeChatThreadView,
   makeGalleryItem,
 } from "@/test/fixtures"
 import { Message } from "./message"
-import { CHANGE_LOST, imageHandOffs } from "./result-card"
+import { imageTabCanInpaint } from "./picture-actions"
+import { CHANGE_LOST } from "./result-card"
 
 const initial = useStudioStore.getState()
 
@@ -39,9 +47,14 @@ afterEach(() => {
   useStudioStore.setState(initial, true)
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+  host.deleteGalleryItems.mockClear()
 })
 
 function renderMessage(view: ChatMessageView) {
+  useStudioStore.setState({
+    activeChatThreadId: "t1",
+    chatThreadView: makeChatThreadView(makeChatThread({ id: "t1" }), [view]),
+  })
   return render(
     <main>
       <Message view={view} handles={pictureHandles([view])} />
@@ -70,7 +83,7 @@ function editReply(
     metaJson: JSON.stringify({ galleryItemId: "g2" }),
   })
   return makeChatMessageView(
-    { content: "Made the raincoat red." },
+    { id: "m1", content: "Made the raincoat red." },
     mask ? [picture, changeMask] : [picture]
   )
 }
@@ -90,43 +103,134 @@ function stubImage({ fail = false } = {}) {
   vi.stubGlobal("Image", FakeImage)
 }
 
+/** Open the picture's ⋯ menu and return it. */
+async function openMenu() {
+  await userEvent.click(screen.getByRole("button", { name: "More actions" }))
+  return screen.findByRole("menu")
+}
+
+/** The names of the menu's items (plain and checkbox), in order. */
+function itemNames(menu: HTMLElement) {
+  return Array.from(menu.querySelectorAll('[role^="menuitem"]')).map(
+    (item) => item.textContent
+  )
+}
+
 describe("result card", () => {
-  it("shows how much an Edit changed on its chip", async () => {
+  it("shows one row of icon buttons under the picture, and no chip or explanation", async () => {
     renderMessage(editReply({ applied: true, changedFraction: 0.14 }))
+    const row = screen.getByRole("group", { name: "Picture actions" })
     expect(
-      screen.getByText("Kept untouched areas · 14% changed")
-    ).toBeInTheDocument()
-    expect(
-      screen.getByRole("button", { name: "Show what changed" })
-    ).toHaveAttribute("aria-pressed", "false")
+      within(row)
+        .getAllByRole("button")
+        .map((b) => b.getAttribute("aria-label"))
+    ).toEqual(["Copy to clipboard", "Save as…", "Retry", "More actions"])
+    // Icon buttons: no words on them.
+    for (const button of within(row).getAllByRole("button")) {
+      expect(button).toHaveTextContent("")
+    }
+    expect(screen.queryByText(/untouched areas/)).not.toBeInTheDocument()
+    expect(screen.queryByText("What I did")).not.toBeInTheDocument()
+    expect(screen.queryByText("Show reasoning")).not.toBeInTheDocument()
     await expectNoAxeViolations()
   })
 
-  it("shows why the pass skipped, with nothing to toggle", () => {
-    renderMessage(
-      editReply({ applied: false, skippedReason: "the picture moved" })
+  it("copies and saves the picture through the Gallery's actions", async () => {
+    const handlers = {
+      handleCopyGalleryImage: vi.fn(async () => {}),
+      handleSaveGalleryItemAs: vi.fn(async () => {}),
+    }
+    useStudioStore.setState(handlers)
+    renderMessage(editReply(null))
+    await userEvent.click(
+      screen.getByRole("button", { name: "Copy to clipboard" })
     )
-    expect(
-      screen.getByText("Didn't keep untouched areas · the picture moved")
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByRole("button", { name: "Show what changed" })
-    ).not.toBeInTheDocument()
+    expect(handlers.handleCopyGalleryImage).toHaveBeenCalledWith("g2")
+    await userEvent.click(screen.getByRole("button", { name: "Save as…" }))
+    expect(handlers.handleSaveGalleryItemAs).toHaveBeenCalledWith("g2")
   })
 
-  it("shows no chip on a picture no pass ran on, nor a toggle without a mask", () => {
+  it("retries the reply from its picture row", async () => {
+    const retryChatReply = vi.fn(async () => true)
+    useStudioStore.setState({ retryChatReply })
+    renderMessage(editReply(null))
+    // Once: in the picture row, not again beside the message.
+    expect(screen.getAllByRole("button", { name: "Retry" })).toHaveLength(1)
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }))
+    expect(retryChatReply).toHaveBeenCalledWith("m1")
+  })
+
+  it("puts the rest in the ⋯ menu, through the Gallery's actions", async () => {
+    const handlers = {
+      handleReuseGallerySettings: vi.fn(),
+      handleVaryGalleryImage: vi.fn(),
+      handleInpaintGalleryImage: vi.fn(),
+    }
+    useStudioStore.setState({
+      ...handlers,
+      // The Image tab's Blueprint (z-image) can inpaint.
+      blueprints: [makeBlueprint({ id: "zimg", arch: "z-image" })],
+      selectedId: "zimg",
+    })
+    const view = editReply({ applied: true, changedFraction: 0.14 })
+    const item = view.assets[0].galleryItem
+    renderMessage(view)
+
+    expect(itemNames(await openMenu())).toEqual([
+      "Open in Image mode",
+      "Vary",
+      "Inpaint in Image mode",
+      "Continue from here",
+      "Show what changed",
+      "Delete picture",
+    ])
+    await expectNoAxeViolations()
+    await userEvent.click(
+      screen.getByRole("menuitem", { name: "Open in Image mode" })
+    )
+    expect(handlers.handleReuseGallerySettings).toHaveBeenCalledWith(item)
+
+    await userEvent.click(
+      within(await openMenu()).getByRole("menuitem", { name: "Vary" })
+    )
+    expect(handlers.handleVaryGalleryImage).toHaveBeenCalledWith(item)
+
+    await userEvent.click(
+      within(await openMenu()).getByRole("menuitem", {
+        name: "Inpaint in Image mode",
+      })
+    )
+    expect(handlers.handleInpaintGalleryImage).toHaveBeenCalledWith(item)
+  })
+
+  it("offers Show what changed only on an Edit that kept the untouched areas", async () => {
     const { unmount } = renderMessage(editReply(null))
-    expect(screen.queryByText(/untouched areas/)).not.toBeInTheDocument()
+    expect(itemNames(await openMenu())).not.toContain("Show what changed")
+    await userEvent.keyboard("{Escape}")
     unmount()
     renderMessage(
       editReply({ applied: true, changedFraction: 0.2 }, { mask: false })
     )
-    expect(
-      screen.getByText("Kept untouched areas · 20% changed")
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByRole("button", { name: "Show what changed" })
-    ).not.toBeInTheDocument()
+    expect(itemNames(await openMenu())).not.toContain("Show what changed")
+  })
+
+  it("picks the picture to continue from, and takes it back", async () => {
+    renderMessage(editReply(null))
+    await userEvent.click(
+      within(await openMenu()).getByRole("menuitemcheckbox", {
+        name: "Continue from here",
+      })
+    )
+    expect(useStudioStore.getState().chatContinueFrom).toEqual({
+      messageId: "m1",
+      idx: 0,
+    })
+    const item = within(await openMenu()).getByRole("menuitemcheckbox", {
+      name: "Continue from here",
+    })
+    expect(item).toHaveAttribute("aria-checked", "true")
+    await userEvent.click(item)
+    expect(useStudioStore.getState().chatContinueFrom).toBeNull()
   })
 
   it("toggles the outline of what changed, drawn from the saved mask", async () => {
@@ -149,11 +253,13 @@ describe("result card", () => {
       ctx as unknown as CanvasRenderingContext2D
     )
     renderMessage(editReply({ applied: true, changedFraction: 0.14 }))
-    const toggle = screen.getByRole("button", { name: "Show what changed" })
     expect(screen.queryByTestId("change-overlay")).not.toBeInTheDocument()
 
-    await userEvent.click(toggle)
-    expect(toggle).toHaveAttribute("aria-pressed", "true")
+    await userEvent.click(
+      within(await openMenu()).getByRole("menuitemcheckbox", {
+        name: "Show what changed",
+      })
+    )
     const overlay = screen.getByTestId("change-overlay")
     // Over the picture, in the same box.
     expect(overlay.parentElement).toContainElement(
@@ -163,10 +269,12 @@ describe("result card", () => {
     await waitFor(() => expect(ctx.putImageData).toHaveBeenCalled())
     expect(Array.from(pixels.slice(20, 24))).toEqual([...CHANGE_LIME, 255])
     expect(Array.from(pixels.slice(0, 4))).toEqual([0, 0, 0, 0])
-    await expectNoAxeViolations()
 
-    await userEvent.click(toggle)
-    expect(toggle).toHaveAttribute("aria-pressed", "false")
+    const item = within(await openMenu()).getByRole("menuitemcheckbox", {
+      name: "Show what changed",
+    })
+    expect(item).toHaveAttribute("aria-checked", "true")
+    await userEvent.click(item)
     expect(screen.queryByTestId("change-overlay")).not.toBeInTheDocument()
   })
 
@@ -174,95 +282,96 @@ describe("result card", () => {
     stubImage({ fail: true })
     renderMessage(editReply({ applied: true, changedFraction: 0.14 }))
     await userEvent.click(
-      screen.getByRole("button", { name: "Show what changed" })
+      within(await openMenu()).getByRole("menuitemcheckbox", {
+        name: "Show what changed",
+      })
     )
     expect(await screen.findByText(CHANGE_LOST)).toBeInTheDocument()
     expect(screen.queryByTestId("change-overlay")).not.toBeInTheDocument()
   })
 
-  it("shows the placeholder, and no chip or hand-offs, for a deleted picture", () => {
+  it("deletes the picture only after the confirm", async () => {
+    renderMessage(editReply(null))
+    await userEvent.click(
+      within(await openMenu()).getByRole("menuitem", { name: "Delete picture" })
+    )
+    const dialog = await screen.findByRole("alertdialog")
+    expect(dialog).toHaveTextContent("Delete this picture?")
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Cancel" })
+    )
+    expect(host.deleteGalleryItems).not.toHaveBeenCalled()
+
+    await userEvent.click(
+      within(await openMenu()).getByRole("menuitem", { name: "Delete picture" })
+    )
+    await userEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Delete",
+      })
+    )
+    expect(host.deleteGalleryItems).toHaveBeenCalledWith(["g2"])
+  })
+
+  it("shows the placeholder, and only Retry, for a deleted picture", () => {
     renderMessage(
-      makeChatMessageView({}, [
+      makeChatMessageView({ id: "m1" }, [
         makeChatAsset({ galleryItem: null, deleted: true }),
       ])
     )
     expect(screen.getByText("This picture was deleted.")).toBeInTheDocument()
+    const row = screen.getByRole("group", { name: "Picture actions" })
     expect(
-      screen.queryByRole("group", { name: "Use in Image mode" })
+      within(row)
+        .getAllByRole("button")
+        .map((b) => b.getAttribute("aria-label"))
+    ).toEqual(["Retry"])
+    expect(
+      screen.queryByRole("button", { name: "Edit" })
     ).not.toBeInTheDocument()
-    expect(screen.queryByText(/untouched areas/)).not.toBeInTheDocument()
-  })
-
-  it("hands the picture to Image mode through the Gallery's actions", async () => {
-    const handlers = {
-      handleReuseGallerySettings: vi.fn(),
-      handleEditGalleryImage: vi.fn(),
-      handleVaryGalleryImage: vi.fn(),
-      handleInpaintGalleryImage: vi.fn(),
-    }
-    useStudioStore.setState({
-      ...handlers,
-      // The Image tab's Blueprint (z-image) can inpaint but not edit; klein made the
-      // picture and can edit.
-      blueprints: [
-        makeBlueprint({ id: "zimg", arch: "z-image" }),
-        makeBlueprint({ id: "klein", arch: "flux2" }),
-      ],
-      selectedId: "zimg",
-    })
-    const view = editReply({ applied: true, changedFraction: 0.14 })
-    const item = view.assets[0].galleryItem
-    renderMessage(view)
-    const group = screen.getByRole("group", { name: "Use in Image mode" })
-    expect(group).toBeInTheDocument()
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "Open in Image mode" })
-    )
-    expect(handlers.handleReuseGallerySettings).toHaveBeenCalledWith(item)
-    await userEvent.click(screen.getByRole("button", { name: "Edit" }))
-    expect(handlers.handleEditGalleryImage).toHaveBeenCalledWith(item, "klein")
-    await userEvent.click(screen.getByRole("button", { name: "Vary" }))
-    expect(handlers.handleVaryGalleryImage).toHaveBeenCalledWith(item)
-    await userEvent.click(screen.getByRole("button", { name: "Inpaint" }))
-    expect(handlers.handleInpaintGalleryImage).toHaveBeenCalledWith(item)
-    await expectNoAxeViolations()
   })
 })
 
-describe("imageHandOffs", () => {
-  const item = makeGalleryItem({
-    metadataJson: JSON.stringify({ blueprintId: "klein" }),
-  })
-  const zimg = makeBlueprint({ id: "zimg", arch: "z-image" })
-  const klein = makeBlueprint({ id: "klein", arch: "flux2" })
-  const klein9 = makeBlueprint({ id: "klein9", arch: "flux2" })
-
-  it("keeps the Image tab's Blueprint for Edit when it can edit", () => {
-    expect(imageHandOffs([zimg, klein9, klein], "klein9", item).edit).toEqual(
-      {}
+describe("Edit pill", () => {
+  it("sits on the picture, shown on hover and on keyboard focus", async () => {
+    renderMessage(editReply(null))
+    const pill = screen.getByRole("button", { name: "Edit" })
+    const picture = screen.getByRole("img", { name: "Made in this chat" })
+    // On the picture's bottom-left corner, in the picture's own box.
+    expect(pill.parentElement).toContainElement(picture)
+    expect(pill).toHaveClass("absolute", "bottom-2", "left-2")
+    // Hidden until the pointer is over the picture, or the keyboard is on it.
+    expect(pill).toHaveClass(
+      "opacity-0",
+      "group-hover/picture:opacity-100",
+      "group-focus-within/picture:opacity-100",
+      "focus-visible:opacity-100"
     )
-  })
+    expect(pill.parentElement).toHaveClass("group/picture")
 
-  it("picks the Blueprint that made the picture, else the first that can edit", () => {
-    expect(imageHandOffs([zimg, klein9, klein], "zimg", item).edit).toEqual({
-      blueprintId: "klein",
-    })
-    expect(imageHandOffs([zimg, klein9], "zimg", item).edit).toEqual({
-      blueprintId: "klein9",
-    })
-  })
-
-  it("offers no Edit when nothing installed can edit", () => {
-    expect(imageHandOffs([zimg], "zimg", item).edit).toBeNull()
+    // The keyboard reaches it: the picture first, then its Edit pill.
+    await userEvent.tab()
     expect(
-      imageHandOffs([zimg, { ...klein, modelsReady: 0 }], "zimg", item).edit
-    ).toBeNull()
+      screen.getByRole("button", { name: "Show this picture large" })
+    ).toHaveFocus()
+    await userEvent.tab()
+    expect(pill).toHaveFocus()
   })
 
-  it("offers Inpaint only when the Image tab's Blueprint can", () => {
+  it("continues from the picture and starts the message for the user", async () => {
+    renderMessage(editReply(null))
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }))
+    const s = useStudioStore.getState()
+    expect(s.chatContinueFrom).toEqual({ messageId: "m1", idx: 0 })
+    expect(s.chatComposerFill?.text).toBe(EDIT_PICTURE_TEXT)
+  })
+})
+
+describe("imageTabCanInpaint", () => {
+  it("says whether the Image tab's Blueprint can inpaint", () => {
+    const zimg = makeBlueprint({ id: "zimg", arch: "z-image" })
     const unknown = makeBlueprint({ id: "odd", arch: "not-an-arch" })
-    expect(imageHandOffs([zimg], "zimg", item).canInpaint).toBe(true)
-    expect(imageHandOffs([unknown, zimg], "odd", item).canInpaint).toBe(false)
+    expect(imageTabCanInpaint([zimg], "zimg")).toBe(true)
+    expect(imageTabCanInpaint([unknown, zimg], "odd")).toBe(false)
   })
 })

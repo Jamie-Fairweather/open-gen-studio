@@ -65,10 +65,12 @@ import { notifyHostError } from "@/lib/host-error"
 import { createTestStudioStore } from "@/test/create-test-store"
 import {
   makeBlueprint,
+  makeChatAsset,
   makeChatMessage,
   makeChatMessageView,
   makeChatThread,
   makeChatThreadView,
+  makeGalleryItem,
   makeJob,
 } from "@/test/fixtures"
 
@@ -583,6 +585,48 @@ describe("chat slice: thinking switch", () => {
       expect.any(Error),
       "Couldn't change Thinking"
     )
+  })
+})
+
+describe("chat slice: gallery://deleted", () => {
+  it("reads the open thread again when it shows the deleted picture", async () => {
+    const thread = makeChatThread({ id: "t1" })
+    const fox = makeGalleryItem({ id: "fox" })
+    const shown = makeChatThreadView(thread, [
+      makeChatMessageView({ id: "m1" }, [makeChatAsset({ galleryItem: fox })]),
+    ])
+    const gone = makeChatThreadView(thread, [
+      makeChatMessageView({ id: "m1" }, [
+        makeChatAsset({ galleryItem: null, deleted: true }),
+      ]),
+    ])
+    host.getChatThread.mockResolvedValueOnce(shown)
+    const store = createTestStudioStore()
+    await store.getState().openChatThread("t1")
+    host.getChatThread.mockResolvedValueOnce(gone)
+
+    store.getState().handleChatGalleryDeleted("fox")
+    await vi.waitFor(() =>
+      expect(
+        store.getState().chatThreadView?.messages[0]?.assets[0]?.deleted
+      ).toBe(true)
+    )
+    expect(host.getChatThread).toHaveBeenLastCalledWith("t1")
+  })
+
+  it("leaves the open thread alone for a picture it doesn't show, or with none open", async () => {
+    const store = createTestStudioStore()
+    store.getState().handleChatGalleryDeleted("fox")
+    host.getChatThread.mockResolvedValueOnce(
+      makeChatThreadView(makeChatThread({ id: "t1" }), [
+        makeChatMessageView({ id: "m1" }, [makeChatAsset()]),
+      ])
+    )
+    await store.getState().openChatThread("t1")
+    vi.clearAllMocks()
+    store.getState().handleChatGalleryDeleted("someone-else")
+    await Promise.resolve()
+    expect(host.getChatThread).not.toHaveBeenCalled()
   })
 })
 

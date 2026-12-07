@@ -4,8 +4,8 @@
 //! The job's params ([`ChatLlmParams`]) hold the whole conversation, the chat model, and the
 //! pictures to show it. A run starts ComfyUI, frees the card only when another kind of model
 //! (or something unknown) is on it ([`vram::make_room`]: back-to-back chat calls keep the
-//! model loaded), stages the pictures and makes one call ([`run_conversation`], which picks
-//! a fresh seed every time). The job runner sends the reply on to the chat channel
+//! model loaded), stages the pictures, each shrunk to the size the token budget gave it, and
+//! makes one call ([`run_conversation`], which picks a fresh seed every time). The job runner sends the reply on to the chat channel
 //! ([`super::events`]); the reasoning rides only there, never on the job row.
 //!
 //! Its status lines go on `jobs://progress` with the job's chat marker:
@@ -72,6 +72,19 @@ impl ChatLlmParams {
         serde_json::to_string(self).unwrap_or_else(|_| "{}".into())
     }
 
+    /// Each picture to stage, in marker order: its file and the longest side the token
+    /// budget sends it at ([`super::agent::conversation::PicturePart::max_side`]). The paths
+    /// and the conversation's pictures are written together, in the same order; should they
+    /// ever differ in number, the extra paths get no size, and the call refuses the count.
+    fn pictures(&self) -> Vec<(String, Option<u32>)> {
+        let sizes = self.conversation.pictures();
+        self.image_paths
+            .iter()
+            .enumerate()
+            .map(|(i, path)| (path.clone(), sizes.get(i).and_then(|p| p.max_side)))
+            .collect()
+    }
+
     /// How the call samples.
     fn sampling(&self) -> ChatSampling {
         ChatSampling {
@@ -111,7 +124,7 @@ pub(crate) fn run_chat_llm(
     }
     let warm = vram::make_room(port, ModelKind::Chat);
     // Deleted from ComfyUI's input folder when this run ends, however it ends.
-    let staged = prompt_tools::stage_input_images(app, &params.image_paths)?;
+    let staged = prompt_tools::stage_chat_images(app, &params.pictures())?;
     let filenames: Vec<String> = staged.iter().map(StagedInput::filename).collect();
 
     report(app, job, JobStage::Run, waiting_line(warm));
@@ -181,7 +194,7 @@ fn settle(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat::agent::conversation::{Turn, UserPart};
+    use crate::chat::agent::conversation::{PicturePart, Turn, UserPart};
     use crate::db::{JobKind, JobStatus};
 
     fn params() -> ChatLlmParams {
@@ -243,6 +256,35 @@ mod tests {
         assert!(ChatLlmParams::parse(r#"{"blueprintId":"b"}"#)
             .unwrap_err()
             .starts_with("invalid chat job params"));
+    }
+
+    #[test]
+    fn each_picture_is_staged_at_the_size_the_budget_gave_it() {
+        let mut p = params();
+        p.image_paths = vec!["a.png".into(), "b.png".into(), "c.png".into()];
+        p.conversation.turns = vec![Turn::User(vec![
+            UserPart::Picture(PicturePart {
+                handle: "img_1".into(),
+                max_side: Some(512),
+            }),
+            UserPart::Text("Blend them".into()),
+            UserPart::Picture(PicturePart {
+                handle: "img_2".into(),
+                max_side: Some(1024),
+            }),
+            UserPart::Picture("img_3".into()),
+        ])];
+        assert_eq!(
+            p.pictures(),
+            [
+                ("a.png".to_string(), Some(512)),
+                ("b.png".to_string(), Some(1024)),
+                ("c.png".to_string(), None),
+            ]
+        );
+        // A path with no picture marker gets no size (the call then refuses the count).
+        p.image_paths.push("d.png".into());
+        assert_eq!(p.pictures()[3], ("d.png".to_string(), None));
     }
 
     #[test]

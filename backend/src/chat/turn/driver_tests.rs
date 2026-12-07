@@ -5,7 +5,7 @@
 //! running them. A test plays the GPU worker: it ends a job by sending its
 //! [`ChatJobEnded`], after adding the gallery rows a real run would save.
 
-use super::driver::{open_turn_jobs, Driver, DriverHost, CHAT_JOB_LABEL};
+use super::driver::{open_turn_jobs, Driver, DriverHost, CHAT_JOB_LABEL, DELETE_WHILE_RUNNING};
 use super::history::History;
 use super::machine::uninstalled_line;
 use super::parts::{parse_parts, ChatPart, ReplyPart, ToolResultPart};
@@ -1294,6 +1294,41 @@ fn stop_does_nothing_without_a_running_turn() {
 }
 
 #[test]
+fn a_thread_or_branch_is_not_deleted_while_its_turn_runs() {
+    let fake = Fake::new();
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let other = fake.thread(Some("z-image-turbo"));
+    let started = send(&mut driver, &fake, &thread, "Make a fox");
+    let user = fake.message(&started.message_id).parent_id.unwrap();
+
+    // Refused, and nothing is touched: the turn carries on.
+    assert_eq!(
+        driver.delete_thread(&fake, &thread),
+        Err(DELETE_WHILE_RUNNING.to_string())
+    );
+    assert_eq!(
+        driver.delete_branch(&fake, &user),
+        Err(DELETE_WHILE_RUNNING.to_string())
+    );
+    assert!(driver.is_running(&thread));
+    assert_eq!(fake.message(&user).thread_id, thread);
+    assert!(fake.cancelled.borrow().is_empty());
+    // Another thread is free to go.
+    assert_eq!(driver.delete_thread(&fake, &other), Ok(true));
+
+    // Once the turn is stopped, both work.
+    driver.stop(&fake, &thread);
+    assert_eq!(driver.delete_branch(&fake, &user), Ok(thread.clone()));
+    assert!(fake.db().get_chat_message(&user).unwrap().is_none());
+    assert_eq!(driver.delete_thread(&fake, &thread), Ok(true));
+    assert_eq!(
+        driver.delete_branch(&fake, &user),
+        Err(store::MESSAGE_GONE.to_string())
+    );
+}
+
+#[test]
 fn clearing_the_queue_counts_as_stop() {
     let fake = Fake::new();
     let mut driver = Driver::default();
@@ -1719,6 +1754,103 @@ fn continue_from_branches_from_the_picture_and_makes_it_the_latest() {
             .gallery_item_id
             .as_deref(),
         Some(fox.as_str())
+    );
+}
+
+/// Make a picture in `thread` with `text`, and save it to the Gallery as `name`. Returns
+/// the turn and the Gallery id.
+fn make_picture(
+    driver: &mut Driver,
+    fake: &Fake,
+    thread: &str,
+    text: &str,
+    name: &str,
+) -> (ChatTurnStarted, String) {
+    let started = send(driver, fake, thread, text);
+    answer(
+        driver,
+        fake,
+        &started,
+        &call("Making it.", "generate_image", &[("prompt", text)]),
+    );
+    let job = fake.last_tool_job();
+    let id = fake.gallery(Some(&job), &format!("gallery/2026-12-06/{name}"), json!({}));
+    end_job(
+        driver,
+        fake,
+        &started,
+        &job,
+        JobKind::Generate,
+        completed(None),
+    );
+    (started, id)
+}
+
+#[test]
+fn handles_stay_put_when_a_gallery_picture_is_deleted() {
+    let fake = Fake::new();
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let (_, fox) = make_picture(&mut driver, &fake, &thread, "Make a fox", "fox.png");
+    let (second, cat) = make_picture(&mut driver, &fake, &thread, "Now a cat", "cat.png");
+    // The cat, listed a second time: the next message continues from it.
+    let req = SendRequest {
+        thread_id: Some(thread.clone()),
+        text: "Make it red".into(),
+        continue_from: Some(ChatPictureRef {
+            message_id: second.message_id.clone(),
+            idx: 0,
+        }),
+        ..SendRequest::default()
+    };
+    let third = start::send_message(&mut driver, &fake, req).unwrap();
+    let read = || {
+        let db = fake.db();
+        History::read(&db, &db.chat_branch(&third.message_id).unwrap()).unwrap()
+    };
+    let handles = |history: &History| -> Vec<(String, bool)> {
+        history
+            .handles
+            .iter()
+            .map(|e| (e.handle.clone(), e.picture.is_deleted()))
+            .collect()
+    };
+    let before = read();
+    assert_eq!(
+        handles(&before),
+        [("img_1".to_string(), false), ("img_2".to_string(), false)]
+    );
+
+    // The fox goes: it keeps img_1, so the cat is still img_2, as older replies named it.
+    fake.db().delete_gallery_items(&[fox]).unwrap();
+    let history = read();
+    assert_eq!(
+        handles(&history),
+        [("img_1".to_string(), true), ("img_2".to_string(), false)]
+    );
+    assert_eq!(history.handles.latest(), Some("img_2"));
+    assert_eq!(history.paths.get("img_2"), before.paths.get("img_2"));
+    assert!(!history.paths.contains_key("img_1"));
+    assert_eq!(history.pictures["img_1"].note, "a picture that was deleted");
+
+    // The cat goes too: both rows that listed it still share img_2, and the message that
+    // sent it shows a note where the picture was.
+    fake.db().delete_gallery_items(&[cat]).unwrap();
+    let history = read();
+    assert_eq!(
+        handles(&history),
+        [("img_1".to_string(), true), ("img_2".to_string(), true)]
+    );
+    assert_eq!(history.handles.latest(), None);
+    let Some(Turn::User(parts)) = history.turns.iter().rfind(|t| matches!(t, Turn::User(_))) else {
+        panic!("a user turn");
+    };
+    assert_eq!(
+        parts,
+        &[
+            UserPart::Text("\n[Picture img_2 was deleted]\n".into()),
+            UserPart::Text("Make it red".into()),
+        ]
     );
 }
 

@@ -94,14 +94,14 @@ pub async fn chat_switch_branch(
 }
 
 /// Delete chat thread `id`: its messages and its `chat/<thread>/` folder. Its gallery
-/// pictures stay. A thread that is already gone is not an error. Can't be undone: the
-/// screens ask first.
+/// pictures stay. A thread that is already gone is not an error. Refused while a turn of the
+/// thread runs: Stop it first. Can't be undone: the screens ask first.
 #[tauri::command]
 #[specta::specta]
 pub async fn chat_delete_thread(app: AppHandle, id: String) -> Result<(), String> {
     run_blocking(move || {
-        let library = crate::app_paths::app_data_dir(&app)?;
-        let deleted = store::delete_thread(&app.state::<AppState>().db, &library, &id)?;
+        let host = AppDriverHost::new(&app);
+        let deleted = with_driver(|driver| driver.delete_thread(&host, &id))?;
         if deleted {
             emit_updated(&app, &id, true);
         }
@@ -112,8 +112,8 @@ pub async fn chat_delete_thread(app: AppHandle, id: String) -> Result<(), String
 
 /// Delete chat message `message_id` and everything below it, with their files in
 /// `chat/<thread>/`. Gallery pictures stay. When the head was in the branch it moves to the
-/// branch's parent. Returns the thread as it now reads. Can't be undone: the screens ask
-/// first.
+/// branch's parent. Returns the thread as it now reads. Refused while a turn of the thread
+/// runs: Stop it first. Can't be undone: the screens ask first.
 #[tauri::command]
 #[specta::specta]
 pub async fn chat_delete_branch(
@@ -121,10 +121,10 @@ pub async fn chat_delete_branch(
     message_id: String,
 ) -> Result<ChatThreadView, String> {
     run_blocking(move || {
-        let library = crate::app_paths::app_data_dir(&app)?;
-        let state = app.state::<AppState>();
-        let thread_id = store::delete_branch(&state.db, &library, &message_id)?;
+        let host = AppDriverHost::new(&app);
+        let thread_id = with_driver(|driver| driver.delete_branch(&host, &message_id))?;
         emit_updated(&app, &thread_id, false);
+        let state = app.state::<AppState>();
         let db = state.db.lock().map_err(|e| e.to_string())?;
         store::thread_view(&db, &thread_id)
     })

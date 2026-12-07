@@ -11,6 +11,7 @@
 //! the turn writes. Branching never deletes anything. One turn runs per thread at a time.
 
 use super::driver::{Driver, DriverHost, TurnStart};
+use super::history::input_meta;
 use super::parts::{approved_blueprint, parse_parts, parts_json, ApprovalPart, ChatPart};
 use crate::chat::store::{self, MESSAGE_GONE, THREAD_GONE};
 use crate::db::{AssetRole, ChatMessage, ChatRole, ChatStatus, Db, NewChatMessage};
@@ -355,7 +356,7 @@ fn write_send(
                 ChatImageInput::Gallery { id } => {
                     db.get_gallery_item(id)?
                         .ok_or("That picture is no longer in your Gallery.")?;
-                    db.add_chat_asset(&user.id, AssetRole::Input, Some(id), None, "{}")?;
+                    db.add_chat_asset(&user.id, AssetRole::Input, Some(id), None, &input_meta(id))?;
                 }
                 ChatImageInput::File { .. } => {
                     let copy = copies.next().ok_or("A picture wasn't copied.")?;

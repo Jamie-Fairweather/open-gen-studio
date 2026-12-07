@@ -93,8 +93,9 @@ pub(crate) struct PicturePart {
     /// The picture's handle (`img_1`, …).
     pub(crate) handle: String,
     /// The longest side, in pixels, to scale the picture down to before it is sent (never
-    /// up). `None` sends it as it is. [`super::context`] sets it to keep the conversation
-    /// within the token budget.
+    /// up). `None` sends it as it is, short of the edge the model can safely read. The chat
+    /// job stages each picture at this size ([`crate::prompt_tools::stage_chat_images`]);
+    /// [`super::context`] sets it to keep the conversation within the token budget.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) max_side: Option<u32>,
 }

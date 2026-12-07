@@ -24,9 +24,10 @@ pub use gallery::{
     ensure_gallery_thumbnails, gallery_dir, thumbnails_dir, write_gallery_thumbnail,
 };
 pub(crate) use img2img::{allowed_input, is_input_image};
-pub use queue::{queue_generate, QueueGenerate};
 #[cfg(test)]
-pub(crate) use queue::{queue_generate_on, tests as queue_tests};
+pub(crate) use queue::tests as queue_tests;
+pub use queue::{queue_generate, QueueGenerate};
+pub(crate) use queue::{queue_generate_on, QueueHost};
 pub use reuse::find_reuse_images;
 pub use run::{check_before_queue, resolve_random_seeds, run_generate, GenerateOutput};
 pub use segment::{

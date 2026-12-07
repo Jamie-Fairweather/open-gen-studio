@@ -37,5 +37,6 @@ pub(crate) fn gallery_id(picture: &PictureRef) -> Result<String, Stop> {
     match picture {
         PictureRef::Gallery(id) => Ok(id.clone()),
         PictureRef::ChatAsset(_) => Err(Stop::message(super::args::GALLERY_ONLY)),
+        PictureRef::Deleted(_) => Err(Stop::message(super::args::PICTURE_DELETED)),
     }
 }

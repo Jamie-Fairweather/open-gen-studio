@@ -86,7 +86,7 @@ pub(crate) fn run_conversation(
         return Err(RunError::Cancelled);
     }
     let graph = build_chat_workflow(model, conversation, images, sampling);
-    check_tool_nodes_loaded(port, &graph.workflow).map_err(RunError::Comfy)?;
+    check_tool_nodes_loaded(port, &graph.workflow, "Chat").map_err(RunError::Comfy)?;
 
     let client_id = Uuid::new_v4().to_string();
     // Subscribe before /prompt so ComfyUI sends this prompt's progress here; without the

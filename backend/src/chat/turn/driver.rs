@@ -75,6 +75,10 @@ pub(crate) const CHAT_JOB_LABEL: &str = "Chat";
 /// What a `<tool_response>` says when a safety check blocked the step.
 pub(crate) const BLOCKED_RESULT: &str = "Blocked by a safety check.";
 
+/// Why a thread or a branch can't be deleted: a turn of its thread is running.
+pub(crate) const DELETE_WHILE_RUNNING: &str =
+    "Chat is still answering in this thread. Stop it first, then delete.";
+
 /// What a `<tool_response>` says when the user stopped the step.
 const STOPPED_RESULT: &str = "Stopped by the user.";
 
@@ -277,6 +281,50 @@ impl Driver {
                 turn.run(host, [Input::Stop]);
             }
             self.settle(host, &id);
+        }
+    }
+
+    /// Delete thread `thread_id` (`chat_delete_thread`): its messages and its folder.
+    /// Returns whether there was such a thread. Runs under the driver's lock, so no turn of
+    /// the thread can start while it is deleted.
+    ///
+    /// # Errors
+    /// [`DELETE_WHILE_RUNNING`] while a turn of the thread runs, or the DB can't be written.
+    pub(crate) fn delete_thread(
+        &self,
+        host: &impl DriverHost,
+        thread_id: &str,
+    ) -> Result<bool, String> {
+        self.refuse_while_running(thread_id)?;
+        store::delete_thread(host.db(), &host.library()?, thread_id)
+    }
+
+    /// Delete message `message_id` and everything below it (`chat_delete_branch`). Returns
+    /// its thread's id. Runs under the driver's lock, like [`Self::delete_thread`].
+    ///
+    /// # Errors
+    /// [`DELETE_WHILE_RUNNING`] while a turn of its thread runs, the message is gone, or
+    /// the DB can't be written.
+    pub(crate) fn delete_branch(
+        &self,
+        host: &impl DriverHost,
+        message_id: &str,
+    ) -> Result<String, String> {
+        let thread_id = lock(host.db())?
+            .get_chat_message(message_id)?
+            .ok_or(MESSAGE_GONE)?
+            .thread_id;
+        self.refuse_while_running(&thread_id)?;
+        store::delete_branch(host.db(), &host.library()?, message_id)
+    }
+
+    /// [`DELETE_WHILE_RUNNING`] while a turn of thread `thread_id` runs. The screens grey out
+    /// Delete then too; this holds when they miss it.
+    fn refuse_while_running(&self, thread_id: &str) -> Result<(), String> {
+        if self.is_running(thread_id) {
+            Err(DELETE_WHILE_RUNNING.into())
+        } else {
+            Ok(())
         }
     }
 
@@ -803,7 +851,6 @@ impl RunningTurn {
                     return;
                 }
             };
-            let meta = output_meta(&tool);
             items
                 .into_iter()
                 .rev()
@@ -813,7 +860,7 @@ impl RunningTurn {
                         AssetRole::Output,
                         Some(&item.id),
                         None,
-                        &meta,
+                        &output_meta(&tool, &item.id),
                     )
                     .map_err(|e| log::warn!("chat turn: couldn't list picture {}: {e}", item.id))
                     .is_ok()

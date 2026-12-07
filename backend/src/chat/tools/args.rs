@@ -26,6 +26,11 @@ use crate::chat::agent::handles::{HandleTable, PictureRef, PictureTool};
 pub(crate) const GALLERY_ONLY: &str =
     "This works on pictures in your Gallery. Edit or generate from it first.";
 
+/// What a tool says about a picture that was deleted: it keeps its handle, but there is
+/// nothing left to work on.
+pub(crate) const PICTURE_DELETED: &str =
+    "That picture was deleted, so it can't be used. Pick another picture or make a new one.";
+
 /// The shape `generate_image` makes its pictures in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Shape {
@@ -243,8 +248,9 @@ fn bad_value(name: &str, value: &str, want: &str) -> String {
 ///
 /// # Errors
 /// [`Stop::Retry`] when there is no such handle, so the model can pick one it has.
-/// [`Stop::Result`] with [`GALLERY_ONLY`] when `tool` doesn't take that picture: one the
-/// user dropped in, for `remove_background` or `upscale`.
+/// [`Stop::Result`] with [`PICTURE_DELETED`] when the picture was deleted, or with
+/// [`GALLERY_ONLY`] when `tool` doesn't take that picture: one the user dropped in, for
+/// `remove_background` or `upscale`.
 pub(crate) fn picture<'a>(
     handles: &'a HandleTable,
     handle: &str,
@@ -265,6 +271,9 @@ pub(crate) fn picture<'a>(
             )
         }));
     };
+    if entry.picture.is_deleted() {
+        return Err(Stop::message(PICTURE_DELETED));
+    }
     if !handles.accepts(&entry.handle, tool) {
         return Err(Stop::Result(ToolResult::Message(GALLERY_ONLY.into())));
     }
@@ -486,6 +495,20 @@ mod tests {
         match picture(&HandleTable::new(), "img_1", PictureTool::EditImage) {
             Err(Stop::Retry(msg)) => assert!(msg.contains("no pictures yet"), "{msg}"),
             other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_deleted_picture_says_so_for_every_tool() {
+        let mut handles = HandleTable::new();
+        handles.add(PictureRef::Deleted("gallery:g-1".into()));
+        for tool in PictureTool::ALL {
+            assert_eq!(
+                picture(&handles, "img_1", tool),
+                Err(Stop::message(PICTURE_DELETED)),
+                "{}",
+                tool.name()
+            );
         }
     }
 }

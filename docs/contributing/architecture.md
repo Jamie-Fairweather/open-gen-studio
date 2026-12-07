@@ -164,7 +164,7 @@ img_2
 - Only the answer after the latest user message gets a `<think>` block, as in the template. Tool results go back as **user** turns holding `<tool_response>`.
 - Raw mode ignores the node's `system_prompt` and has no stop strings, so the system turn is ours and the model may keep writing after its call. The parser (`chat/agent/parse.rs`) keeps the first `<tool_call>` and drops the rest. An answer left empty because the reasoning used up the answer length is `ReplyError::OutOfRoom`.
 - Curly braces (`{a|b}`, JSON) pass through unchanged: only ComfyUI's web page expands them, not its server. Chat's generate requests also turn wildcards off and never add to the prompt library's recent list.
-- Nothing is cached between calls, so every call reads the whole prompt again. The token budget (`chat/agent/context.rs`) keeps it inside the model's 32,768 tokens: pictures go in small, older pictures shrink and then become a text note, and old turns are dropped oldest first.
+- Nothing is cached between calls, so every call reads the whole prompt again. The token budget (`chat/agent/context.rs`) keeps it inside the model's 32,768 tokens: pictures go in small (the chat Job shrinks each one to the size the budget gave it before ComfyUI reads it), older pictures shrink and then become a text note, and old turns are dropped oldest first.
 
 ### The turn loop
 
@@ -191,14 +191,17 @@ chat_send_message / chat_retry / chat_edit_message
 
 Every Job a turn queues goes next in line, ahead of waiting Image work, and is listed in `chat_turn_jobs`. Only listed Jobs drive a turn: a chat Job retried from History carries the chat marker but never wakes a turn that ended. One turn runs per thread at a time.
 
-What recovery covers today:
+What recovery covers:
 
+- **Stop.** The Stop button (`chat_stop`, `Driver::stop`) cancels the turn's running Job and every Job it listed that is still waiting or paused, and the reply ends as cancelled ("Stopped."). Pictures already made stay in the thread. Cancelling or clearing one of the turn's Jobs from the queue rail counts as Stop too.
+- **Pause and resume.** Pausing one of the turn's Jobs holds the turn: its next step waits until the Job is resumed and ends.
 - **Uninstalled mid-turn.** Before each step the driver checks that the chat model and the step's Blueprint are still installed. When one isn't, it sends `Input::Missing` and the turn ends with a plain line naming it.
 - **Safety blocks.** A block from the prompt filter or the image check (spotted by `PROMPT_REFUSED` and `IMAGE_BLOCKED`, never by words in a message) ends the turn at once. Its other Jobs are cancelled and no model call follows, so nothing more is made on any Blueprint, Official or Mine.
-- **Cancel and pause from the queue.** Cancelling or clearing one of the turn's Jobs counts as Stop; pausing one holds the turn. Pictures already made stay in the thread.
-- **A deleted message.** A turn whose message was deleted under it is stopped, and its Jobs are cancelled.
+- **A deleted message.** A turn whose message was deleted under it is stopped, and its Jobs are cancelled. Deleting a thread or a branch is refused while a turn of that thread runs (Stop it first), in Rust as well as on the screens.
+- **Moving the library.** While a move holds the gate, no turn starts a new step. The move's drain takes the driver's lock (`Driver::hold_for_move`), so no step is half done when the files move. A move that fails reopens the gate and the turns carry on (`Driver::carry_on_after_move`). Send, Retry, Edit and Stop are refused during the move.
+- **Restart.** The driver keeps its turns in memory, so a quit, a crash or a move that worked (it restarts the app) loses them. At launch, after the queue is restored and before the upload sweep, `chat/turn/recover.rs` marks every message still `pending` or `running` as `interrupted` ("This turn was interrupted when the app closed."), keeping its text and pictures, and cancels every Job its turn listed that is still waiting, running or paused.
 
-The machine already has the transitions for the Stop button, resume and a library move (`RelocationStarted`, `RelocationEnded`, `Interrupt`). Wiring them to real events, and the startup sweep that marks a turn still `pending` or `running` after a restart as `interrupted` and cancels its leftover Jobs, is [#413](https://github.com/Jamie-Fairweather/open-gen-studio/issues/413).
+A Gallery picture deleted while a thread shows it keeps its picture handle (`PictureRef::Deleted`), so the handles after it don't move and older tool results still name the right pictures. The open thread reads itself again on `gallery://deleted` and shows the picture as deleted.
 
 ### The V18 tables
 

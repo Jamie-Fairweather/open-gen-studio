@@ -13,6 +13,7 @@
 //! in `values`.
 
 use crate::chat::keep_untouched::{keep_untouched, KeepUntouchedParams, Outcome, SkipReason};
+use crate::chat::store::thread_input_relative;
 use crate::db::{AssetRole, Db};
 use crate::ipc::{ChatJobRef, GenerateParams, KeepUntouchedRecord};
 use image::{DynamicImage, GenericImageView, ImageDecoder, ImageFormat};
@@ -139,7 +140,7 @@ pub(super) fn plan(
 /// (`source_id`, [`Db::gallery_lineage`]) up from `start` until a picture that wasn't made by
 /// a chat Edit of this thread. A chain that reaches a picture the user dropped in (no
 /// gallery row) ends at that file, when a message of the thread lists it as an input
-/// ([`Db::is_chat_input`]). `None` when a picture on the way was deleted, or the dropped-in
+/// ([`Db::chat_input_path`]). `None` when a picture on the way was deleted, or the dropped-in
 /// file is gone or not the thread's.
 ///
 /// A picture another thread's Edit made counts as an original here: it was picked.
@@ -208,13 +209,21 @@ fn chat_edit_source(metadata_json: &str, thread_id: &str) -> Option<EditSource> 
 }
 
 /// The dropped-in picture at `path` as an original, when a message of thread `thread_id`
-/// lists it as an input and the file is still there.
+/// lists it as an input and the file is still there. A full path from gallery metadata may
+/// name the folder the library was in before it moved: the input is then found by its place
+/// in the thread's folder ([`thread_input_relative`]), where it is now.
 fn dropped_in(db: &Db, thread_id: &str, path: &Path) -> Result<Option<Reference>, String> {
-    let listed = db.is_chat_input(thread_id, &path.to_string_lossy())?;
-    Ok((listed && path.is_file()).then(|| Reference {
-        id: None,
-        path: path.to_path_buf(),
-    }))
+    let text = path.to_string_lossy();
+    let mut listed = db.chat_input_path(thread_id, &text)?;
+    if listed.is_none() {
+        if let Some(relative) = thread_input_relative(thread_id, &text) {
+            listed = db.chat_input_path(thread_id, &relative)?;
+        }
+    }
+    Ok(listed
+        .map(PathBuf::from)
+        .filter(|path| path.is_file())
+        .map(|path| Reference { id: None, path }))
 }
 
 /// `s` trimmed, when it has any text.
@@ -747,6 +756,63 @@ pub(super) mod tests {
         fs::remove_file(&input).unwrap();
         assert_eq!(
             find_original(&db, &thread, &from_gallery(&second)).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_dropped_in_original_is_still_found_after_the_library_moved() {
+        let t = temp_db();
+        let db = t.db.lock().unwrap();
+        let lib = t.dir();
+        let (thread, message) = thread_with_message(&db);
+        let input = lib
+            .join("chat")
+            .join(&thread)
+            .join("inputs")
+            .join("input_a.png");
+        fs::create_dir_all(input.parent().unwrap()).unwrap();
+        fs::write(&input, png_of(&scene(8, 8))).unwrap();
+        db.add_chat_asset(
+            &message,
+            AssetRole::Input,
+            None,
+            Some(&input.to_string_lossy()),
+            "{}",
+        )
+        .unwrap();
+        // The Edit ran before the move: its gallery metadata keeps the old folder's path.
+        let old = format!(r"D:\Old Library\chat\{thread}\inputs\input_a.png");
+        let edit = gallery_row(&db, lib, "gallery/e1.png", chat_edit(&thread, None, &old));
+
+        let found = find_original(&db, &thread, &from_gallery(&edit)).unwrap();
+        assert_eq!(
+            found,
+            Some(Reference {
+                id: None,
+                path: input.clone(),
+            })
+        );
+        // Still only the thread's own inputs: another thread, or another file, finds nothing.
+        let (other, _) = thread_with_message(&db);
+        let elsewhere = gallery_row(
+            &db,
+            lib,
+            "gallery/e2.png",
+            chat_edit(&other, None, &old.replace(&thread, &other)),
+        );
+        assert_eq!(
+            find_original(&db, &other, &from_gallery(&elsewhere)).unwrap(),
+            None
+        );
+        let renamed = gallery_row(
+            &db,
+            lib,
+            "gallery/e3.png",
+            chat_edit(&thread, None, &old.replace("input_a", "input_b")),
+        );
+        assert_eq!(
+            find_original(&db, &thread, &from_gallery(&renamed)).unwrap(),
             None
         );
     }

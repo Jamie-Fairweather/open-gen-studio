@@ -121,8 +121,8 @@ impl Drop for StagedInput {
     }
 }
 
-/// Copy each of `image_paths` into ComfyUI's input folder for one Image to Prompt run (or one
-/// chat model call), in order, each shrunk when too large ([`prompt_input_max_edge`]). All or nothing: when one
+/// Copy each of `image_paths` into ComfyUI's input folder for one Image to Prompt run, in
+/// order, each shrunk when too large ([`prompt_input_max_edge`]). All or nothing: when one
 /// image fails its checks, the copies already made are deleted and the error names it.
 ///
 /// # Errors
@@ -133,6 +133,22 @@ pub(crate) fn stage_input_images(
 ) -> Result<Vec<StagedInput>, String> {
     let input_dir = comfy_input_dir(app)?;
     stage_prompt_inputs(image_paths, &input_dir)
+}
+
+/// Copy the pictures of one chat model call into ComfyUI's input folder, in order: each
+/// `(path, max_side)` shrunk so its longest side is at most `max_side`, the size the chat's
+/// token budget gave it (`PicturePart::max_side` in `chat::agent::conversation`). A picture
+/// with no size, or a larger one, is held to Image to Prompt's single-image edge, past which
+/// the model can lock up. All or nothing, like [`stage_input_images`].
+///
+/// # Errors
+/// When a picture is missing, isn't a PNG, JPEG or WebP image, or can't be written.
+pub(crate) fn stage_chat_images(
+    app: &AppHandle,
+    pictures: &[(String, Option<u32>)],
+) -> Result<Vec<StagedInput>, String> {
+    let input_dir = comfy_input_dir(app)?;
+    stage_chat_inputs(pictures, &input_dir)
 }
 
 /// Longest edge for each Image→Prompt input when a run reads `count` images. Several
@@ -151,12 +167,43 @@ fn stage_prompt_inputs(
     input_dir: &Path,
 ) -> Result<Vec<StagedInput>, String> {
     let max_edge = prompt_input_max_edge(image_paths.len());
-    image_paths
+    let sized: Vec<(&str, u32)> = image_paths
+        .iter()
+        .map(|path| (path.as_str(), max_edge))
+        .collect();
+    stage_sized_inputs(&sized, input_dir)
+}
+
+/// [`stage_chat_images`] into `input_dir`.
+fn stage_chat_inputs(
+    pictures: &[(String, Option<u32>)],
+    input_dir: &Path,
+) -> Result<Vec<StagedInput>, String> {
+    let sized: Vec<(&str, u32)> = pictures
+        .iter()
+        .map(|(path, max_side)| {
+            let edge = max_side.map_or(PROMPT_INPUT_MAX_EDGE, |side| {
+                side.clamp(1, PROMPT_INPUT_MAX_EDGE)
+            });
+            (path.as_str(), edge)
+        })
+        .collect();
+    stage_sized_inputs(&sized, input_dir)
+}
+
+/// Copy each `(path, max_edge)` into `input_dir` as a Prompt Tools input, in order, each
+/// shrunk to its own edge. When one fails, the copies already made are deleted and, when
+/// there are several, the error says which.
+fn stage_sized_inputs(
+    images: &[(&str, u32)],
+    input_dir: &Path,
+) -> Result<Vec<StagedInput>, String> {
+    images
         .iter()
         .enumerate()
-        .map(|(i, path)| {
-            stage_into(Path::new(path), input_dir, STAGED_PREFIX, Some(max_edge)).map_err(|e| {
-                if image_paths.len() > 1 {
+        .map(|(i, (path, max_edge))| {
+            stage_into(Path::new(path), input_dir, STAGED_PREFIX, Some(*max_edge)).map_err(|e| {
+                if images.len() > 1 {
                     format!("Image {}: {e}", i + 1)
                 } else {
                     e
@@ -911,6 +958,58 @@ mod tests {
         let missing = vec![base.join("gone.png").display().to_string()];
         let err = stage_prompt_inputs(&missing, &input).unwrap_err();
         assert!(err.starts_with("image not found"), "{err}");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn each_chat_picture_is_staged_at_the_size_its_budget_gave_it() {
+        let base = tmp("stage-chat");
+        let input = base.join("input");
+        let wide = base.join("wide.png");
+        fs::write(&wide, encoded(ImageFormat::Png, 1600, 800)).unwrap();
+        let small = base.join("small.png");
+        fs::write(&small, encoded(ImageFormat::Png, 300, 200)).unwrap();
+        let huge = base.join("huge.png");
+        fs::write(&huge, encoded(ImageFormat::Png, 2400, 600)).unwrap();
+        let path = |p: &Path| p.display().to_string();
+        let pictures = vec![
+            // The current picture and an older one, as the token budget sized them.
+            (path(&wide), Some(1024)),
+            (path(&wide), Some(512)),
+            // Already small enough: sent as it is, never scaled up.
+            (path(&small), Some(512)),
+            // No size, or one past the model's safe edge: held to that edge.
+            (path(&huge), None),
+            (path(&huge), Some(4096)),
+        ];
+
+        let staged = stage_chat_inputs(&pictures, &input).unwrap();
+        let sizes: Vec<(u32, u32)> = staged
+            .iter()
+            .map(|s| image::image_dimensions(input.join(s.filename())).unwrap())
+            .collect();
+        assert_eq!(
+            sizes,
+            [
+                (1024, 512),
+                (512, 256),
+                (300, 200),
+                (PROMPT_INPUT_MAX_EDGE, 480),
+                (PROMPT_INPUT_MAX_EDGE, 480),
+            ]
+        );
+        assert!(staged[2].filename().ends_with(".png"), "kept as it was");
+        drop(staged);
+        assert!(staged_inputs(&input).is_empty());
+
+        // One bad picture refuses the call and says which.
+        let missing = vec![
+            (path(&wide), Some(512)),
+            (path(&base.join("gone.png")), None),
+        ];
+        let err = stage_chat_inputs(&missing, &input).unwrap_err();
+        assert!(err.starts_with("Image 2: image not found"), "{err}");
+        assert!(staged_inputs(&input).is_empty());
         let _ = fs::remove_dir_all(&base);
     }
 

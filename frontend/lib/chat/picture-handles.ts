@@ -13,19 +13,34 @@ export function isConversationPicture(asset: ChatAssetView): boolean {
   return asset.role === "input" || asset.role === "output"
 }
 
-/** The same picture seen twice (a Gallery picture sent again) shares one handle. */
-function pictureKey(asset: ChatAssetView): string | null {
-  if (asset.galleryItem) return `gallery:${asset.galleryItem.id}`
+/** The Gallery id an asset row keeps in its `metaJson`, which outlives the picture. */
+function metaGalleryId(asset: ChatAssetView): string | null {
+  try {
+    const id = (JSON.parse(asset.metaJson) as Record<string, unknown> | null)
+      ?.galleryItemId
+    return typeof id === "string" && id ? id : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The same picture seen twice (a Gallery picture sent again) shares one handle, even once
+ * it was deleted: a deleted Gallery picture is known by the id its row keeps in `metaJson`.
+ */
+function pictureKey(messageId: string, asset: ChatAssetView): string {
+  const galleryId = asset.galleryItem?.id ?? metaGalleryId(asset)
+  if (galleryId) return `gallery:${galleryId}`
   if (asset.path) return `file:${asset.path}`
-  return null
+  return `asset:${messageId}:${asset.idx}`
 }
 
 /**
  * The branch's picture handles, as the host numbers them (`chat/turn/history.rs`): walk
  * the branch from its first message and give each picture the user sent or a turn made
- * the next `img_N`, in listed order. A picture already named keeps its handle, and one
- * with nothing left to show (deleted) gets none. Masks, change masks and raw edits get
- * none either.
+ * the next `img_N`, in listed order. A picture already named keeps its handle. One with
+ * nothing left to show (deleted) keeps its handle too, so the handles after it never move.
+ * Masks, change masks and raw edits get none.
  */
 export function pictureHandles(
   messages: ChatMessageView[]
@@ -34,9 +49,9 @@ export function pictureHandles(
   const seen = new Set<string>()
   for (const view of messages) {
     for (const asset of view.assets) {
-      if (!isConversationPicture(asset) || asset.deleted) continue
-      const key = pictureKey(asset)
-      if (key === null || seen.has(key)) continue
+      if (!isConversationPicture(asset)) continue
+      const key = pictureKey(view.message.id, asset)
+      if (seen.has(key)) continue
       seen.add(key)
       handles.set(`img_${handles.size + 1}`, {
         messageId: view.message.id,

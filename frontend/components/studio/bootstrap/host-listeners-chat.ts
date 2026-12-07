@@ -34,7 +34,8 @@ export function routeChatJobUpdate(getStore: GetStore, job: JobUpdated) {
 /**
  * Bind `chat://thread-updated` (a thread was made, changed or deleted, so the thread rail
  * and the open thread read it again, or drop it) and `chat://message-updated` (a running
- * turn wrote its message, so the open thread shows it).
+ * turn wrote its message, so the open thread shows it). A deleted Gallery picture reaches
+ * the open thread through the gallery listener (`handleChatGalleryDeleted`).
  */
 export function registerChatListeners(
   handles: HostListenerHandles,

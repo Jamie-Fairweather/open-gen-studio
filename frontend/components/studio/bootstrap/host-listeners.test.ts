@@ -386,9 +386,12 @@ describe("registerHostListeners", () => {
     expect(store.getState().gallery[0].id).toBe("g1")
     cbs.gallery.emit({ ...gItem, path: "b.png" })
     expect(store.getState().gallery[0].path).toBe("b.png")
-    store.setState({ selectedGalleryId: "g1" })
+    const handleChatGalleryDeleted = vi.fn()
+    store.setState({ selectedGalleryId: "g1", handleChatGalleryDeleted })
     cbs.galleryDel.emit("g1")
     expect(store.getState().selectedGalleryId).toBeNull()
+    // The open chat thread hears of it too.
+    expect(handleChatGalleryDeleted).toHaveBeenCalledWith("g1")
     cbs.galleryDel.emit("missing")
 
     cbs.loras.emit()

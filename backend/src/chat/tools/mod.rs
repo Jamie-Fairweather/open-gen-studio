@@ -11,7 +11,8 @@
 //!    refusal comes back as a result.
 //!
 //! The tools:
-//! - [`generate`]: `generate_image`, on the thread's Blueprint, with the shape-to-size rule;
+//! - [`generate`]: `generate_image`, on the thread's Blueprint, at the aspect ratio asked
+//!   for ([`aspect`]);
 //! - [`edit`]: `edit_image`, on the Blueprint [`choose_edit_blueprint`] picks, with "keep
 //!   untouched areas";
 //! - [`inpaint`]: `inpaint`, a Select by name job, then an inpaint once the mask exists;
@@ -32,6 +33,7 @@
 //! [`choose_upscaler`]: crate::chat::choice::upscaler::choose_upscaler
 
 pub(crate) mod args;
+pub(crate) mod aspect;
 pub(crate) mod edit;
 pub(crate) mod generate;
 pub(crate) mod host;
@@ -209,9 +211,9 @@ pub(crate) fn plan(
     let planned = match args::check(call)? {
         ToolArgs::Generate {
             prompt,
-            shape,
+            aspect,
             count,
-        } => generate::plan(&prompt, shape, count, ctx, host),
+        } => generate::plan(&prompt, aspect, count, ctx, host),
         ToolArgs::Edit { image, instruction } => edit::plan(&image, &instruction, ctx, host),
         ToolArgs::Inpaint {
             image,

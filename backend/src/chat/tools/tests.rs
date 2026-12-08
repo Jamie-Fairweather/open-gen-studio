@@ -1,5 +1,6 @@
 //! Every tool against a fake host: from a canned call to the expected job specs or result.
 
+use super::aspect::SizeLimits;
 use super::host::{BlueprintSize, ToolHost};
 use super::inpaint::InpaintAfterMask;
 use super::*;
@@ -44,7 +45,7 @@ impl Default for FakeHost {
             size: BlueprintSize {
                 width: 1024,
                 height: 1024,
-                step: None,
+                limits: SizeLimits::default(),
             },
             vram_gb: Some(16.0),
             upscalers: vec![upscaler(DEFAULT_UPSCALE_ID, UpscaleKind::Sr, true)],
@@ -245,25 +246,58 @@ fn generate_image_queues_one_batch_on_the_threads_blueprint_with_seed_zero() {
 }
 
 #[test]
-fn generate_image_turns_a_shape_into_a_size() {
+fn generate_image_turns_an_aspect_into_a_size() {
     let host = FakeHost::default();
     let thread = Thread::on(Some("z-image-turbo"));
-    for (shape, width, height) in [
-        ("square", 1024, 1024),
-        ("portrait", 896, 1152),
-        ("landscape", 1152, 896),
+    for (aspect, width, height) in [
+        ("1:1", 1024, 1024),
+        ("16:9", 1280, 720),
+        ("9:16", 720, 1280),
+        ("widescreen", 1280, 720),
+        ("portrait", 864, 1152),
+        ("landscape", 1152, 864),
+        ("cinematic", 1568, 672),
     ] {
         let step = thread
             .plan(
                 &host,
                 "generate_image",
-                &[("prompt", "a fox"), ("shape", shape)],
+                &[("prompt", "a man on a balcony"), ("aspect", aspect)],
             )
             .unwrap();
         let spec = generate_spec(&step);
-        assert_eq!(spec.values.0["width"], width, "{shape}");
-        assert_eq!(spec.values.0["height"], height, "{shape}");
+        assert_eq!(spec.values.0["width"], width, "{aspect}");
+        assert_eq!(spec.values.0["height"], height, "{aspect}");
     }
+    // A ratio it doesn't make is the model's to fix, with the ratios listed.
+    let err = thread
+        .plan(
+            &host,
+            "generate_image",
+            &[("prompt", "a fox"), ("aspect", "5:4")],
+        )
+        .unwrap_err();
+    assert!(err.contains("16:9") && err.contains("5:4"), "{err}");
+}
+
+#[test]
+fn edit_image_with_an_aspect_queues_nothing_and_asks_for_a_new_picture() {
+    let host = FakeHost::default();
+    let thread = Thread::on(Some("flux2-klein-4b"));
+    let err = thread
+        .plan(
+            &host,
+            "edit_image",
+            &[
+                ("image", "img_2"),
+                ("instruction", "make it 16:9"),
+                ("aspect", "16:9"),
+            ],
+        )
+        .unwrap_err();
+    assert!(err.contains("call generate_image"), "{err}");
+    assert!(err.contains("aspect 16:9"), "{err}");
+    assert!(host.queued.borrow().is_empty());
 }
 
 #[test]

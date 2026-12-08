@@ -8,7 +8,11 @@
 //! parser never checks names, so the gate's answers still parse). `inpaint` takes an
 //! optional `strength` (settled item 12): it repaints the area fully by default, and the
 //! model passes about 0.6 when the user asks for a subtle change ("slightly", "a bit").
+//! `generate_image` takes an optional `aspect` whose enum lists every ratio of
+//! [`ASPECTS`] (#450), so the model never thinks it can't make 16:9; `edit_image` says it
+//! keeps the picture's shape.
 
+use super::aspect::ASPECTS;
 use crate::chat::agent::conversation::ToolSchema;
 use crate::recipe::IMG2IMG_DENOISE_MIN;
 use serde_json::Value;
@@ -71,8 +75,12 @@ impl Tool {
     /// What the tool does, in a sentence the model reads.
     fn description(self) -> &'static str {
         match self {
-            Self::GenerateImage => "Make new pictures from a description.",
-            Self::EditImage => "Change a picture the way the user asks.",
+            Self::GenerateImage => {
+                "Make new pictures from a description, in any of the listed aspect ratios."
+            }
+            Self::EditImage => {
+                "Change a picture the way the user asks. The picture keeps its shape."
+            }
             Self::Inpaint => "Repaint one named area of a picture, leaving the rest as it is.",
             Self::RemoveBackground => {
                 "Cut out the main subject of a picture on a transparent background."
@@ -101,9 +109,12 @@ const GENERATE_IMAGE_PARAMS: &[Param] = &[
         "What to make: a prompt written for the chat's Blueprint.",
     ),
     Param::optional(
-        "shape",
-        ParamKind::Shape,
-        "The picture's shape. Leave it out to use the Blueprint's usual size.",
+        "aspect",
+        ParamKind::Aspect,
+        "The picture's aspect ratio, width:height, such as 16:9 for widescreen, 9:16 for a \
+         phone wallpaper, 21:9 for cinematic, 4:3 or 3:2 for landscape, 3:4 or 2:3 for \
+         portrait, 1:1 for square. Leave it out when the user asks for no shape: the picture \
+         then has the Blueprint's usual size.",
     ),
     Param::optional(
         "count",
@@ -214,8 +225,8 @@ pub(crate) enum ParamKind {
     Count,
     /// `true` or `false`.
     Bool,
-    /// `square`, `portrait` or `landscape`.
-    Shape,
+    /// An aspect ratio of [`ASPECTS`], such as `16:9`.
+    Aspect,
     /// A number from [`STRENGTH_MIN`] to [`STRENGTH_MAX`].
     Strength,
 }
@@ -228,7 +239,13 @@ impl ParamKind {
             Self::Text | Self::Image => String::new(),
             Self::Count => format!(r#","minimum":1,"maximum":{COUNT_MAX}"#),
             Self::Bool => String::new(),
-            Self::Shape => r#","enum":["square","portrait","landscape"]"#.into(),
+            Self::Aspect => {
+                let ratios: Vec<String> = ASPECTS
+                    .iter()
+                    .map(|aspect| Value::from(aspect.to_string()).to_string())
+                    .collect();
+                format!(r#","enum":[{}]"#, ratios.join(","))
+            }
             Self::Strength => format!(r#","minimum":{STRENGTH_MIN},"maximum":{STRENGTH_MAX}"#),
         }
     }
@@ -236,7 +253,7 @@ impl ParamKind {
     /// The JSON Schema `type`.
     fn json_type(self) -> &'static str {
         match self {
-            Self::Text | Self::Image | Self::Shape => "string",
+            Self::Text | Self::Image | Self::Aspect => "string",
             Self::Count => "integer",
             Self::Bool => "boolean",
             Self::Strength => "number",
@@ -330,7 +347,7 @@ mod tests {
         };
         let (all, required) = keys(Tool::GenerateImage);
         assert_eq!(all.len(), 3);
-        assert!(["prompt", "shape", "count"]
+        assert!(["prompt", "aspect", "count"]
             .iter()
             .all(|k| all.contains(&k.to_string())));
         assert_eq!(required, ["prompt"]);
@@ -346,10 +363,22 @@ mod tests {
         let generate = schema(Tool::GenerateImage);
         assert_eq!(generate["properties"]["count"]["type"], "integer");
         assert_eq!(generate["properties"]["count"]["maximum"], 4);
+        // Every ratio is listed, so the model knows it can make 16:9.
+        let aspect = &generate["properties"]["aspect"];
+        assert_eq!(aspect["type"], "string");
         assert_eq!(
-            generate["properties"]["shape"]["enum"],
-            serde_json::json!(["square", "portrait", "landscape"])
+            aspect["enum"],
+            serde_json::json!(["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9", "9:21"])
         );
+        let description = aspect["description"].as_str().unwrap();
+        for word in ["16:9", "widescreen", "portrait", "Leave it out"] {
+            assert!(description.contains(word), "{word}: {description}");
+        }
+        // An Edit says it keeps the shape.
+        assert!(Tool::EditImage.description().contains("keeps its shape"));
+        assert!(schema(Tool::EditImage)["properties"]
+            .get("aspect")
+            .is_none());
         let inpaint = schema(Tool::Inpaint);
         assert_eq!(inpaint["properties"]["strength"]["type"], "number");
         assert_eq!(inpaint["properties"]["strength"]["maximum"], 1.0);
@@ -382,7 +411,7 @@ mod tests {
         };
         let text = render(&conversation, false);
         assert!(text.contains(
-            r#"{"type": "function", "function": {"name": "edit_image", "description": "Change a picture the way the user asks.", "parameters": {"type": "object", "properties": {"image": {"type": "string""#
+            r#"{"type": "function", "function": {"name": "edit_image", "description": "Change a picture the way the user asks. The picture keeps its shape.", "parameters": {"type": "object", "properties": {"image": {"type": "string""#
         ));
         assert!(text.contains(r#""required": ["image", "instruction"]"#));
     }

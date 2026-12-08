@@ -14,7 +14,8 @@
 //! - context: the thread's Blueprint, the installed Blueprints (at most
 //!   [`BLUEPRINT_LIST_MAX`], the thread's first, then the ones that can Edit), whether "keep
 //!   untouched areas" is on, and the picture handles with the tools that accept each one;
-//! - the rules, including the ones the raw-mode gate test showed were needed;
+//! - the rules, including the ones the raw-mode gate test showed were needed, and the
+//!   aspect ratios `generate_image` makes (#450);
 //! - prompt-writing guidance for the model families in use only: Prompt Enhance's
 //!   per-family hints ([`crate::prompt_tools::family_guidance`]).
 //!
@@ -55,6 +56,7 @@ use super::handles::{HandleTable, PictureHandle};
 use super::render::{render, VISION_BLOCK};
 use crate::blueprints::Blueprint;
 use crate::chat::choice::edit::{edit_supported, is_installed};
+use crate::chat::tools::aspect::ASPECTS;
 use crate::media::MediaCategory;
 use crate::prompt_tools::{family_guidance, prompt_checklist, PromptTarget};
 use std::collections::{HashMap, HashSet};
@@ -734,11 +736,14 @@ one call per reply, and a second edit could not see the first one's result."
                 .into(),
         );
     }
+    rules.extend(shape_rules(tools));
     rules.extend(
         [
             "If you write a line before a tool call, describe only what this call does. Don't \
 promise later steps.",
             "Never claim a result you didn't get.",
+            "A tool result gives the size of the pictures it made. Describe a picture's shape \
+only from that size, never from what you asked for.",
             "Never mention img_N names to the user. Say what the picture shows instead.",
             "If a tool says a picture was blocked by a safety check, tell the user plainly and \
 stop. Never reword a prompt after a safety block.",
@@ -747,6 +752,45 @@ stop. Never reword a prompt after a safety block.",
         ]
         .map(String::from),
     );
+    rules
+}
+
+/// The rules about picture shapes (#450), naming only tools the model has (`tools`):
+/// `generate_image`'s aspect ratios, with a default when none is asked for, and that the
+/// tools that change a picture keep its shape, so a new shape is a new picture.
+fn shape_rules(tools: &HashSet<&str>) -> Vec<String> {
+    let has = |name: &str| tools.contains(name);
+    let mut rules = Vec::new();
+    if has("generate_image") {
+        let ratios: Vec<String> = ASPECTS.iter().map(ToString::to_string).collect();
+        rules.push(format!(
+            "generate_image makes any of these aspect ratios: {}. When the user asks for a \
+shape, such as 16:9, widescreen, portrait or a phone wallpaper, pass the nearest one as aspect. \
+When they ask for none, leave aspect out.",
+            ratios.join(", ")
+        ));
+    }
+    let keep_shape: Vec<&str> = ["edit_image", "inpaint", "upscale"]
+        .into_iter()
+        .filter(|name| has(name))
+        .collect();
+    if let Some((last, rest)) = keep_shape.split_last() {
+        let named = if rest.is_empty() {
+            (*last).to_string()
+        } else {
+            format!("{} and {last}", rest.join(", "))
+        };
+        let verb = if rest.is_empty() { "keeps" } else { "keep" };
+        let mut rule = format!("{named} {verb} a picture's shape.");
+        if has("generate_image") {
+            rule.push_str(
+                " To give an existing picture a new shape, call generate_image with a prompt \
+that describes the picture and the new aspect, and tell the user in one plain sentence that it is \
+a new picture in that shape.",
+            );
+        }
+        rules.push(rule);
+    }
     rules
 }
 
@@ -1211,6 +1255,35 @@ Don't promise later steps.",
         assert!(!system.contains("Make one change per Edit"));
         assert!(system.contains("Keep untouched areas is on"));
         assert!(system.contains("- There are no pictures yet."));
+    }
+
+    #[test]
+    fn the_system_text_lists_the_aspect_ratios_and_how_to_change_a_shape() {
+        let handles = HandleTable::new();
+        let pictures = HashMap::new();
+        let system = build_conversation(input(Vec::new(), &[], &handles, &pictures)).system;
+        for rule in [
+            "generate_image makes any of these aspect ratios: 1:1, 16:9, 9:16, 4:3, 3:4, 3:2, \
+2:3, 21:9, 9:21.",
+            "When they ask for none, leave aspect out.",
+            "- edit_image, inpaint and upscale keep a picture's shape. To give an existing \
+picture a new shape, call generate_image with a prompt that describes the picture and the new \
+aspect, and tell the user in one plain sentence that it is a new picture in that shape.",
+            "Describe a picture's shape only from that size, never from what you asked for.",
+        ] {
+            assert!(system.contains(rule), "missing rule: {rule}\n{system}");
+        }
+        assert!(!system.contains("only square, portrait or landscape"));
+
+        // Only the tools the model has are named.
+        let tools: HashSet<&str> = HashSet::from(["upscale"]);
+        assert_eq!(shape_rules(&tools), ["upscale keeps a picture's shape."]);
+        let tools: HashSet<&str> = HashSet::from(["edit_image", "upscale"]);
+        assert_eq!(
+            shape_rules(&tools),
+            ["edit_image and upscale keep a picture's shape."]
+        );
+        assert!(shape_rules(&HashSet::new()).is_empty());
     }
 
     #[test]

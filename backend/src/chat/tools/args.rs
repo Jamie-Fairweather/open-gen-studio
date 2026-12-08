@@ -5,7 +5,8 @@
 //! one by its kind ([`super::schema::ParamKind`]):
 //! - `count`: a whole number from 1 to [`COUNT_MAX`];
 //! - `refine`: `true` or `false`;
-//! - `shape`: `square`, `portrait` or `landscape`;
+//! - `aspect`: a ratio of [`ASPECTS`] (`16:9`, …) in any usual spelling, or a word for one
+//!   (`landscape`, `widescreen`, `phone wallpaper`; see [`Aspect::from_text`]);
 //! - `strength`: a number from [`STRENGTH_MIN`] to [`STRENGTH_MAX`] (the queue refuses an
 //!   inpaint below [`STRENGTH_MIN`], so the model hears it now and can fix it).
 //!
@@ -14,8 +15,14 @@
 //! which the loop sends back to the model for its one retry. Text values keep their
 //! characters as written, braces included: Chat queues with wildcards off.
 //!
+//! `generate_image` also reads an `aspect` sent as `shape`, the name the tool used before
+//! #450. `edit_image` refuses an `aspect` (or `shape`): an Edit keeps the picture's shape,
+//! so the model hears to make a new picture at the new shape instead
+//! ([`edit_keeps_its_shape`]).
+//!
 //! [`picture`] resolves a picture handle through the [`HandleTable`].
 
+use super::aspect::{Aspect, ASPECTS};
 use super::schema::{Tool, COUNT_MAX, STRENGTH_DEFAULT, STRENGTH_MAX, STRENGTH_MIN};
 use super::{Stop, ToolResult};
 use crate::chat::agent::conversation::ToolCall;
@@ -31,17 +38,6 @@ pub(crate) const GALLERY_ONLY: &str =
 pub(crate) const PICTURE_DELETED: &str =
     "That picture was deleted, so it can't be used. Pick another picture or make a new one.";
 
-/// The shape `generate_image` makes its pictures in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Shape {
-    /// 1:1.
-    Square,
-    /// 3:4, taller than wide.
-    Portrait,
-    /// 4:3, wider than tall.
-    Landscape,
-}
-
 /// A call's arguments, converted.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ToolArgs {
@@ -49,8 +45,8 @@ pub(crate) enum ToolArgs {
     Generate {
         /// What to make.
         prompt: String,
-        /// The shape; `None` keeps the Blueprint's own size.
-        shape: Option<Shape>,
+        /// The aspect ratio; `None` keeps the Blueprint's own size.
+        aspect: Option<Aspect>,
         /// How many pictures, 1 to [`COUNT_MAX`]; 1 when the call gave none.
         count: u32,
     },
@@ -99,13 +95,21 @@ pub(crate) fn check(call: &ToolCall) -> Result<ToolArgs, String> {
     Ok(match tool {
         Tool::GenerateImage => ToolArgs::Generate {
             prompt: args.text("prompt")?,
-            shape: args.optional("shape", parse_shape)?,
+            aspect: match args.optional("aspect", parse_aspect)? {
+                Some(aspect) => Some(aspect),
+                None => args.unlisted("shape").map(parse_aspect).transpose()?,
+            },
             count: args.optional("count", parse_count)?.unwrap_or(1),
         },
-        Tool::EditImage => ToolArgs::Edit {
-            image: args.text("image")?,
-            instruction: args.text("instruction")?,
-        },
+        Tool::EditImage => {
+            if let Some(aspect) = args.unlisted("aspect").or_else(|| args.unlisted("shape")) {
+                return Err(edit_keeps_its_shape(aspect));
+            }
+            ToolArgs::Edit {
+                image: args.text("image")?,
+                instruction: args.text("instruction")?,
+            }
+        }
         Tool::Inpaint => ToolArgs::Inpaint {
             image: args.text("image")?,
             area: args.text("area")?,
@@ -122,6 +126,28 @@ pub(crate) fn check(call: &ToolCall) -> Result<ToolArgs, String> {
             refine: args.optional("refine", parse_bool)?.unwrap_or(false),
         },
     })
+}
+
+impl ToolArgs {
+    /// The aspect ratio the call asked for: a `generate_image` call's `aspect`, if any.
+    pub(crate) fn aspect(&self) -> Option<Aspect> {
+        match self {
+            Self::Generate { aspect, .. } => *aspect,
+            _ => None,
+        }
+    }
+}
+
+/// What the model hears when it gives `edit_image` an aspect ratio `aspect`. The Edit
+/// recipes make the new picture at the source's own shape (each samples at the reference
+/// picture's scaled size, `recipe::edit`), so a new picture is the way to a new shape.
+pub(crate) fn edit_keeps_its_shape(aspect: &str) -> String {
+    format!(
+        "edit_image keeps the picture's shape, so it can't make it {aspect}. To change the \
+         shape, call generate_image with a prompt that describes the picture and \
+         aspect {aspect}, and tell the user in one plain sentence that it is a new picture \
+         in that shape."
+    )
 }
 
 /// What the model hears for a tool `name` that isn't one of the five.
@@ -150,6 +176,15 @@ impl Reader<'_> {
             "{} has no argument {name}",
             self.tool.name()
         );
+        self.call
+            .arg(name)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    }
+
+    /// The value of `name`, trimmed, for an argument the schema doesn't list (an old name,
+    /// or one the tool refuses); `None` when it is missing or blank.
+    fn unlisted(&self, name: &str) -> Option<&str> {
         self.call
             .arg(name)
             .map(str::trim)
@@ -207,17 +242,16 @@ pub(crate) fn parse_bool(value: &str) -> Result<bool, String> {
     }
 }
 
-/// `value` as a [`Shape`]: `square`, `portrait` or `landscape`, in any case.
+/// `value` as an [`Aspect`]: one of [`ASPECTS`] in any usual spelling, or a word for one
+/// ([`Aspect::from_text`]).
 ///
 /// # Errors
-/// A message for the model when it is none of them.
-pub(crate) fn parse_shape(value: &str) -> Result<Shape, String> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "square" => Ok(Shape::Square),
-        "portrait" => Ok(Shape::Portrait),
-        "landscape" => Ok(Shape::Landscape),
-        _ => Err(bad_value("shape", value, "square, portrait or landscape")),
-    }
+/// A message for the model, listing the ratios, when it is none of them.
+pub(crate) fn parse_aspect(value: &str) -> Result<Aspect, String> {
+    Aspect::from_text(value).ok_or_else(|| {
+        let ratios: Vec<String> = ASPECTS.iter().map(ToString::to_string).collect();
+        bad_value("aspect", value, &format!("one of {}", ratios.join(", ")))
+    })
 }
 
 /// `value` as an inpaint strength: a number from [`STRENGTH_MIN`] to [`STRENGTH_MAX`].
@@ -307,7 +341,7 @@ mod tests {
             args,
             ToolArgs::Generate {
                 prompt: "a fox in the snow".into(),
-                shape: None,
+                aspect: None,
                 count: 2,
             }
         );
@@ -364,28 +398,100 @@ mod tests {
     }
 
     #[test]
-    fn shape_converts_the_three_shapes_only() {
-        assert_eq!(parse_shape("square"), Ok(Shape::Square));
-        assert_eq!(parse_shape("Portrait"), Ok(Shape::Portrait));
-        assert_eq!(parse_shape(" LANDSCAPE "), Ok(Shape::Landscape));
-        for bad in ["wide", "16:9", "tall"] {
+    fn aspect_takes_every_ratio_and_word_and_lists_the_ratios_when_wrong() {
+        use crate::chat::tools::aspect::{LANDSCAPE, PORTRAIT, SQUARE, TALL, ULTRA_WIDE, WIDE};
+        for aspect in ASPECTS {
+            assert_eq!(parse_aspect(&aspect.to_string()), Ok(aspect));
+        }
+        for (text, aspect) in [
+            (" 16:9 ", WIDE),
+            ("16x9", WIDE),
+            ("Widescreen", WIDE),
+            ("phone wallpaper", TALL),
+            ("cinematic", ULTRA_WIDE),
+            ("square", SQUARE),
+            ("Portrait", PORTRAIT),
+            (" LANDSCAPE ", LANDSCAPE),
+        ] {
+            assert_eq!(parse_aspect(text), Ok(aspect), "{text}");
+        }
+        for bad in ["5:4", "huge", "1.85:1"] {
             assert_eq!(
-                parse_shape(bad),
+                parse_aspect(bad),
                 Err(format!(
-                    "shape must be square, portrait or landscape, not \"{bad}\"."
+                    "aspect must be one of 1:1, 16:9, 9:16, 4:3, 3:4, 3:2, 2:3, 21:9, 9:21, \
+                     not \"{bad}\"."
                 ))
             );
         }
-        // A blank shape is no shape.
-        match check(&call(
-            "generate_image",
-            &[("prompt", "a fox"), ("shape", " ")],
-        ))
-        .unwrap()
-        {
-            ToolArgs::Generate { shape, .. } => assert_eq!(shape, None),
+        let aspect = |args: &[(&str, &str)]| match check(&call("generate_image", args)).unwrap() {
+            ToolArgs::Generate { aspect, .. } => aspect,
             other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            aspect(&[("prompt", "a fox"), ("aspect", "16:9")]),
+            Some(WIDE)
+        );
+        // A blank aspect is no aspect.
+        assert_eq!(aspect(&[("prompt", "a fox"), ("aspect", " ")]), None);
+        assert_eq!(aspect(&[("prompt", "a fox")]), None);
+        // The old name still reads, and `aspect` wins over it.
+        assert_eq!(
+            aspect(&[("prompt", "a fox"), ("shape", "landscape")]),
+            Some(LANDSCAPE)
+        );
+        assert_eq!(
+            aspect(&[("prompt", "a fox"), ("shape", "square"), ("aspect", "9:16")]),
+            Some(TALL)
+        );
+        assert!(check(&call(
+            "generate_image",
+            &[("prompt", "a fox"), ("shape", "5:4")]
+        ))
+        .unwrap_err()
+        .starts_with("aspect must be one of"));
+        assert_eq!(
+            check(&call(
+                "generate_image",
+                &[("prompt", "a fox"), ("aspect", "21:9")]
+            ))
+            .unwrap()
+            .aspect(),
+            Some(ULTRA_WIDE)
+        );
+    }
+
+    #[test]
+    fn edit_image_refuses_an_aspect_and_says_to_make_a_new_picture() {
+        for name in ["aspect", "shape"] {
+            let err = check(&call(
+                "edit_image",
+                &[
+                    ("image", "img_1"),
+                    ("instruction", "make it wider"),
+                    (name, " 16:9 "),
+                ],
+            ))
+            .unwrap_err();
+            assert_eq!(
+                err,
+                "edit_image keeps the picture's shape, so it can't make it 16:9. To change the \
+                 shape, call generate_image with a prompt that describes the picture and \
+                 aspect 16:9, and tell the user in one plain sentence that it is a new picture \
+                 in that shape."
+            );
         }
+        // Without one, an Edit is as before, and asks for no aspect.
+        let args = check(&call(
+            "edit_image",
+            &[
+                ("image", "img_1"),
+                ("instruction", "make it red"),
+                ("aspect", ""),
+            ],
+        ))
+        .unwrap();
+        assert_eq!(args.aspect(), None);
     }
 
     #[test]

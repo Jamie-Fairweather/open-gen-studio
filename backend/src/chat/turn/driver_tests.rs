@@ -547,10 +547,12 @@ fn a_finished_job_becomes_output_assets_and_a_tool_response_with_its_handle() {
     assert_eq!(result.images, ["img_1"]);
     assert_eq!(
         response(result),
-        json!({"ok": true, "new_images": ["img_1"]})
+        json!({"ok": true, "new_images": ["img_1"], "size": "8x6"})
     );
     assert!(
-        !message.parts_json.contains("fox.png") && !message.parts_json.contains(":\\"),
+        // A Windows path's `C:\` is `C:\\` in the JSON (an escaped string value's `:\"` is
+        // not one).
+        !message.parts_json.contains("fox.png") && !message.parts_json.contains(":\\\\"),
         "parts hold handles, never paths: {}",
         message.parts_json
     );
@@ -577,7 +579,10 @@ fn a_finished_job_becomes_output_assets_and_a_tool_response_with_its_handle() {
             _ => None,
         })
         .collect();
-    assert_eq!(responses, [&json!({"ok": true, "new_images": ["img_1"]})]);
+    assert_eq!(
+        responses,
+        [&json!({"ok": true, "new_images": ["img_1"], "size": "8x6"})]
+    );
 }
 
 #[test]
@@ -651,7 +656,7 @@ fn an_edit_reports_how_much_changed_and_its_raw_files_get_no_handle() {
     assert_eq!(result.images, ["img_2"]);
     assert_eq!(
         response(&result),
-        json!({"ok": true, "new_images": ["img_2"], "kept_untouched": "14% of the picture changed"})
+        json!({"ok": true, "new_images": ["img_2"], "kept_untouched": "14% of the picture changed", "size": "8x6"})
     );
     assert_eq!(result.blueprint_id.as_deref(), Some("flux2-klein-4b"));
 
@@ -670,6 +675,54 @@ fn an_edit_reports_how_much_changed_and_its_raw_files_get_no_handle() {
         ),
         (8, 6)
     );
+}
+
+#[test]
+fn a_generate_result_says_whether_the_picture_has_the_aspect_asked_for() {
+    // The fake's pictures are 8 x 6: that is 4:3, and not 16:9.
+    for (aspect, want) in [
+        (
+            "4:3",
+            json!({"ok": true, "new_images": ["img_1"], "size": "8x6", "aspect": "4:3"}),
+        ),
+        (
+            "16:9",
+            json!({
+                "ok": true,
+                "new_images": ["img_1"],
+                "size": "8x6",
+                "aspect_note": "It was asked for 16:9, but the picture is 8x6, which is not \
+                                16:9. Tell the user its real shape."
+            }),
+        ),
+    ] {
+        let fake = Fake::new();
+        let mut driver = Driver::default();
+        let thread = fake.thread(Some("z-image-turbo"));
+        let started = send(&mut driver, &fake, &thread, "A man on a balcony");
+        answer(
+            &mut driver,
+            &fake,
+            &started,
+            &call(
+                "Making it.",
+                "generate_image",
+                &[("prompt", "a man on a balcony"), ("aspect", aspect)],
+            ),
+        );
+        let job = fake.last_tool_job();
+        fake.gallery(Some(&job), "gallery/2026-12-08/balcony.png", json!({}));
+        end_job(
+            &mut driver,
+            &fake,
+            &started,
+            &job,
+            JobKind::Generate,
+            completed(None),
+        );
+        let parts = fake.parts(&started.message_id);
+        assert_eq!(response(results(&parts)[0]), want, "{aspect}");
+    }
 }
 
 #[test]

@@ -3599,10 +3599,7 @@ export type UpscaleModelInfo = {
   license: ModelLicense
   /**  True when its weights (and the file it shares, for SUPIR and SeedVR2) are installed. */
   ready: boolean
-  /**
-   *  True for the one model Refine starts on for this machine: SeedVR2 3B where the NVIDIA
-   *  card runs it, the plain [`DEFAULT_UPSCALE_ID`] everywhere else.
-   */
+  /**  True for the one model Refine starts on: always the plain [`DEFAULT_UPSCALE_ID`]. */
   isDefault: boolean
 }
 

@@ -98,9 +98,8 @@ export function seedLockedNote(seed: number): string {
 }
 
 /**
- * The upscale model Refine starts on for this machine: the one the host marks
- * `isDefault` (SeedVR2 3B where the NVIDIA card runs it, the plain upscaler
- * on AMD, Intel or an older card), else the plain default.
+ * The upscale model Refine starts on: the one the host marks `isDefault`
+ * (always the plain 4x Nomos2 DAT2 upscaler), else the plain default.
  */
 export function defaultUpscaleModelId(
   models: readonly { id: string; isDefault?: boolean }[]

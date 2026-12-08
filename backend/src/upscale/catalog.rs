@@ -380,14 +380,11 @@ pub(crate) fn download_files() -> Vec<KnownFile> {
         .collect()
 }
 
-/// The model Refine starts on: SeedVR2 3B where the NVIDIA card runs its int8 weights
-/// (`int8_runs`), the plain [`DEFAULT_UPSCALE_ID`] on AMD, Intel, CPU or an older card.
-pub(crate) fn machine_default_id(int8_runs: bool) -> &'static str {
-    if int8_runs {
-        SEEDVR2_DEFAULT_ID
-    } else {
-        DEFAULT_UPSCALE_ID
-    }
+/// The model Refine (and Chat's upscale) starts on: always the plain
+/// [`DEFAULT_UPSCALE_ID`], 4x Nomos2 DAT2. Jamie compared it with SeedVR2 3B (2026-12-08)
+/// and it gave the better quality, so SeedVR2 is no longer the default on any card.
+pub(crate) fn machine_default_id() -> &'static str {
+    DEFAULT_UPSCALE_ID
 }
 
 /// The catalog as Refine lists it, given the ledger and this machine's default model.
@@ -412,8 +409,7 @@ fn catalog_infos(installed: &InstalledModels, default_id: &str) -> Vec<UpscaleMo
 /// The upscale catalog with what is installed and this machine's default model.
 pub fn list_upscalers(app: &AppHandle) -> Result<Vec<UpscaleModelInfo>, String> {
     let installed = InstalledModels::load(app)?;
-    let int8_runs = crate::gpu::runs_int8_weights(&crate::gpu::detect_gpus());
-    Ok(catalog_infos(&installed, machine_default_id(int8_runs)))
+    Ok(catalog_infos(&installed, machine_default_id()))
 }
 
 /// Display name of catalog model `id` (empty means [`DEFAULT_UPSCALE_ID`]), or `None` for an
@@ -557,9 +553,9 @@ mod tests {
     }
 
     #[test]
-    fn the_default_is_seedvr2_only_where_its_int8_weights_run() {
-        assert_eq!(machine_default_id(true), "seedvr2-3b");
-        assert_eq!(machine_default_id(false), DEFAULT_UPSCALE_ID);
+    fn the_default_is_always_the_plain_nomos2_upscaler() {
+        assert_eq!(machine_default_id(), "4x-nomos2-hq-dat2");
+        assert_eq!(machine_default_id(), DEFAULT_UPSCALE_ID);
         assert_eq!(
             catalog_entry(DEFAULT_UPSCALE_ID).unwrap().kind,
             UpscaleKind::Sr
@@ -567,15 +563,13 @@ mod tests {
 
         let root = temp_root("upscale-default");
         let installed = InstalledModels::empty(&root);
-        for int8 in [true, false] {
-            let infos = catalog_infos(&installed, machine_default_id(int8));
-            let defaults: Vec<&str> = infos
-                .iter()
-                .filter(|m| m.is_default)
-                .map(|m| m.id.as_str())
-                .collect();
-            assert_eq!(defaults, vec![machine_default_id(int8)]);
-        }
+        let infos = catalog_infos(&installed, machine_default_id());
+        let defaults: Vec<&str> = infos
+            .iter()
+            .filter(|m| m.is_default)
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(defaults, vec![DEFAULT_UPSCALE_ID]);
         let _ = fs::remove_dir_all(&root);
     }
 

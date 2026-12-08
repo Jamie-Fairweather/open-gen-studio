@@ -124,12 +124,12 @@ Each cell is the time for one chat call, then the peak VRAM, with the chat model
 
 The time to load each model again after a chat call freed the card, from queueing to the first step. These don't depend on the chat model, so there is one row per card.
 
-| Card  | `flux2-klein-4b` (Edit) | `qwen-image-edit-2511` (Edit) | SeedVR2 3B (the default upscaler) |
-| ----- | ----------------------- | ----------------------------- | --------------------------------- |
-| 8 GB  | —                       | —                             | —                                 |
-| 12 GB | —                       | —                             | —                                 |
-| 16 GB | —                       | —                             | —                                 |
-| 24 GB | —                       | —                             | —                                 |
+| Card  | `flux2-klein-4b` (Edit) | `qwen-image-edit-2511` (Edit) | SeedVR2 3B (optional restore upscaler) |
+| ----- | ----------------------- | ----------------------------- | -------------------------------------- |
+| 8 GB  | —                       | —                             | —                                      |
+| 12 GB | —                       | —                             | —                                      |
+| 16 GB | —                       | —                             | —                                      |
+| 24 GB | —                       | —                             | —                                      |
 
 ### The whole script: generate → edit → edit → inpaint
 

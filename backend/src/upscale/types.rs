@@ -3,12 +3,12 @@ use specta::Type;
 
 use crate::blueprints::ModelLicense;
 
-/// The plain upscale model: what an empty `modelId` means, and the default on a machine
-/// that can't run SeedVR2 (AMD, Intel, CPU, or an NVIDIA card older than RTX 20).
+/// The plain upscale model: what an empty `modelId` means, and the default upscaler on
+/// every machine (4x Nomos2 DAT2).
 pub const DEFAULT_UPSCALE_ID: &str = "4x-nomos2-hq-dat2";
 
-/// The default on a machine whose NVIDIA card runs SeedVR2's int8 weights (RTX 20-series
-/// and newer): SeedVR2 3B, the restore model.
+/// SeedVR2 3B, the restore model. Offered in the catalog, but no longer anyone's default
+/// (see `machine_default_id`).
 pub const SEEDVR2_DEFAULT_ID: &str = "seedvr2-3b";
 
 /// SDXL checkpoint SUPIR patches: RealVisXL V5.0, the same file (and source) the `sdxl-base`
@@ -87,8 +87,7 @@ pub struct UpscaleModelInfo {
     pub license: ModelLicense,
     /// True when its weights (and the file it shares, for SUPIR and SeedVR2) are installed.
     pub ready: bool,
-    /// True for the one model Refine starts on for this machine: SeedVR2 3B where the NVIDIA
-    /// card runs it, the plain [`DEFAULT_UPSCALE_ID`] everywhere else.
+    /// True for the one model Refine starts on: always the plain [`DEFAULT_UPSCALE_ID`].
     pub is_default: bool,
 }
 

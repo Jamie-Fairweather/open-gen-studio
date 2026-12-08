@@ -4,7 +4,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react"
 import type { BlueprintInstallRequest } from "@/components/studio/slices/settings"
 import { useStudioStore } from "@/components/studio/store"
 import { pushStudioPath } from "@/components/studio/studio-router"
-import { CHAT_PATH } from "@/lib/app-mode"
+import { CHAT_PATH, SETTING_START_MODE } from "@/lib/app-mode"
 import { isInstalled } from "@/lib/blueprint-helpers"
 import { unfinishedJobs } from "@/lib/download-snapshot"
 import {
@@ -18,6 +18,7 @@ import {
   ensureDownload,
   listDownloads,
   setPromptToolsModel,
+  setSetting,
   type DownloadSnapshot,
   type EnsureResult,
   type PromptToolsModelId,
@@ -263,6 +264,13 @@ export function useFirstRunInstall({
         }
         // The store keeps the last answer when the read fails, so this never rejects.
         refreshPromptToolsModels().catch(() => {})
+      }
+      // A save from before the start-mode step carries on as Chat without ever having
+      // saved `start_mode`: save it, so launch and Settings agree with where setup lands.
+      if (landInChat) {
+        await setSetting(SETTING_START_MODE, "chat").catch((e: unknown) =>
+          notifyHostError(e, "Couldn't save how you want to start")
+        )
       }
       await markFirstRunComplete()
       // The studio behind the wizard opened on Studio's page; open the mode picked.

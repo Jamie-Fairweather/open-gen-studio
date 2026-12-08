@@ -1192,6 +1192,31 @@ describe("FirstRunOverlay", () => {
       await waitFor(() => expect(pushStudioPath).toHaveBeenCalledWith("/chat"))
     })
 
+    it("saves Chat as the start mode when a save from before the step finishes in Chat", async () => {
+      // Made when Chat always asked for its model: no `startMode`, and `start_mode`
+      // was never saved.
+      host.listSettings.mockResolvedValue({
+        ui_first_run_v1: JSON.stringify({
+          step: "install",
+          blueprintId: "krea2-turbo",
+          chatModelId: "qwen3.5-4b",
+        }),
+      })
+      store.runtimes = [readyComfy()] as never[]
+      store.blueprints = [
+        { ...store.blueprints[0]!, modelsReady: 1 },
+      ] as never[]
+      host.listPromptToolsModels.mockResolvedValue(
+        makePromptToolsModels({ installed: ["qwen3.5-4b"] })
+      )
+      render(<FirstRunOverlay />)
+      await waitFor(() => {
+        expect(store.markFirstRunComplete).toHaveBeenCalledTimes(1)
+      })
+      expect(host.setSetting).toHaveBeenCalledWith("start_mode", "chat")
+      await waitFor(() => expect(pushStudioPath).toHaveBeenCalledWith("/chat"))
+    })
+
     it("stays on Studio's page once setup is done when starting in Studio", async () => {
       host.listSettings.mockResolvedValue({
         ui_first_run_v1: JSON.stringify({

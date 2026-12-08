@@ -16,7 +16,12 @@
 //!   with the copy;
 //! - a job that finished becomes `output` assets (its gallery rows, by job id) and new
 //!   picture handles, and the step's `<tool_response>` names them with their size, and says
-//!   whether they have the aspect ratio the call asked for ([`shape_fields`]).
+//!   whether they have the aspect ratio the call asked for ([`shape_fields`]), and when the
+//!   size it asked for was rounded, capped at the Blueprint's largest or won over the
+//!   aspect (`size_note`, [`SizeChoice::note`]);
+//! - an upscale with no upscaler to run gets an `installUpscaler` part, which the chat
+//!   shows as an Install button, and its `<tool_response>` names the upscaler
+//!   (`needs_upscaler`).
 //!
 //! Every job goes next in line, ahead of waiting Image work (decision 11), and is listed in
 //! `chat_turn_jobs`. Only those jobs drive a turn: a job retried from History or the queue
@@ -46,17 +51,19 @@ use super::history::{made_by, output_meta, History};
 use super::machine::{
     Action, CallReason, Input, ModelCall, Outcome, Rules, TurnEnd, TurnMachine, INTERRUPTED_LINE,
 };
-use super::parts::{parts_json, ChatPart, ToolResultPart};
+use super::parts::{parts_json, ChatPart, InstallUpscalerPart, ToolResultPart};
 use crate::chat::agent::context::{build_conversation, estimate_tokens, sampling, ContextInput};
 use crate::chat::agent::conversation::ToolCall;
 use crate::chat::agent::handles::PictureRef;
 use crate::chat::choice::edit::is_installed;
+use crate::chat::choice::upscaler::NeedsUpscaler;
 use crate::chat::events::{ChatJobEnded, ChatJobEnding};
 use crate::chat::job::ChatLlmParams;
 use crate::chat::store::{self, ChatThreadSettings, MESSAGE_GONE, THREAD_GONE};
 use crate::chat::tools::aspect::Aspect;
 use crate::chat::tools::host::{AppToolHost, ToolHost};
 use crate::chat::tools::schema::tool_schemas;
+use crate::chat::tools::size::SizeChoice;
 use crate::chat::tools::{self, FollowUp, JobSpec, Queued, ToolContext, ToolResult, ToolStep};
 use crate::commands::AppState;
 use crate::db::{
@@ -423,8 +430,13 @@ struct OpenCall {
     /// How "keep untouched areas" went on its first picture that ran the pass.
     kept: Option<KeepUntouchedRecord>,
     /// The aspect ratio the call asked for (`generate_image`'s `aspect`), checked against
-    /// what it made.
+    /// what it made. With a size, only when the size has it ([`SizeChoice::aspect`]).
     aspect: Option<Aspect>,
+    /// The size the call asked for and what it became (`generate_image`'s `size`).
+    size: Option<SizeChoice>,
+    /// The upscaler the call needed and found missing: the result names it, and the
+    /// message gets its Install button.
+    install: Option<NeedsUpscaler>,
 }
 
 /// One running turn.
@@ -742,14 +754,26 @@ impl RunningTurn {
             approved_blueprint_id,
         };
         let planned = tools::plan(call, &ctx, &tools);
+        let size = planned.as_ref().ok().and_then(step_size);
+        let aspect = match &size {
+            Some(size) => size.aspect,
+            None => tools::args::check(call).ok().and_then(|args| args.aspect()),
+        };
         self.call = Some(OpenCall {
             tool: call.name.clone(),
             blueprint_id: planned.as_ref().ok().and_then(step_blueprint),
             images: Vec::new(),
             kept: None,
-            aspect: tools::args::check(call).ok().and_then(|args| args.aspect()),
+            aspect,
+            size,
+            install: None,
         });
         let queued = tools::queue(planned?, &tools);
+        if let (Queued::Result(ToolResult::NeedsUpscaler(needs)), Some(call)) =
+            (&queued, &mut self.call)
+        {
+            call.install = Some(needs.clone());
+        }
         self.record_jobs(host, &queued_ids(&queued));
         Ok(queued)
     }
@@ -941,16 +965,31 @@ impl RunningTurn {
             .map(|info| (info.width, info.height))
             .filter(|(width, height)| *width > 0 && *height > 0);
         shape_fields(&mut response, size, call.aspect);
+        if let Some(note) = call.size.and_then(|choice| choice.note(size)) {
+            response.insert("size_note".into(), json!(note));
+        }
         self.close(true, Value::Object(response));
     }
 
-    /// The open call didn't work, for `err`.
+    /// The open call didn't work, for `err`. When it needed an upscaler that isn't
+    /// installed, its result names it and the message gets the Install button.
     fn close_failed(&mut self, err: &str) {
         let Some(call) = &self.call else {
             return;
         };
-        let response = failure(err, &call.images);
-        self.close_with(false, response);
+        let install = call.install.clone();
+        let mut response = failure_map(err, &call.images);
+        if let Some(needs) = &install {
+            response.insert("needs_upscaler".into(), json!(needs.name));
+        }
+        self.close(false, Value::Object(response));
+        if let Some(needs) = install {
+            self.parts
+                .push(ChatPart::InstallUpscaler(InstallUpscalerPart {
+                    model_id: needs.model_id,
+                    name: needs.name,
+                }));
+        }
     }
 
     /// Send the open call's result `response` and close it.
@@ -995,13 +1034,18 @@ impl RunningTurn {
 
 /// A failed tool result: `err`, with the `images` made before it failed.
 fn failure(err: &str, images: &[String]) -> String {
+    Value::Object(failure_map(err, images)).to_string()
+}
+
+/// [`failure`] as a JSON object, for a result that says more.
+fn failure_map(err: &str, images: &[String]) -> Map<String, Value> {
     let mut response = Map::new();
     response.insert("ok".into(), json!(false));
     response.insert("error".into(), json!(err));
     if !images.is_empty() {
         response.insert("new_images".into(), json!(images));
     }
-    Value::Object(response).to_string()
+    response
 }
 
 /// Add what a `<tool_response>` says about the shape of the pictures a call made (#450):
@@ -1061,6 +1105,17 @@ fn step_blueprint(step: &ToolStep) -> Option<String> {
             ..
         } => Some(after.blueprint_id.clone()),
         ToolStep::Result(_) => None,
+    }
+}
+
+/// The size a planned `generate_image` step asked for, for its result.
+fn step_size(step: &ToolStep) -> Option<SizeChoice> {
+    match step {
+        ToolStep::Queue(specs) => specs.iter().find_map(|spec| match spec {
+            JobSpec::Generate(spec) => spec.size.as_deref().copied(),
+            _ => None,
+        }),
+        _ => None,
     }
 }
 

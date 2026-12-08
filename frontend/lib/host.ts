@@ -44,6 +44,7 @@ export type {
   ChatTurnStarted,
   ChatPart,
   ConfirmPart,
+  InstallUpscalerPart,
   ReplyPart,
   ToolCall,
   ToolResultPart,

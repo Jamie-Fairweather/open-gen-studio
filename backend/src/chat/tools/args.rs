@@ -7,6 +7,8 @@
 //! - `refine`: `true` or `false`;
 //! - `aspect`: a ratio of [`ASPECTS`] (`16:9`, …) in any usual spelling, or a word for one
 //!   (`landscape`, `widescreen`, `phone wallpaper`; see [`Aspect::from_text`]);
+//! - `size`: pixels (`1920x1080`), a named size (`1080p`, `4K`), a long side (`2048`) or a
+//!   word for the largest size (`higher resolution`; see [`SizeRequest::from_text`]);
 //! - `strength`: a number from [`STRENGTH_MIN`] to [`STRENGTH_MAX`] (the queue refuses an
 //!   inpaint below [`STRENGTH_MIN`], so the model hears it now and can fix it).
 //!
@@ -16,7 +18,8 @@
 //! characters as written, braces included: Chat queues with wildcards off.
 //!
 //! `generate_image` also reads an `aspect` sent as `shape`, the name the tool used before
-//! #450. `edit_image` refuses an `aspect` (or `shape`): an Edit keeps the picture's shape,
+//! #450, and an `aspect` that is a pixel size (`1920x1080`) as the `size`, so the pixels
+//! aren't lost to their ratio. `edit_image` refuses an `aspect` (or `shape`): an Edit keeps the picture's shape,
 //! so the model hears to make a new picture at the new shape instead
 //! ([`edit_keeps_its_shape`]).
 //!
@@ -24,6 +27,7 @@
 
 use super::aspect::{Aspect, ASPECTS};
 use super::schema::{Tool, COUNT_MAX, STRENGTH_DEFAULT, STRENGTH_MAX, STRENGTH_MIN};
+use super::size::SizeRequest;
 use super::{Stop, ToolResult};
 use crate::chat::agent::conversation::ToolCall;
 use crate::chat::agent::handles::{HandleTable, PictureRef, PictureTool};
@@ -45,8 +49,10 @@ pub(crate) enum ToolArgs {
     Generate {
         /// What to make.
         prompt: String,
-        /// The aspect ratio; `None` keeps the Blueprint's own size.
+        /// The aspect ratio; `None` keeps the Blueprint's own shape.
         aspect: Option<Aspect>,
+        /// The size; `None` keeps the Blueprint's own size (at `aspect`, when given).
+        size: Option<SizeRequest>,
         /// How many pictures, 1 to [`COUNT_MAX`]; 1 when the call gave none.
         count: u32,
     },
@@ -93,14 +99,23 @@ pub(crate) fn check(call: &ToolCall) -> Result<ToolArgs, String> {
     let tool = Tool::parse(&call.name).ok_or_else(|| unknown_tool(&call.name))?;
     let args = Reader { tool, call };
     Ok(match tool {
-        Tool::GenerateImage => ToolArgs::Generate {
-            prompt: args.text("prompt")?,
-            aspect: match args.optional("aspect", parse_aspect)? {
-                Some(aspect) => Some(aspect),
-                None => args.unlisted("shape").map(parse_aspect).transpose()?,
-            },
-            count: args.optional("count", parse_count)?.unwrap_or(1),
-        },
+        Tool::GenerateImage => {
+            let mut size = args.optional("size", parse_size)?;
+            let aspect = match args.value("aspect").or_else(|| args.unlisted("shape")) {
+                Some(text) if size.is_none() && is_pixel_size(text) => {
+                    size = Some(parse_size(text)?);
+                    None
+                }
+                Some(text) => Some(parse_aspect(text)?),
+                None => None,
+            };
+            ToolArgs::Generate {
+                prompt: args.text("prompt")?,
+                aspect,
+                size,
+                count: args.optional("count", parse_count)?.unwrap_or(1),
+            }
+        }
         Tool::EditImage => {
             if let Some(aspect) = args.unlisted("aspect").or_else(|| args.unlisted("shape")) {
                 return Err(edit_keeps_its_shape(aspect));
@@ -254,6 +269,19 @@ pub(crate) fn parse_aspect(value: &str) -> Result<Aspect, String> {
     })
 }
 
+/// `value` as a picture size ([`SizeRequest::from_text`]).
+///
+/// # Errors
+/// A message for the model, with examples, when it is none of them.
+pub(crate) fn parse_size(value: &str) -> Result<SizeRequest, String> {
+    SizeRequest::from_text(value)
+}
+
+/// True when `value` is an exact pixel size such as 1920x1080, not a ratio such as 16x9.
+fn is_pixel_size(value: &str) -> bool {
+    matches!(SizeRequest::from_text(value), Ok(SizeRequest::Exact { .. }))
+}
+
 /// `value` as an inpaint strength: a number from [`STRENGTH_MIN`] to [`STRENGTH_MAX`].
 ///
 /// # Errors
@@ -342,6 +370,7 @@ mod tests {
             ToolArgs::Generate {
                 prompt: "a fox in the snow".into(),
                 aspect: None,
+                size: None,
                 count: 2,
             }
         );
@@ -458,6 +487,68 @@ mod tests {
             .unwrap()
             .aspect(),
             Some(ULTRA_WIDE)
+        );
+    }
+
+    #[test]
+    fn size_takes_every_form_and_a_pixel_aspect_becomes_the_size() {
+        use crate::chat::tools::aspect::{SQUARE, WIDE};
+        let read = |args: &[(&str, &str)]| match check(&call("generate_image", args)).unwrap() {
+            ToolArgs::Generate { aspect, size, .. } => (aspect, size),
+            other => panic!("{other:?}"),
+        };
+        let exact = |width, height| Some(SizeRequest::Exact { width, height });
+        assert_eq!(
+            read(&[("prompt", "a man on a balcony"), ("size", "1920x1080")]),
+            (None, exact(1920, 1080))
+        );
+        assert_eq!(
+            read(&[("prompt", "a fox"), ("size", "4K"), ("aspect", "9:16")]),
+            (
+                Some(crate::chat::tools::aspect::TALL),
+                Some(SizeRequest::Named {
+                    short_side: 2160,
+                    name: "4K"
+                })
+            )
+        );
+        assert_eq!(
+            read(&[("prompt", "a fox"), ("size", "2048 px wide")]),
+            (None, Some(SizeRequest::LongSide(2048)))
+        );
+        assert_eq!(
+            read(&[("prompt", "a fox"), ("size", "higher resolution")]),
+            (None, Some(SizeRequest::Largest))
+        );
+        // Both, as the model sent them: the size wins later, when the shapes disagree.
+        assert_eq!(
+            read(&[
+                ("prompt", "a fox"),
+                ("size", "1920x1080"),
+                ("aspect", "1:1")
+            ]),
+            (Some(SQUARE), exact(1920, 1080))
+        );
+        // Pixels sent as the aspect are the size, not just 16:9.
+        assert_eq!(
+            read(&[("prompt", "a fox"), ("aspect", "1920x1080")]),
+            (None, exact(1920, 1080))
+        );
+        // A ratio stays a ratio.
+        assert_eq!(
+            read(&[("prompt", "a fox"), ("aspect", "16x9")]),
+            (Some(WIDE), None)
+        );
+        // A blank size is no size; a bad one is the model's to fix.
+        assert_eq!(read(&[("prompt", "a fox"), ("size", " ")]), (None, None));
+        let err = check(&call(
+            "generate_image",
+            &[("prompt", "a fox"), ("size", "enormous")],
+        ))
+        .unwrap_err();
+        assert!(
+            err.starts_with("size must be pixels such as 1920x1080"),
+            "{err}"
         );
     }
 

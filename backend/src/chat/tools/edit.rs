@@ -84,6 +84,7 @@ pub(crate) fn plan(
         blueprint_id,
         values: values.into(),
         count: 1,
+        size: None,
         keep_untouched: Some(KeepUntouchedParams {
             on: ctx.settings.keep_untouched,
             ..KeepUntouchedParams::default()

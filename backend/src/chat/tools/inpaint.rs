@@ -60,6 +60,7 @@ impl InpaintAfterMask {
             values: values.into(),
             count: 1,
             keep_untouched: None,
+            size: None,
         })
     }
 }

@@ -14,8 +14,9 @@
 //! - context: the thread's Blueprint, the installed Blueprints (at most
 //!   [`BLUEPRINT_LIST_MAX`], the thread's first, then the ones that can Edit), whether "keep
 //!   untouched areas" is on, and the picture handles with the tools that accept each one;
-//! - the rules, including the ones the raw-mode gate test showed were needed, and the
-//!   aspect ratios `generate_image` makes (#450);
+//! - the rules, including the ones the raw-mode gate test showed were needed, the aspect
+//!   ratios `generate_image` makes (#450), the sizes it takes and the way to a bigger
+//!   picture (#463), and that the agent never installs anything itself;
 //! - prompt-writing guidance for the model families in use only: Prompt Enhance's
 //!   per-family hints ([`crate::prompt_tools::family_guidance`]).
 //!
@@ -737,13 +738,16 @@ one call per reply, and a second edit could not see the first one's result."
         );
     }
     rules.extend(shape_rules(tools));
+    rules.extend(size_rules(tools));
     rules.extend(
         [
             "If you write a line before a tool call, describe only what this call does. Don't \
 promise later steps.",
             "Never claim a result you didn't get.",
-            "A tool result gives the size of the pictures it made. Describe a picture's shape \
-only from that size, never from what you asked for.",
+            "A tool result gives the size of the pictures it made. Describe a picture's size and \
+shape only from that size, never from what you asked for.",
+            "You can't install, download or remove anything, or change settings. When something \
+is missing, say what the user can install, and never offer to do it yourself.",
             "Never mention img_N names to the user. Say what the picture shows instead.",
             "If a tool says a picture was blocked by a safety check, tell the user plainly and \
 stop. Never reword a prompt after a safety block.",
@@ -787,6 +791,37 @@ When they ask for none, leave aspect out.",
                 " To give an existing picture a new shape, call generate_image with a prompt \
 that describes the picture and the new aspect, and tell the user in one plain sentence that it is \
 a new picture in that shape.",
+            );
+        }
+        rules.push(rule);
+    }
+    rules
+}
+
+/// The rules about picture sizes (#463), naming only tools the model has (`tools`):
+/// `generate_image` makes the Blueprint's usual size unless it is given a `size`, and a
+/// bigger existing picture comes from `upscale`, or a larger new one when no upscaler is
+/// installed.
+fn size_rules(tools: &HashSet<&str>) -> Vec<String> {
+    let has = |name: &str| tools.contains(name);
+    let mut rules = Vec::new();
+    if has("generate_image") {
+        rules.push(
+            "generate_image makes the Blueprint's usual size unless you pass size. When the user \
+asks for a resolution, pass it as size: pixels such as 1920x1080, a named size such as 1080p or \
+4K, a long side such as 2048, or largest for higher resolution, larger or max. When they ask for \
+none, leave size out. A size bigger than the Blueprint makes is made at its largest."
+                .to_string(),
+        );
+    }
+    if has("upscale") {
+        let mut rule = "To make an existing picture bigger or higher resolution, use upscale. If \
+no upscaler is installed, the chat shows the user an Install button for one."
+            .to_string();
+        if has("generate_image") {
+            rule.push_str(
+                " Offer too to make the picture again at a larger size with generate_image and \
+size, and say that makes a new picture.",
             );
         }
         rules.push(rule);
@@ -1269,7 +1304,8 @@ Don't promise later steps.",
             "- edit_image, inpaint and upscale keep a picture's shape. To give an existing \
 picture a new shape, call generate_image with a prompt that describes the picture and the new \
 aspect, and tell the user in one plain sentence that it is a new picture in that shape.",
-            "Describe a picture's shape only from that size, never from what you asked for.",
+            "Describe a picture's size and shape only from that size, never from what you asked \
+for.",
         ] {
             assert!(system.contains(rule), "missing rule: {rule}\n{system}");
         }
@@ -1284,6 +1320,38 @@ aspect, and tell the user in one plain sentence that it is a new picture in that
             ["edit_image and upscale keep a picture's shape."]
         );
         assert!(shape_rules(&HashSet::new()).is_empty());
+    }
+
+    #[test]
+    fn the_system_text_says_the_agent_can_set_the_size_and_never_installs_anything() {
+        let handles = HandleTable::new();
+        let pictures = HashMap::new();
+        let system = build_conversation(input(Vec::new(), &[], &handles, &pictures)).system;
+        for rule in [
+            "- generate_image makes the Blueprint's usual size unless you pass size. When the \
+user asks for a resolution, pass it as size: pixels such as 1920x1080, a named size such as 1080p \
+or 4K, a long side such as 2048, or largest for higher resolution, larger or max. When they ask \
+for none, leave size out.",
+            "- To make an existing picture bigger or higher resolution, use upscale. If no \
+upscaler is installed, the chat shows the user an Install button for one. Offer too to make the \
+picture again at a larger size with generate_image and size, and say that makes a new picture.",
+            "- You can't install, download or remove anything, or change settings. When \
+something is missing, say what the user can install, and never offer to do it yourself.",
+        ] {
+            assert!(system.contains(rule), "missing rule: {rule}\n{system}");
+        }
+        assert!(!system.contains("cannot specify the exact output resolution"));
+
+        // Only the tools the model has are named.
+        assert_eq!(
+            size_rules(&HashSet::from(["upscale"])),
+            [
+                "To make an existing picture bigger or higher resolution, use upscale. If no \
+upscaler is installed, the chat shows the user an Install button for one."
+            ]
+        );
+        assert_eq!(size_rules(&HashSet::from(["generate_image"])).len(), 1);
+        assert!(size_rules(&HashSet::new()).is_empty());
     }
 
     #[test]

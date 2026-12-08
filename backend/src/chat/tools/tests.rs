@@ -241,8 +241,95 @@ fn generate_image_queues_one_batch_on_the_threads_blueprint_with_seed_zero() {
             values: values(json!({ "prompt": "a fox in the snow", "seed": 0 })),
             count: 1,
             keep_untouched: None,
+            size: None,
         }
     );
+}
+
+#[test]
+fn generate_image_makes_the_size_asked_for_and_keeps_what_it_chose() {
+    use super::size::{SizeChoice, SizeRequest};
+    let host = FakeHost::default();
+    let thread = Thread::on(Some("z-image-turbo"));
+    let plan = |args: &[(&str, &str)]| {
+        let mut all = vec![("prompt", "a man on a balcony")];
+        all.extend_from_slice(args);
+        generate_spec(&thread.plan(&host, "generate_image", &all).unwrap()).clone()
+    };
+    for (args, width, height) in [
+        (vec![("size", "1920x1080")], 1920, 1088),
+        (vec![("size", "2048x1152")], 2048, 1152),
+        (vec![("size", "1080p")], 1920, 1088),
+        (vec![("size", "4K")], 3840, 2160),
+        (vec![("size", "720p"), ("aspect", "1:1")], 720, 720),
+        (vec![("size", "2048")], 2048, 2048),
+        (vec![("size", "2048"), ("aspect", "9:16")], 1152, 2048),
+        (vec![("size", "higher resolution")], 4096, 4096),
+        (vec![("size", "max"), ("aspect", "16:9")], 5456, 3072),
+        (vec![("aspect", "1920x1080")], 1920, 1088),
+    ] {
+        let spec = plan(&args);
+        assert_eq!(spec.values.0["width"], width, "{args:?}");
+        assert_eq!(spec.values.0["height"], height, "{args:?}");
+        let choice = *spec.size.expect("the choice rides along");
+        assert_eq!((choice.width, choice.height), (width, height), "{args:?}");
+    }
+    // A size and an aspect that disagree: the size wins, and the result will say so.
+    let spec = plan(&[("size", "1920x1080"), ("aspect", "1:1")]);
+    assert_eq!(
+        spec.size.as_deref(),
+        Some(&SizeChoice {
+            asked: SizeRequest::Exact {
+                width: 1920,
+                height: 1080
+            },
+            width: 1920,
+            height: 1088,
+            aspect: None,
+            capped: false,
+            overrode: Some(super::aspect::SQUARE),
+        })
+    );
+    // Above the maximum: the largest size at that shape.
+    let spec = plan(&[("size", "8000x6000")]);
+    assert!(spec.size.as_ref().unwrap().capped);
+    assert_eq!(
+        (
+            spec.values.0["width"].clone(),
+            spec.values.0["height"].clone()
+        ),
+        (json!(4720), json!(3536))
+    );
+    // Without a size, nothing rides along.
+    assert_eq!(plan(&[("aspect", "16:9")]).size, None);
+}
+
+#[test]
+fn generate_image_sizes_keep_the_blueprints_limits() {
+    let host = FakeHost {
+        size: BlueprintSize {
+            width: 1024,
+            height: 1024,
+            limits: SizeLimits {
+                max_width: Some(2048),
+                max_height: Some(2048),
+                ..SizeLimits::default()
+            },
+        },
+        ..FakeHost::default()
+    };
+    let thread = Thread::on(Some("z-image-turbo"));
+    let step = thread
+        .plan(
+            &host,
+            "generate_image",
+            &[("prompt", "a man on a balcony"), ("size", "4K")],
+        )
+        .unwrap();
+    let spec = generate_spec(&step);
+    assert_eq!(spec.values.0["width"], 2048);
+    assert_eq!(spec.values.0["height"], 1152);
+    assert!(spec.size.as_ref().unwrap().capped);
 }
 
 #[test]
@@ -773,25 +860,50 @@ fn upscale_queues_the_chosen_upscaler_and_refine() {
     }
 }
 
+/// The upscaler a step says to install.
+fn needs_upscaler(step: ToolStep) -> NeedsUpscaler {
+    match step {
+        ToolStep::Result(ToolResult::NeedsUpscaler(needs)) => needs,
+        other => panic!("{other:?}"),
+    }
+}
+
 #[test]
-fn a_missing_upscaler_gives_the_plain_message() {
+fn a_missing_upscaler_asks_for_an_install_and_queues_nothing() {
     let none = FakeHost {
         upscalers: vec![upscaler(DEFAULT_UPSCALE_ID, UpscaleKind::Sr, false)],
         ..FakeHost::default()
     };
     let thread = Thread::on(Some("z-image-turbo"));
-    let msg = message(
+    let needs = needs_upscaler(
         thread
             .plan(&none, "upscale", &[("image", "img_2")])
             .unwrap(),
     );
+    assert_eq!(needs.model_id, DEFAULT_UPSCALE_ID);
+    assert!(!needs.refine);
+    let msg = needs.message();
     assert!(msg.starts_with("No upscaler is installed."), "{msg}");
+    assert!(msg.contains("You can't install it yourself"), "{msg}");
+    assert!(msg.contains("generate_image"), "{msg}");
+    // Queueing it passes the result on, and queues nothing.
+    let step = thread
+        .plan(&none, "upscale", &[("image", "img_2")])
+        .unwrap();
+    assert!(matches!(
+        queue(step, &none),
+        Queued::Result(ToolResult::NeedsUpscaler(_))
+    ));
+    assert!(none.queued.borrow().is_empty());
 
     let only_seedvr2 = FakeHost {
-        upscalers: vec![upscaler("seedvr2-3b", UpscaleKind::Seedvr2, true)],
+        upscalers: vec![
+            upscaler("seedvr2-3b", UpscaleKind::Seedvr2, true),
+            upscaler(DEFAULT_UPSCALE_ID, UpscaleKind::Sr, false),
+        ],
         ..FakeHost::default()
     };
-    let msg = message(
+    let needs = needs_upscaler(
         thread
             .plan(
                 &only_seedvr2,
@@ -800,7 +912,15 @@ fn a_missing_upscaler_gives_the_plain_message() {
             )
             .unwrap(),
     );
-    assert!(msg.starts_with("Refining needs a plain upscaler"), "{msg}");
+    assert_eq!(needs.model_id, DEFAULT_UPSCALE_ID);
+    assert!(needs.refine);
+    assert!(
+        needs
+            .message()
+            .starts_with("Refining needs a plain upscaler"),
+        "{}",
+        needs.message()
+    );
 }
 
 #[test]

@@ -1,0 +1,808 @@
+//! The picture sizes `generate_image` takes (#463): what people say for a resolution, and
+//! the width × height it becomes on a Blueprint.
+//!
+//! # What people say
+//!
+//! [`SizeRequest::from_text`] reads:
+//! - an exact size: `1920x1080`, `2048×1152`, `1920 by 1080`, `1920x1080px`;
+//! - a named size: `720p` (and `HD`), `1080p` (`Full HD`), `1440p` (`2K`, `QHD`), `4K`
+//!   (`2160p`, `UHD`) and `8K`, each the short side of a 16:9 picture;
+//! - a long side: `2048`, `2048 px`, `2048 px wide`;
+//! - a word for "as big as it goes" ([`LARGEST_WORDS`]: higher resolution, larger, max, …).
+//!
+//! # Size to width × height
+//!
+//! [`choose_size`] works out the shape first:
+//! - an exact size is its own shape. Given with an `aspect` it doesn't have, the size wins
+//!   and the tool result says so ([`SizeChoice::overrode`]);
+//! - a named size has the call's `aspect`, else its own 16:9, and keeps its short side;
+//! - a long side, or the largest size, has the call's `aspect`, else the shape of the
+//!   Blueprint's default size.
+//!
+//! Then it keeps the limits Image mode's size controls keep for the Blueprint: its size
+//! slider's range, which keeps side² pixels for a side from [`SIDE_LENGTH_MIN`] to
+//! [`SIDE_LENGTH_MAX`] (`frontend/lib/image-size.ts`), and the width and height controls'
+//! own minimum and maximum ([`SizeLimits`]). A size above them shrinks, keeping its shape,
+//! to the largest that fits ([`SizeChoice::capped`]); one below them grows to the smallest.
+//! Then it goes on Image mode's [`SIZE_STEP`] (16 px) grid, rounding down when the size was
+//! shrunk to the maximum, so rounding never takes it past the limits. An exact or a named
+//! size rounds each side as near its pixels as the grid allows; a long side or the largest
+//! size rounds the height and takes the width for it, as Image mode does, so it keeps its
+//! ratio.
+//!
+//! On a 1024 × 1024 Blueprint: `1920x1080` is 1920 × 1088 (1080 is not on the grid),
+//! `4K` 3840 × 2160, `720p` at 1:1 is 720 × 720, `2048` 2048 × 2048, and the largest 16:9
+//! size 5456 × 3072.
+
+use super::aspect::{Aspect, SizeLimits, SIZE_STEP, WIDE};
+use super::host::BlueprintSize;
+use std::fmt;
+
+/// The smallest side Image mode's size slider takes (`SIDE_LENGTH_MIN`): a size keeps at
+/// least this side² pixels.
+pub(crate) const SIDE_LENGTH_MIN: u32 = 256;
+
+/// The largest side Image mode's size slider takes (`SIDE_LENGTH_MAX`): a size keeps at most
+/// this side² pixels. It is the largest size Chat makes on any Blueprint whose width and
+/// height controls allow it.
+pub(crate) const SIDE_LENGTH_MAX: u32 = 4096;
+
+/// The smallest number an exact size's sides may have: two smaller numbers are a ratio
+/// (16x9), which belongs in `aspect`.
+const PIXELS_MIN: u32 = 64;
+
+/// The words for "as big as the Blueprint makes it", matched whole after the trailing
+/// `resolution`, `res` or `size` is dropped.
+pub(crate) const LARGEST_WORDS: &[&str] = &[
+    "largest",
+    "larger",
+    "large",
+    "biggest",
+    "bigger",
+    "big",
+    "max",
+    "maximum",
+    "highest",
+    "higher",
+    "high",
+    "hi",
+    "full",
+    "native max",
+    "as large as possible",
+    "as big as possible",
+    "as high as possible",
+];
+
+/// The named sizes: the words for each, its short side (the height of a 16:9 picture), and
+/// the name the tool result uses.
+const NAMED: &[(&[&str], u32, &str)] = &[
+    (&["720p", "hd"], 720, "720p"),
+    (&["1080p", "full hd", "fhd"], 1080, "1080p"),
+    (&["1440p", "2k", "qhd"], 1440, "1440p"),
+    (&["2160p", "4k", "uhd", "4k uhd"], 2160, "4K"),
+    (&["4320p", "8k"], 4320, "8K"),
+];
+
+/// The words a long side may end with (`2048 px wide`).
+const LONG_SIDE_WORDS: &[&str] = &[
+    "",
+    "wide",
+    "tall",
+    "high",
+    "long",
+    "across",
+    "on the long side",
+    "long side",
+    "max",
+];
+
+/// A size `generate_image` was asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SizeRequest {
+    /// Exactly `width` × `height` pixels.
+    Exact {
+        /// The width.
+        width: u32,
+        /// The height.
+        height: u32,
+    },
+    /// A named size such as 1080p: its short side, and its name ([`NAMED`]).
+    Named {
+        /// The short side, in pixels.
+        short_side: u32,
+        /// The name, such as `1080p` or `4K`.
+        name: &'static str,
+    },
+    /// The longest side, in pixels.
+    LongSide(u32),
+    /// The largest size the Blueprint makes.
+    Largest,
+}
+
+impl SizeRequest {
+    /// The size `text` asks for (see the module docs). Case, spaces, `-` and `_` don't
+    /// matter, and a trailing `px` or `pixels` is dropped.
+    ///
+    /// # Errors
+    /// A message for the model when it is none of them, or when it is a ratio such as 16x9.
+    pub(crate) fn from_text(text: &str) -> Result<Self, String> {
+        let words = normalize(text);
+        let bad = || {
+            format!(
+                "size must be pixels such as 1920x1080, a named size such as 1080p or 4K, a \
+                 long side such as 2048, or largest, not \"{}\".",
+                text.trim()
+            )
+        };
+        if words.is_empty() {
+            return Err(bad());
+        }
+        let plain = strip_suffix_words(&words, &["px", "pixels", "pixel"]);
+        if let Some((width, height)) = parse_pair(&plain) {
+            if width < PIXELS_MIN && height < PIXELS_MIN {
+                return Err(format!(
+                    "size takes pixels, such as 1920x1080. {} looks like a ratio: pass it as \
+                     aspect instead.",
+                    text.trim()
+                ));
+            }
+            if width == 0 || height == 0 {
+                return Err(bad());
+            }
+            return Ok(Self::Exact { width, height });
+        }
+        let named = strip_suffix_words(&plain, &["resolution", "res"]);
+        if let Some((_, short_side, name)) = NAMED
+            .iter()
+            .find(|(words, ..)| words.contains(&named.as_str()))
+        {
+            return Ok(Self::Named {
+                short_side: *short_side,
+                name,
+            });
+        }
+        let relative = strip_suffix_words(&words, &["resolution", "res", "size", "quality"]);
+        if LARGEST_WORDS.contains(&relative.as_str()) {
+            return Ok(Self::Largest);
+        }
+        if let Some(side) = long_side(&words) {
+            if side < PIXELS_MIN {
+                return Err(bad());
+            }
+            return Ok(Self::LongSide(side));
+        }
+        Err(bad())
+    }
+}
+
+impl fmt::Display for SizeRequest {
+    /// As the tool result names it: `1920x1080`, `1080p`, `2048 px on the long side`, `the
+    /// largest size`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Exact { width, height } => write!(f, "{width}x{height}"),
+            Self::Named { name, .. } => write!(f, "{name}"),
+            Self::LongSide(side) => write!(f, "{side} px on the long side"),
+            Self::Largest => write!(f, "the largest size"),
+        }
+    }
+}
+
+/// `text` in lower case, with `-`, `_` and runs of spaces read as one space, and `×` as `x`.
+fn normalize(text: &str) -> String {
+    text.to_lowercase()
+        .replace(['-', '_'], " ")
+        .replace('×', "x")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `words` without any of `suffixes` at its end (glued on, as in `1080px`, or as a word).
+fn strip_suffix_words(words: &str, suffixes: &[&str]) -> String {
+    let mut out = words.trim().to_string();
+    loop {
+        let before = out.clone();
+        for suffix in suffixes {
+            if let Some(rest) = out.strip_suffix(suffix) {
+                // Only a whole word, or one glued to a number (`1080px`).
+                if rest.is_empty()
+                    || rest.ends_with(' ')
+                    || rest.ends_with(|c: char| c.is_ascii_digit())
+                {
+                    out = rest.trim_end().to_string();
+                }
+            }
+        }
+        if out == before {
+            return out;
+        }
+    }
+}
+
+/// `text` as two whole numbers either side of `x`, `*`, `,` or ` by ` (`px` and `pixels`
+/// are ignored).
+fn parse_pair(text: &str) -> Option<(u32, u32)> {
+    let text = text
+        .replace(" by ", "x")
+        .replace("pixels", "")
+        .replace("pixel", "")
+        .replace("px", "");
+    let (w, h) = text.split_once(['x', '*', ','])?;
+    Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
+}
+
+/// `words` as a long side: a whole number, maybe with `px`, then nothing or one of
+/// [`LONG_SIDE_WORDS`].
+fn long_side(words: &str) -> Option<u32> {
+    let digits: String = words.chars().take_while(char::is_ascii_digit).collect();
+    if digits.is_empty() {
+        return None;
+    }
+    let rest = words[digits.len()..].trim();
+    let rest = rest
+        .strip_prefix("pixels")
+        .or_else(|| rest.strip_prefix("pixel"))
+        .or_else(|| rest.strip_prefix("px"))
+        .unwrap_or(rest)
+        .trim();
+    LONG_SIDE_WORDS
+        .contains(&rest)
+        .then(|| digits.parse().ok())
+        .flatten()
+}
+
+/// The size [`choose_size`] picked, and what the tool result says about it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SizeChoice {
+    /// What the call asked for.
+    pub(crate) asked: SizeRequest,
+    /// The width the job gets.
+    pub(crate) width: u32,
+    /// The height the job gets.
+    pub(crate) height: u32,
+    /// The aspect ratio the finished picture is checked against: the call's, when the size
+    /// has it and didn't win over it ([`Self::overrode`]).
+    pub(crate) aspect: Option<Aspect>,
+    /// The size was more than the Blueprint makes, so it is the largest that fits.
+    pub(crate) capped: bool,
+    /// The call's aspect ratio, when an exact size of another shape won over it.
+    pub(crate) overrode: Option<Aspect>,
+}
+
+impl SizeChoice {
+    /// What the tool result tells the model about the size, given the finished picture's
+    /// real `size` (`None` when it is unknown: the planned size stands in). `None` when there
+    /// is nothing to say: the picture has the size asked for.
+    pub(crate) fn note(&self, size: Option<(u32, u32)>) -> Option<String> {
+        let (width, height) = size.unwrap_or((self.width, self.height));
+        let made = format!("{width}x{height}");
+        let asked = self.asked;
+        let mut notes = Vec::new();
+        if let Some(aspect) = self.overrode {
+            notes.push(format!(
+                "The size {asked} is not {aspect}, so the size won over the aspect. Tell the \
+                 user the picture is {made}, not {aspect}."
+            ));
+        }
+        if self.capped {
+            notes.push(format!(
+                "It was asked for {asked}, which is more than this Blueprint makes, so it is \
+                 {made}, the largest it makes at that shape. Tell the user in one sentence \
+                 that it is {made}, and that an upscale can make it bigger."
+            ));
+        } else if asked == SizeRequest::Largest {
+            notes.push(format!(
+                "{made} is the largest size this Blueprint makes. An upscale can make it \
+                 bigger."
+            ));
+        } else {
+            // A named size keeps its short side (1080p is 1080 high at 16:9); an exact size
+            // keeps both. The 16 px grid can move them (1080 is 1088).
+            let off = match asked {
+                SizeRequest::Exact {
+                    width: w,
+                    height: h,
+                } => (w, h) != (width, height),
+                SizeRequest::Named { short_side, .. } => width.min(height) != short_side,
+                SizeRequest::LongSide(_) | SizeRequest::Largest => false,
+            };
+            if off {
+                notes.push(format!(
+                    "It was asked for {asked}; the nearest size this Blueprint makes is \
+                     {made}. Tell the user its real size plainly."
+                ));
+            }
+        }
+        (!notes.is_empty()).then(|| notes.join(" "))
+    }
+}
+
+/// The width and height for `asked`, with the call's `aspect`, on a Blueprint whose default
+/// is `size` (see the module docs).
+pub(crate) fn choose_size(
+    asked: SizeRequest,
+    aspect: Option<Aspect>,
+    size: BlueprintSize,
+) -> SizeChoice {
+    let default_shape = (f64::from(size.width.max(1)), f64::from(size.height.max(1)));
+    let shape_of =
+        |aspect: Option<Aspect>| aspect.map_or(default_shape, |a| (f64::from(a.w), f64::from(a.h)));
+    let mut overrode = None;
+    // The size wanted, before the limits.
+    let target = match asked {
+        SizeRequest::Exact { width, height } => {
+            overrode = aspect.filter(|a| !a.matches(width, height));
+            Some((f64::from(width), f64::from(height)))
+        }
+        SizeRequest::Named { short_side, .. } => {
+            let (rw, rh) = shape_of(Some(aspect.unwrap_or(WIDE)));
+            let s = f64::from(short_side);
+            Some(if rw >= rh {
+                (s * rw / rh, s)
+            } else {
+                (s, s * rh / rw)
+            })
+        }
+        SizeRequest::LongSide(side) => {
+            let (rw, rh) = shape_of(aspect);
+            let l = f64::from(side);
+            Some(if rw >= rh {
+                (l, l * rh / rw)
+            } else {
+                (l * rw / rh, l)
+            })
+        }
+        SizeRequest::Largest => None,
+    };
+    let limits = size.limits;
+    let (tw, th) = target.unwrap_or_else(|| shape_of(aspect));
+    let most = largest_scale(tw, th, limits);
+    let least = smallest_scale(tw, th, limits);
+    let (scale, capped) = match target {
+        None => (most, false),
+        Some(_) if most < 1.0 => (most, true),
+        Some(_) if least > 1.0 => (least, false),
+        Some(_) => (1.0, false),
+    };
+    let down = capped || target.is_none();
+    // An exact or a named size names its pixels; a long side or the largest size names a
+    // shape.
+    let keep_shape = matches!(asked, SizeRequest::LongSide(_) | SizeRequest::Largest);
+    let (width, height) = fit(tw * scale, th * scale, down, keep_shape, limits);
+    SizeChoice {
+        asked,
+        width,
+        height,
+        // Rounding to the grid can leave a size such as 1920 x 1088 a little off its ratio:
+        // then the size itself is what the result reports.
+        aspect: aspect.filter(|a| overrode.is_none() && a.matches(width, height)),
+        capped,
+        overrode,
+    }
+}
+
+/// The most a `w` × `h` size may be scaled by and stay within Image mode's largest area and
+/// `limits`' maximum width and height.
+fn largest_scale(w: f64, h: f64, limits: SizeLimits) -> f64 {
+    let area_max = f64::from(SIDE_LENGTH_MAX) * f64::from(SIDE_LENGTH_MAX);
+    let mut most = (area_max / (w * h)).sqrt();
+    if let Some(max) = limits.max_width {
+        most = most.min(f64::from(max) / w);
+    }
+    if let Some(max) = limits.max_height {
+        most = most.min(f64::from(max) / h);
+    }
+    most
+}
+
+/// The least a `w` × `h` size must be scaled by to reach Image mode's smallest area and
+/// `limits`' minimum width and height.
+fn smallest_scale(w: f64, h: f64, limits: SizeLimits) -> f64 {
+    let area_min = f64::from(SIDE_LENGTH_MIN) * f64::from(SIDE_LENGTH_MIN);
+    let mut least = (area_min / (w * h)).sqrt();
+    if let Some(min) = limits.min_width {
+        least = least.max(f64::from(min) / w);
+    }
+    if let Some(min) = limits.min_height {
+        least = least.max(f64::from(min) / h);
+    }
+    least
+}
+
+/// `w` × `h` on the [`SIZE_STEP`] grid, inside `limits` and Image mode's largest area.
+///
+/// The height is rounded to the nearest step, or down when `down` (a size at its maximum).
+/// With `keep_shape` the width is then the one for that height at `w`:`h`, rounded as Image
+/// mode's `sizeFromAspectAndSide` does, so it stays within half a step of the ratio;
+/// without, it is rounded the same way as the height, as near the pixels asked for as the
+/// grid allows. A size that still doesn't fit moves inside a step at a time.
+fn fit(w: f64, h: f64, down: bool, keep_shape: bool, limits: SizeLimits) -> (u32, u32) {
+    let step = f64::from(SIZE_STEP);
+    let snap = |side: f64, down: bool| {
+        let steps = if down {
+            // A hair over, so a side that is a whole number of steps stays one.
+            (side / step + 1e-9).floor()
+        } else {
+            (side / step).round()
+        };
+        (steps.max(1.0) * step) as u32
+    };
+    let inside = |side: u32, min: Option<u32>, max: Option<u32>| {
+        let mut side = side;
+        while max.is_some_and(|max| side > max) && side > SIZE_STEP {
+            side -= SIZE_STEP;
+        }
+        while min.is_some_and(|min| side < min) && max.is_none_or(|max| side + SIZE_STEP <= max) {
+            side += SIZE_STEP;
+        }
+        side
+    };
+    let area_max = u64::from(SIDE_LENGTH_MAX) * u64::from(SIDE_LENGTH_MAX);
+    let too_big = |(width, height): (u32, u32)| {
+        u64::from(width) * u64::from(height) > area_max
+            || limits.max_width.is_some_and(|max| width > max)
+            || limits.max_height.is_some_and(|max| height > max)
+    };
+    let mut height = snap(h, down);
+    let mut width = snap(w, down);
+    loop {
+        if keep_shape {
+            width = snap(f64::from(height) * w / h, false);
+        }
+        let size = (
+            inside(width, limits.min_width, limits.max_width),
+            inside(height, limits.min_height, limits.max_height),
+        );
+        if !too_big(size) || size.0.max(size.1) <= SIZE_STEP {
+            return size;
+        }
+        // Rounding to the nearest step tipped it just past a limit: a step smaller.
+        if keep_shape || size.1 >= size.0 {
+            height = size.1.saturating_sub(SIZE_STEP).max(SIZE_STEP);
+            width = size.0;
+        } else {
+            width = size.0.saturating_sub(SIZE_STEP).max(SIZE_STEP);
+            height = size.1;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::tools::aspect::{LANDSCAPE, PORTRAIT, SQUARE, TALL, ULTRA_WIDE};
+    use crate::recipe::{arch_defaults, RecipeArch};
+
+    fn open(width: u32, height: u32) -> BlueprintSize {
+        BlueprintSize {
+            width,
+            height,
+            limits: SizeLimits::default(),
+        }
+    }
+
+    fn exact(width: u32, height: u32) -> SizeRequest {
+        SizeRequest::Exact { width, height }
+    }
+
+    fn named(short_side: u32, name: &'static str) -> SizeRequest {
+        SizeRequest::Named { short_side, name }
+    }
+
+    #[test]
+    fn exact_sizes_read_in_every_spelling() {
+        for text in [
+            "1920x1080",
+            "1920X1080",
+            "1920×1080",
+            "1920 x 1080",
+            " 1920 × 1080 ",
+            "1920 by 1080",
+            "1920*1080",
+            "1920x1080px",
+            "1920px x 1080px",
+            "1920 x 1080 pixels",
+            "1920,1080",
+        ] {
+            assert_eq!(
+                SizeRequest::from_text(text),
+                Ok(exact(1920, 1080)),
+                "{text}"
+            );
+        }
+        assert_eq!(SizeRequest::from_text("2048×1152"), Ok(exact(2048, 1152)));
+        assert_eq!(SizeRequest::from_text("512x768"), Ok(exact(512, 768)));
+    }
+
+    #[test]
+    fn named_sizes_read_with_their_short_side() {
+        for (text, want) in [
+            ("720p", named(720, "720p")),
+            ("HD", named(720, "720p")),
+            ("1080p", named(1080, "1080p")),
+            ("1080P", named(1080, "1080p")),
+            ("Full HD", named(1080, "1080p")),
+            ("full-hd", named(1080, "1080p")),
+            ("1440p", named(1440, "1440p")),
+            ("2K", named(1440, "1440p")),
+            ("4K", named(2160, "4K")),
+            ("4k resolution", named(2160, "4K")),
+            ("2160p", named(2160, "4K")),
+            ("UHD", named(2160, "4K")),
+            ("8K", named(4320, "8K")),
+        ] {
+            assert_eq!(SizeRequest::from_text(text), Ok(want), "{text}");
+        }
+        assert_eq!(named(2160, "4K").to_string(), "4K");
+    }
+
+    #[test]
+    fn a_long_side_reads_as_a_number_with_or_without_px() {
+        for text in [
+            "2048",
+            "2048px",
+            "2048 px",
+            "2048 pixels",
+            "2048 px wide",
+            "2048 wide",
+            "2048px tall",
+            "2048 on the long side",
+        ] {
+            assert_eq!(
+                SizeRequest::from_text(text),
+                Ok(SizeRequest::LongSide(2048)),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn relative_words_mean_the_largest_size() {
+        for text in [
+            "higher resolution",
+            "Higher-Resolution",
+            "high res",
+            "hi-res",
+            "larger",
+            "bigger",
+            "max",
+            "maximum",
+            "max resolution",
+            "largest",
+            "largest size",
+            "highest quality",
+            "full resolution",
+            "as large as possible",
+        ] {
+            assert_eq!(
+                SizeRequest::from_text(text),
+                Ok(SizeRequest::Largest),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn anything_else_is_a_retry_error_and_a_ratio_goes_to_aspect() {
+        for bad in [
+            "", "huge-ish", "a lot", "1920x", "x1080", "0x1080", "wide", "12",
+        ] {
+            let err = SizeRequest::from_text(bad).unwrap_err();
+            assert!(err.starts_with("size must be"), "{bad}: {err}");
+        }
+        let err = SizeRequest::from_text("16x9").unwrap_err();
+        assert!(err.contains("pass it as aspect"), "{err}");
+    }
+
+    #[test]
+    fn an_exact_size_is_kept_on_the_grid() {
+        let choice = choose_size(exact(1920, 1080), None, open(1024, 1024));
+        // 1080 is not a whole number of 16 px steps: the nearest is 1088.
+        assert_eq!((choice.width, choice.height), (1920, 1088));
+        assert!(!choice.capped);
+        assert_eq!(choice.overrode, None);
+        assert_eq!(
+            choice.note(Some((1920, 1088))).unwrap(),
+            "It was asked for 1920x1080; the nearest size this Blueprint makes is 1920x1088. \
+             Tell the user its real size plainly."
+        );
+        // A size on the grid is made as asked, with nothing to say.
+        let choice = choose_size(exact(2048, 1152), None, open(1024, 1024));
+        assert_eq!((choice.width, choice.height), (2048, 1152));
+        assert_eq!(choice.note(Some((2048, 1152))), None);
+    }
+
+    #[test]
+    fn named_sizes_take_the_aspect_or_their_own_16_9() {
+        let square = open(1024, 1024);
+        for (asked, aspect, want) in [
+            (named(720, "720p"), None, (1280, 720)),
+            (named(1080, "1080p"), None, (1920, 1088)),
+            (named(1440, "1440p"), None, (2560, 1440)),
+            (named(2160, "4K"), None, (3840, 2160)),
+            (named(720, "720p"), Some(SQUARE), (720, 720)),
+            (named(2160, "4K"), Some(TALL), (2160, 3840)),
+            (named(1080, "1080p"), Some(PORTRAIT), (1088, 1440)),
+        ] {
+            let choice = choose_size(asked, aspect, square);
+            assert_eq!((choice.width, choice.height), want, "{asked} {aspect:?}");
+            assert_eq!(choice.aspect, aspect);
+            assert!(!choice.capped, "{asked}");
+        }
+        // 1080 is off the grid: the result says the real size, so "1080p" isn't claimed.
+        let choice = choose_size(named(1080, "1080p"), None, square);
+        assert_eq!(
+            choice.note(Some((1920, 1088))).unwrap(),
+            "It was asked for 1080p; the nearest size this Blueprint makes is 1920x1088. \
+             Tell the user its real size plainly."
+        );
+        // A named size on the grid has nothing to say.
+        let choice = choose_size(named(720, "720p"), None, square);
+        assert_eq!(choice.note(Some((1280, 720))), None);
+    }
+
+    #[test]
+    fn a_long_side_takes_the_aspect_or_the_blueprints_shape() {
+        let choice = choose_size(SizeRequest::LongSide(2048), None, open(1024, 1024));
+        assert_eq!((choice.width, choice.height), (2048, 2048));
+        let choice = choose_size(SizeRequest::LongSide(2048), Some(TALL), open(1024, 1024));
+        assert_eq!((choice.width, choice.height), (1152, 2048));
+        // A portrait default stays portrait.
+        let choice = choose_size(SizeRequest::LongSide(2048), None, open(768, 1024));
+        assert_eq!((choice.width, choice.height), (1536, 2048));
+    }
+
+    #[test]
+    fn the_largest_size_fills_image_modes_biggest_area() {
+        let square = open(1024, 1024);
+        let choice = choose_size(SizeRequest::Largest, None, square);
+        assert_eq!((choice.width, choice.height), (4096, 4096));
+        assert!(!choice.capped);
+        assert_eq!(
+            choice.note(None).unwrap(),
+            "4096x4096 is the largest size this Blueprint makes. An upscale can make it bigger."
+        );
+        let choice = choose_size(SizeRequest::Largest, Some(WIDE), square);
+        assert_eq!((choice.width, choice.height), (5456, 3072));
+        assert!(WIDE.matches(choice.width, choice.height));
+        let choice = choose_size(SizeRequest::Largest, Some(ULTRA_WIDE), square);
+        assert!(ULTRA_WIDE.matches(choice.width, choice.height));
+        assert!(
+            u64::from(choice.width) * u64::from(choice.height) <= u64::from(SIDE_LENGTH_MAX).pow(2)
+        );
+    }
+
+    #[test]
+    fn a_size_above_the_maximum_is_the_maximum_and_says_an_upscale_goes_further() {
+        let choice = choose_size(exact(8000, 6000), None, open(1024, 1024));
+        assert!(choice.capped);
+        assert_eq!((choice.width, choice.height), (4720, 3536));
+        assert!(LANDSCAPE.matches(choice.width, choice.height));
+        let note = choice.note(None).unwrap();
+        assert_eq!(
+            note,
+            "It was asked for 8000x6000, which is more than this Blueprint makes, so it is \
+             4720x3536, the largest it makes at that shape. Tell the user in one sentence \
+             that it is 4720x3536, and that an upscale can make it bigger."
+        );
+        let choice = choose_size(named(4320, "8K"), None, open(1024, 1024));
+        assert!(choice.capped);
+        assert!(WIDE.matches(choice.width, choice.height));
+        assert!(choice.note(None).unwrap().contains("It was asked for 8K"));
+    }
+
+    #[test]
+    fn a_size_and_an_aspect_that_disagree_go_with_the_size_and_say_so() {
+        let choice = choose_size(exact(1920, 1080), Some(SQUARE), open(1024, 1024));
+        assert_eq!((choice.width, choice.height), (1920, 1088));
+        assert_eq!(choice.overrode, Some(SQUARE));
+        assert_eq!(choice.aspect, None);
+        let note = choice.note(Some((1920, 1088))).unwrap();
+        assert!(
+            note.starts_with(
+                "The size 1920x1080 is not 1:1, so the size won over the aspect. Tell the \
+                 user the picture is 1920x1088, not 1:1."
+            ),
+            "{note}"
+        );
+        // A size that has the aspect is no conflict.
+        let choice = choose_size(exact(2048, 1152), Some(WIDE), open(1024, 1024));
+        assert_eq!(choice.overrode, None);
+        assert_eq!(choice.aspect, Some(WIDE));
+        // 1088 is a little more than 16:9 asks for, so the size is what the result reports.
+        let choice = choose_size(exact(1920, 1080), Some(WIDE), open(1024, 1024));
+        assert_eq!(choice.overrode, None);
+        assert_eq!(choice.aspect, None);
+    }
+
+    #[test]
+    fn a_size_below_the_minimum_grows_to_it() {
+        let choice = choose_size(exact(100, 100), None, open(1024, 1024));
+        assert_eq!((choice.width, choice.height), (256, 256));
+        assert!(choice.note(None).unwrap().contains("nearest size"));
+    }
+
+    /// The default sizes of every Blueprint family: each arch's stock size, and Qwen Image
+    /// 2512's own 1328 × 1328.
+    fn families() -> Vec<(String, u32)> {
+        let mut sizes: Vec<(String, u32)> = RecipeArch::ALL
+            .iter()
+            .map(|arch| (arch.to_string(), arch_defaults(*arch).size))
+            .collect();
+        sizes.push(("qwen-image-2512".into(), 1328));
+        sizes
+    }
+
+    #[test]
+    fn every_family_keeps_its_limits_and_the_grid() {
+        let requests = [
+            exact(1920, 1080),
+            exact(8000, 8000),
+            exact(100, 3000),
+            named(720, "720p"),
+            named(2160, "4K"),
+            named(4320, "8K"),
+            SizeRequest::LongSide(2048),
+            SizeRequest::LongSide(9000),
+            SizeRequest::Largest,
+        ];
+        let capped = SizeLimits {
+            min_width: Some(512),
+            max_width: Some(2048),
+            min_height: Some(512),
+            max_height: Some(2048),
+        };
+        for (family, side) in families() {
+            for limits in [SizeLimits::default(), capped] {
+                let size = BlueprintSize {
+                    width: side,
+                    height: side,
+                    limits,
+                };
+                for asked in requests {
+                    for aspect in [None, Some(SQUARE), Some(WIDE), Some(TALL)] {
+                        let choice = choose_size(asked, aspect, size);
+                        let (w, h) = (choice.width, choice.height);
+                        let label = format!("{family} {asked} {aspect:?} {limits:?}: {w}x{h}");
+                        assert_eq!((w % SIZE_STEP, h % SIZE_STEP), (0, 0), "{label}");
+                        assert!(limits.fits((w, h)), "{label}");
+                        assert!(
+                            u64::from(w) * u64::from(h) <= u64::from(SIDE_LENGTH_MAX).pow(2),
+                            "{label}"
+                        );
+                        if let Some(checked) = choice.aspect {
+                            assert!(checked.matches(w, h), "{label}");
+                        }
+                        // Only an exact size of another shape changes the shape asked for.
+                        if let (Some(aspect), false) =
+                            (aspect, matches!(asked, SizeRequest::Exact { .. }))
+                        {
+                            let want = f64::from(aspect.w) / f64::from(aspect.h);
+                            let got = f64::from(w) / f64::from(h);
+                            assert!((got / want - 1.0).abs() < 0.02, "{label}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_blueprints_maximum_caps_the_largest_size() {
+        let capped = BlueprintSize {
+            width: 1024,
+            height: 1024,
+            limits: SizeLimits {
+                max_width: Some(2048),
+                max_height: Some(2048),
+                ..SizeLimits::default()
+            },
+        };
+        let choice = choose_size(SizeRequest::Largest, Some(WIDE), capped);
+        assert_eq!((choice.width, choice.height), (2048, 1152));
+        let choice = choose_size(exact(3840, 2160), None, capped);
+        assert!(choice.capped);
+        assert_eq!((choice.width, choice.height), (2048, 1152));
+    }
+}

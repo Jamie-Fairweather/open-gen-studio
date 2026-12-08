@@ -28,6 +28,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -109,6 +110,11 @@ type ImageLightboxProps = {
    * varied from (the info panel's "Made from" link).
    */
   onShowSource?: (id: string) => void
+  /**
+   * Where focus goes when the viewer closes (Base UI's `finalFocus`). Unsaid, it goes
+   * back to what had it before the viewer opened.
+   */
+  finalFocus?: ComponentProps<typeof DialogPrimitive.Popup>["finalFocus"]
 }
 
 type Size = { w: number; h: number }
@@ -193,6 +199,7 @@ export function ImageLightbox({
   onSaveAs,
   onReveal,
   onShowSource,
+  finalFocus,
 }: ImageLightboxProps) {
   // Shown by default so "what made this?" is never hidden; I or the button hides it.
   const [infoOpen, setInfoOpen] = useState(true)
@@ -461,6 +468,7 @@ export function ImageLightbox({
         <DialogPrimitive.Popup
           className="fixed inset-x-0 top-(--titlebar-height) bottom-0 z-50 flex outline-none"
           data-slot="image-lightbox"
+          finalFocus={finalFocus}
           onKeyDown={onKeyDown}
         >
           <DialogPrimitive.Title className="sr-only">

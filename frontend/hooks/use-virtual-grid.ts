@@ -1,6 +1,12 @@
 "use client"
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react"
 
 /** Tile edge used until the grid can be measured (first paint, tests): 9rem. */
 const FALLBACK_TILE = 144
@@ -54,6 +60,11 @@ export type VirtualGrid = {
   height: number
   /** True when the rendered rows reach the last row: time to load more cells. */
   nearEnd: boolean
+  /**
+   * Scroll the least needed to bring cell `index` fully into view (nothing when it
+   * already is). Its row then renders, as on any scroll.
+   */
+  scrollToCell: (index: number) => void
 }
 
 /** The scroll container a grid sits in: the coss ScrollArea viewport, else the nearest scroller. */
@@ -101,6 +112,11 @@ export function useVirtualGrid({
   const anchor = useRef<{ cell: number; columns: number } | null>(null)
   // Where to scroll after the next render, to keep that cell at the top.
   const restoreTo = useRef<{ viewport: HTMLElement; top: number } | null>(null)
+  // The last measure, for `scrollToCell` (so it keeps one identity across scrolls).
+  const rowsRef = useRef(rows)
+  useEffect(() => {
+    rowsRef.current = rows
+  }, [rows])
 
   useLayoutEffect(() => {
     const restore = restoreTo.current
@@ -164,6 +180,25 @@ export function useVirtualGrid({
     }
   }, [el, fixedColumns, tileSize, gap])
 
+  const scrollToCell = useCallback(
+    (index: number) => {
+      const viewport = el ? scrollParent(el) : null
+      // Nothing laid out yet (or no scroller): there is nowhere to scroll to.
+      if (!el || !viewport || viewport.clientHeight === 0 || index < 0) return
+      const { tile, columns } = rowsRef.current
+      const gridTop =
+        el.getBoundingClientRect().top -
+        viewport.getBoundingClientRect().top +
+        viewport.scrollTop
+      const top = gridTop + Math.floor(index / columns) * (tile + gap)
+      const bottom = top + tile
+      if (top < viewport.scrollTop) viewport.scrollTop = top
+      else if (bottom > viewport.scrollTop + viewport.clientHeight)
+        viewport.scrollTop = bottom - viewport.clientHeight
+    },
+    [el, gap]
+  )
+
   const { columns } = rows
   const rowCount = Math.ceil(count / columns)
   const stride = rows.tile + gap
@@ -178,5 +213,6 @@ export function useVirtualGrid({
     offsetTop: startRow * stride,
     height: rowCount > 0 ? rowCount * stride - gap : 0,
     nearEnd: endRow >= rowCount,
+    scrollToCell,
   }
 }

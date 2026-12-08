@@ -776,16 +776,36 @@ describe("MediaWorkspace", () => {
       "onDeleteMany",
       "onDelete",
       "onVary",
-      "onOpenViewer",
     ]) {
       expect(fullscreenProps[key], key).toBe(galleryProps[key])
     }
     expect(fullscreenProps.title).toBe("Image Gallery")
-    ;(fullscreenProps.onOpenViewer as () => void)()
+    // The rail's double-click opens the stage's viewer; the full-screen gallery opens
+    // pictures in its own viewer over its grid (and selects them, through `onSelect`).
+    ;(galleryProps.onOpenViewer as () => void)()
     expect(stage.setLightboxOpen).toHaveBeenCalledWith(true)
+    expect(fullscreenProps.onOpenViewer).toBeUndefined()
     // The tile size outlives closing.
     act(() => (fullscreenProps.onTileSizeChange as (n: number) => void)(240))
     expect(fullscreenProps.tileSize).toBe(240)
+  })
+
+  it("gives the full-screen gallery's viewer what made each picture", () => {
+    render(<MediaWorkspace />)
+    const viewerInfo = fullscreenProps.viewerInfo as (item: unknown) => {
+      prompt: string | null
+      seed: number | null
+    } | null
+    const made = viewerInfo({
+      id: "g3",
+      path: "/c.png",
+      category: "image",
+      metadataJson: JSON.stringify({ prompt: "a fox", values: { seed: 7 } }),
+    })
+    expect(made).toMatchObject({ prompt: "a fox", seed: 7 })
+    expect(
+      viewerInfo({ id: "g4", path: "/d.png", metadataJson: "not json" })
+    ).toBeNull()
   })
 
   it("closes the full-screen gallery when the viewer over it hands the image to the studio", () => {

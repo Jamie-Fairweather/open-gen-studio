@@ -80,7 +80,8 @@ export function MediaWorkspace() {
   const fullscreen = useFullscreenGallery(stage.showGalleryRail)
 
   // What both gallery views (the rail and the full-screen gallery) show and do: the
-  // same store bindings, so their filters and the image on stage match.
+  // same store bindings, so their filters and the image on stage match. The rail opens
+  // the stage's viewer; the full-screen gallery has its own over its grid.
   const galleryView: GalleryViewProps = {
     ...sharedGalleryView(rail, `${stage.studioLabel} Gallery`),
     onUpscale: imageTab ? gallery.onUpscale : undefined,
@@ -89,7 +90,6 @@ export function MediaWorkspace() {
     onEdit: imageTab ? gallery.onEdit : undefined,
     onInpaint: imageTab ? gallery.onInpaint : undefined,
     onUseAsControl: imageTab ? gallery.onUseAsControl : undefined,
-    onOpenViewer: () => stage.setLightboxOpen(true),
     showLive: stage.showLiveGhost,
     livePreviewSrc: stage.livePreviewSrc ?? stage.pendingPreviewSrc,
     followLive: stage.followLive,
@@ -378,6 +378,10 @@ export function MediaWorkspace() {
             onOpenChange={fullscreen.setOpen}
             tileSize={fullscreen.tileSize}
             onTileSizeChange={fullscreen.setTileSize}
+            viewerInfo={(item) => {
+              const recipe = parseGalleryRecipe(item)
+              return recipe ? imageInfo(recipe, advanced.loraPacks) : null
+            }}
           />
           <SideRailHandle
             side="right"
@@ -399,6 +403,7 @@ export function MediaWorkspace() {
           <GalleryPanel
             {...galleryView}
             open={gallery.open}
+            onOpenViewer={() => stage.setLightboxOpen(true)}
             onOpenFullscreen={() => fullscreen.setOpen(true)}
           />
         </>

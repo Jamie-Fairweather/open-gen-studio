@@ -3,6 +3,7 @@ import type {
   ChatPart,
   ConfirmPart,
   GalleryItem,
+  InstallUpscalerPart,
   KeepUntouchedRecord,
 } from "@/lib/host"
 
@@ -23,9 +24,13 @@ export function parseChatParts(json: string): ChatPart[] {
     (part): part is ChatPart =>
       Boolean(part) &&
       typeof part === "object" &&
-      ["approval", "reply", "toolResult", "confirm"].includes(
-        (part as { type?: unknown }).type as string
-      )
+      [
+        "approval",
+        "reply",
+        "toolResult",
+        "confirm",
+        "installUpscaler",
+      ].includes((part as { type?: unknown }).type as string)
   )
 }
 
@@ -34,6 +39,20 @@ export function partsConfirm(parts: ChatPart[]): ConfirmPart | null {
   for (let i = parts.length - 1; i >= 0; i--) {
     const part = parts[i]
     if (part.type === "confirm") return part
+  }
+  return null
+}
+
+/**
+ * The upscaler a message's `parts` asked the user to install (an upscale found none
+ * installed), if any: the chat shows it as an Install card.
+ */
+export function partsInstallUpscaler(
+  parts: ChatPart[]
+): InstallUpscalerPart | null {
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const part = parts[i]
+    if (part.type === "installUpscaler") return part
   }
   return null
 }

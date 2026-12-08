@@ -1,8 +1,8 @@
 //! A chat message's parts (`chat_messages.parts_json`): what its turn did, in order.
 //!
 //! The driver writes them as the turn goes: each model answer ([`ReplyPart`]), what came of
-//! each tool call as it was sent back to the model ([`ToolResultPart`]), and a licence
-//! question ([`ConfirmPart`]). A user message keeps the Blueprint it approved
+//! each tool call as it was sent back to the model ([`ToolResultPart`]), a licence
+//! question ([`ConfirmPart`]) and an upscaler to install ([`InstallUpscalerPart`]). A user message keeps the Blueprint it approved
 //! ([`ApprovalPart`]). The same parts rebuild the conversation for the next model call
 //! ([`turns_from_parts`]) and fill the "What I did" fold.
 //!
@@ -32,6 +32,9 @@ pub enum ChatPart {
     /// An Edit waits for the user's yes before it moves the picture onto stricter licence
     /// terms. The message that says yes carries `to` as its approved Blueprint.
     Confirm(ConfirmPart),
+    /// An upscale needs an upscaler that isn't installed: the chat shows an Install button
+    /// for it (#463). Once it is installed, the user asks again.
+    InstallUpscaler(InstallUpscalerPart),
 }
 
 /// [`ChatPart::Approval`].
@@ -86,6 +89,16 @@ pub struct ConfirmPart {
     pub from_terms: Option<CommercialUse>,
     /// `to`'s commercial terms, stricter than `from_terms`.
     pub to_terms: Option<CommercialUse>,
+}
+
+/// [`ChatPart::InstallUpscaler`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallUpscalerPart {
+    /// The upscale catalog id to install, as the Catalog's install takes it.
+    pub model_id: String,
+    /// Its name when the turn ran, for when the catalog no longer lists it.
+    pub name: String,
 }
 
 impl ChatPart {
@@ -157,7 +170,7 @@ pub(crate) fn turns_from_parts(parts: &[ChatPart]) -> Vec<Turn> {
                 serde_json::from_str(&result.response)
                     .unwrap_or_else(|_| serde_json::Value::String(result.response.clone())),
             )),
-            ChatPart::Approval(_) | ChatPart::Confirm(_) => None,
+            ChatPart::Approval(_) | ChatPart::Confirm(_) | ChatPart::InstallUpscaler(_) => None,
         })
         .collect()
 }
@@ -195,9 +208,17 @@ mod tests {
                 Terms::UsersOwn,
                 Terms::Licensed(CommercialUse::No),
             ),
+            ChatPart::InstallUpscaler(InstallUpscalerPart {
+                model_id: "4x-nomos2-hq-dat2".into(),
+                name: "4x Nomos2 HQ DAT2".into(),
+            }),
         ];
         let json = parts_json(&parts);
         assert!(json.contains(r#""type":"toolResult""#), "{json}");
+        assert!(
+            json.contains(r#"{"type":"installUpscaler","modelId":"4x-nomos2-hq-dat2","#),
+            "{json}"
+        );
         assert!(json.contains(r#""blueprintId":"z-image-turbo""#), "{json}");
         assert!(json.contains(r#""fromTerms":null"#), "{json}");
         assert_eq!(parse_parts(&json), parts);
@@ -226,6 +247,10 @@ mod tests {
                 response: r#"{"error":"bad","ok":false}"#.into(),
             }),
             ChatPart::confirm("a", "b", Terms::UsersOwn, Terms::UsersOwn),
+            ChatPart::InstallUpscaler(InstallUpscalerPart {
+                model_id: "u".into(),
+                name: "U".into(),
+            }),
         ];
         let turns = turns_from_parts(&parts);
         assert_eq!(turns.len(), 2);

@@ -1241,6 +1241,13 @@ export type ChatPart =
   | ({
       type: "confirm"
     } & ConfirmPart)
+  /**
+   *  An upscale needs an upscaler that isn't installed: the chat shows an Install button
+   *  for it (#463). Once it is installed, the user asks again.
+   */
+  | ({
+      type: "installUpscaler"
+    } & InstallUpscalerPart)
 
 /**  A picture a message lists, for "Continue from here". */
 export type ChatPictureRef = {
@@ -2228,6 +2235,14 @@ export type InstallStage =
   | "error"
   /**  The install was cancelled. Steps it finished stay installed. */
   | "cancelled"
+
+/**  [`ChatPart::InstallUpscaler`]. */
+export type InstallUpscalerPart = {
+  /**  The upscale catalog id to install, as the Catalog's install takes it. */
+  modelId: string
+  /**  Its name when the turn ran, for when the catalog no longer lists it. */
+  name: string
+}
 
 export type Job = {
   id: string

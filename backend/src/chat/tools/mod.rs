@@ -11,14 +11,15 @@
 //!    refusal comes back as a result.
 //!
 //! The tools:
-//! - [`generate`]: `generate_image`, on the thread's Blueprint, at the aspect ratio asked
-//!   for ([`aspect`]);
+//! - [`generate`]: `generate_image`, on the thread's Blueprint, at the aspect ratio
+//!   ([`aspect`]) and the size ([`size`]) asked for;
 //! - [`edit`]: `edit_image`, on the Blueprint [`choose_edit_blueprint`] picks, with "keep
 //!   untouched areas";
 //! - [`inpaint`]: `inpaint`, a Select by name job, then an inpaint once the mask exists;
 //! - [`remove_background`]: `remove_background`, Gallery pictures only;
 //! - [`upscale`]: `upscale`, Gallery pictures only, on the upscaler [`choose_upscaler`]
-//!   picks.
+//!   picks. With none installed it gives [`ToolResult::NeedsUpscaler`], and the chat shows
+//!   an Install button: the agent never installs anything itself.
 //!
 //! [`schema`] holds the tools' JSON Schemas for the system prompt, and [`host`] the
 //! [`ToolHost`] trait with the app's version of it; the tests use a fake.
@@ -40,6 +41,7 @@ pub(crate) mod host;
 pub(crate) mod inpaint;
 pub(crate) mod remove_background;
 pub(crate) mod schema;
+pub(crate) mod size;
 pub(crate) mod upscale;
 
 use crate::blueprints::Blueprint;
@@ -47,6 +49,7 @@ use crate::chat::agent::conversation::ToolCall;
 use crate::chat::agent::handles::{HandleTable, PictureRef};
 use crate::chat::choice::blueprint::Terms;
 use crate::chat::choice::edit::is_installed;
+use crate::chat::choice::upscaler::NeedsUpscaler;
 use crate::chat::keep_untouched::KeepUntouchedParams;
 use crate::chat::store::ChatThreadSettings;
 use crate::media::MediaCategory;
@@ -118,6 +121,10 @@ pub(crate) struct GenerateSpec {
     /// "Keep untouched areas" for an Edit, from the thread's setting; `None` for anything
     /// else. It rides on the job's params next to `blueprintId`, never in `values` (#407).
     pub(crate) keep_untouched: Option<KeepUntouchedParams>,
+    /// The size a `generate_image` call asked for and what it became, for the tool result;
+    /// `None` when it asked for none. The queue never reads it: `width` and `height` in
+    /// `values` carry the size.
+    pub(crate) size: Option<Box<size::SizeChoice>>,
 }
 
 /// What to queue when the first job of a [`ToolStep::QueueThen`] finishes.
@@ -145,6 +152,10 @@ pub(crate) enum ToolResult {
         /// The stricter terms of `to`.
         to_terms: Terms,
     },
+    /// No installed upscaler can do the upscale: the chat shows an Install button for the
+    /// one it recommends, and the model hears why, so it can offer a larger new picture
+    /// instead.
+    NeedsUpscaler(NeedsUpscaler),
     /// A safety check refused it ([`is_safety_block`]): the turn ends, and nothing else is
     /// queued on any Blueprint.
     Blocked {
@@ -212,8 +223,9 @@ pub(crate) fn plan(
         ToolArgs::Generate {
             prompt,
             aspect,
+            size,
             count,
-        } => generate::plan(&prompt, aspect, count, ctx, host),
+        } => generate::plan(&prompt, aspect, size, count, ctx, host),
         ToolArgs::Edit { image, instruction } => edit::plan(&image, &instruction, ctx, host),
         ToolArgs::Inpaint {
             image,

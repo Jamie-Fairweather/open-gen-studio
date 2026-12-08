@@ -16,6 +16,7 @@ import {
 } from "@/lib/host"
 import { cn } from "@/lib/utils"
 import { ChatPicture, REPLY_PICTURES } from "./chat-picture"
+import { InstallUpscaler } from "./install-upscaler"
 import { LicenseQuestion } from "./license-question"
 import { MessageActions } from "./message-actions"
 import { ResultCard } from "./result-card"
@@ -217,6 +218,7 @@ export function Message({ view, handles }: MessageProps) {
         </div>
       ) : null}
       <LicenseQuestion message={message} />
+      <InstallUpscaler message={message} />
       {running ? <StatusLine messageId={message.id} /> : null}
       {ended ? (
         <p

@@ -10,7 +10,8 @@
 //! model passes about 0.6 when the user asks for a subtle change ("slightly", "a bit").
 //! `generate_image` takes an optional `aspect` whose enum lists every ratio of
 //! [`ASPECTS`] (#450), so the model never thinks it can't make 16:9; `edit_image` says it
-//! keeps the picture's shape.
+//! keeps the picture's shape. It also takes an optional `size` (#463), so it can make the
+//! resolution the user asks for ([`super::size`]); without one, the Blueprint's usual size.
 
 use super::aspect::ASPECTS;
 use crate::chat::agent::conversation::ToolSchema;
@@ -76,7 +77,8 @@ impl Tool {
     fn description(self) -> &'static str {
         match self {
             Self::GenerateImage => {
-                "Make new pictures from a description, in any of the listed aspect ratios."
+                "Make new pictures from a description, in any of the listed aspect ratios, at \
+                 the Blueprint's usual size or the size the user asks for."
             }
             Self::EditImage => {
                 "Change a picture the way the user asks. The picture keeps its shape."
@@ -115,6 +117,14 @@ const GENERATE_IMAGE_PARAMS: &[Param] = &[
          phone wallpaper, 21:9 for cinematic, 4:3 or 3:2 for landscape, 3:4 or 2:3 for \
          portrait, 1:1 for square. Leave it out when the user asks for no shape: the picture \
          then has the Blueprint's usual size.",
+    ),
+    Param::optional(
+        "size",
+        ParamKind::Size,
+        "The picture's size, only when the user asks for one: pixels such as 1920x1080, a \
+         named size such as 720p, 1080p, 1440p or 4K, a long side such as 2048, or largest \
+         for the biggest the Blueprint makes (higher resolution, larger, max). Leave it out \
+         otherwise: the picture then has the Blueprint's usual size.",
     ),
     Param::optional(
         "count",
@@ -227,6 +237,9 @@ pub(crate) enum ParamKind {
     Bool,
     /// An aspect ratio of [`ASPECTS`], such as `16:9`.
     Aspect,
+    /// A picture size, such as `1920x1080`, `1080p` or `largest`
+    /// ([`super::size::SizeRequest`]).
+    Size,
     /// A number from [`STRENGTH_MIN`] to [`STRENGTH_MAX`].
     Strength,
 }
@@ -236,7 +249,7 @@ impl ParamKind {
     /// in the order they are listed.
     fn schema_keys(self) -> String {
         match self {
-            Self::Text | Self::Image => String::new(),
+            Self::Text | Self::Image | Self::Size => String::new(),
             Self::Count => format!(r#","minimum":1,"maximum":{COUNT_MAX}"#),
             Self::Bool => String::new(),
             Self::Aspect => {
@@ -253,7 +266,7 @@ impl ParamKind {
     /// The JSON Schema `type`.
     fn json_type(self) -> &'static str {
         match self {
-            Self::Text | Self::Image | Self::Aspect => "string",
+            Self::Text | Self::Image | Self::Aspect | Self::Size => "string",
             Self::Count => "integer",
             Self::Bool => "boolean",
             Self::Strength => "number",
@@ -346,8 +359,8 @@ mod tests {
             )
         };
         let (all, required) = keys(Tool::GenerateImage);
-        assert_eq!(all.len(), 3);
-        assert!(["prompt", "aspect", "count"]
+        assert_eq!(all.len(), 4);
+        assert!(["prompt", "aspect", "size", "count"]
             .iter()
             .all(|k| all.contains(&k.to_string())));
         assert_eq!(required, ["prompt"]);
@@ -374,6 +387,25 @@ mod tests {
         for word in ["16:9", "widescreen", "portrait", "Leave it out"] {
             assert!(description.contains(word), "{word}: {description}");
         }
+        // The size takes what people say, and is left out by default.
+        let size = &generate["properties"]["size"];
+        assert_eq!(size["type"], "string");
+        assert!(size.get("enum").is_none());
+        let description = size["description"].as_str().unwrap();
+        for word in [
+            "1920x1080",
+            "1080p",
+            "4K",
+            "2048",
+            "largest",
+            "higher resolution",
+            "Leave it out",
+        ] {
+            assert!(description.contains(word), "{word}: {description}");
+        }
+        assert!(Tool::GenerateImage
+            .description()
+            .contains("the Blueprint's usual size or the size the user asks for"));
         // An Edit says it keeps the shape.
         assert!(Tool::EditImage.description().contains("keeps its shape"));
         assert!(schema(Tool::EditImage)["properties"]

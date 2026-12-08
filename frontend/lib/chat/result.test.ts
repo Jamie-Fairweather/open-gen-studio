@@ -6,6 +6,7 @@ import {
   keepUntouchedOf,
   parseChatParts,
   partsConfirm,
+  partsInstallUpscaler,
 } from "./result"
 
 /** A tool result part; pass only the fields a test cares about. */
@@ -54,6 +55,18 @@ describe("chat result parts", () => {
     const parts = [editCall, result(), { ...editCall, reasoning: "Again." }]
     expect(partsConfirm([...parts, confirm])).toEqual(confirm)
     expect(partsConfirm(parts)).toBeNull()
+  })
+
+  it("finds the upscaler to install", () => {
+    const install: ChatPart = {
+      type: "installUpscaler",
+      modelId: "4x-nomos2-hq-dat2",
+      name: "4x Nomos2 HQ DAT2",
+    }
+    const parts = parseChatParts(JSON.stringify([editCall, result(), install]))
+    expect(parts).toHaveLength(3)
+    expect(partsInstallUpscaler(parts)).toEqual(install)
+    expect(partsInstallUpscaler([editCall, result()])).toBeNull()
   })
 })
 

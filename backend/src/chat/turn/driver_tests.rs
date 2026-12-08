@@ -8,7 +8,7 @@
 use super::driver::{open_turn_jobs, Driver, DriverHost, CHAT_JOB_LABEL, DELETE_WHILE_RUNNING};
 use super::history::History;
 use super::machine::uninstalled_line;
-use super::parts::{parse_parts, ChatPart, ReplyPart, ToolResultPart};
+use super::parts::{parse_parts, ChatPart, InstallUpscalerPart, ReplyPart, ToolResultPart};
 use super::start::{self, ChatImageInput, ChatPictureRef, ChatTurnStarted, SendRequest, BUSY};
 use crate::blueprints::Blueprint;
 use crate::chat::agent::context::CURRENT_PICTURE_SIDE;
@@ -27,7 +27,7 @@ use crate::db::{
 use crate::image_bytes::tests::encoded;
 use crate::ipc::ChatJobRef;
 use crate::prompt_tools::PromptToolsModelId;
-use crate::upscale::{UpscaleModelInfo, UpscaleRequest};
+use crate::upscale::{UpscaleModelInfo, UpscaleRequest, DEFAULT_UPSCALE_ID};
 use image::ImageFormat;
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
@@ -723,6 +723,175 @@ fn a_generate_result_says_whether_the_picture_has_the_aspect_asked_for() {
         let parts = fake.parts(&started.message_id);
         assert_eq!(response(results(&parts)[0]), want, "{aspect}");
     }
+}
+
+/// Run one `generate_image` turn with `args` on `fake`, its picture saved as a `width` ×
+/// `height` PNG; the call's tool response.
+fn generate_with(fake: &Fake, args: &[(&str, &str)], width: u32, height: u32) -> Value {
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let started = send(&mut driver, fake, &thread, "A man on a balcony");
+    answer(
+        &mut driver,
+        fake,
+        &started,
+        &call("Making it.", "generate_image", args),
+    );
+    let job = fake.last_tool_job();
+    let item = fake.gallery(Some(&job), "gallery/2026-12-08/balcony.png", json!({}));
+    let path = fake.db().get_gallery_item(&item).unwrap().unwrap().path;
+    fs::write(path, encoded(ImageFormat::Png, width, height)).unwrap();
+    end_job(
+        &mut driver,
+        fake,
+        &started,
+        &job,
+        JobKind::Generate,
+        completed(None),
+    );
+    let parts = fake.parts(&started.message_id);
+    response(results(&parts)[0])
+}
+
+#[test]
+fn a_generate_result_reports_the_real_size_and_why_it_differs_from_the_ask() {
+    let prompt = ("prompt", "a man on a balcony");
+    // On the grid: just the real size.
+    let fake = Fake::new();
+    assert_eq!(
+        generate_with(&fake, &[prompt, ("size", "2048x1152")], 2048, 1152),
+        json!({"ok": true, "new_images": ["img_1"], "size": "2048x1152"})
+    );
+    assert_eq!(
+        fake.tool_specs().iter().find_map(|spec| match spec {
+            JobSpec::Generate(spec) => Some((
+                spec.values.0["width"].clone(),
+                spec.values.0["height"].clone()
+            )),
+            _ => None,
+        }),
+        Some((json!(2048), json!(1152)))
+    );
+
+    // Off the grid: the nearest size, said plainly.
+    let fake = Fake::new();
+    assert_eq!(
+        generate_with(&fake, &[prompt, ("size", "1920x1080")], 1920, 1088),
+        json!({
+            "ok": true,
+            "new_images": ["img_1"],
+            "size": "1920x1088",
+            "size_note": "It was asked for 1920x1080; the nearest size this Blueprint makes is \
+                          1920x1088. Tell the user its real size plainly."
+        })
+    );
+
+    // Above the Blueprint's maximum: the largest, and an upscale goes further.
+    let mut fake = Fake::new();
+    fake.install.size.limits.max_width = Some(2048);
+    fake.install.size.limits.max_height = Some(2048);
+    assert_eq!(
+        generate_with(&fake, &[prompt, ("size", "4K")], 2048, 1152),
+        json!({
+            "ok": true,
+            "new_images": ["img_1"],
+            "size": "2048x1152",
+            "size_note": "It was asked for 4K, which is more than this Blueprint makes, so it \
+                          is 2048x1152, the largest it makes at that shape. Tell the user in \
+                          one sentence that it is 2048x1152, and that an upscale can make it \
+                          bigger."
+        })
+    );
+
+    // A size and an aspect that disagree: the size wins, and the result says so.
+    let fake = Fake::new();
+    let response = generate_with(
+        &fake,
+        &[prompt, ("size", "2048x1152"), ("aspect", "1:1")],
+        2048,
+        1152,
+    );
+    assert_eq!(
+        response["size_note"],
+        "The size 2048x1152 is not 1:1, so the size won over the aspect. Tell the user the \
+         picture is 2048x1152, not 1:1."
+    );
+    assert!(response.get("aspect_note").is_none(), "{response}");
+
+    // A size with the aspect: the aspect is confirmed from the real picture.
+    let fake = Fake::new();
+    let response = generate_with(
+        &fake,
+        &[prompt, ("size", "720p"), ("aspect", "16:9")],
+        1280,
+        720,
+    );
+    assert_eq!(response["aspect"], "16:9");
+    assert!(response.get("size_note").is_none(), "{response}");
+}
+
+#[test]
+fn an_upscale_with_no_upscaler_shows_the_install_card_and_offers_a_bigger_new_picture() {
+    let mut fake = Fake::new();
+    for model in &mut fake.install.upscalers {
+        model.ready = false;
+    }
+    let mut driver = Driver::default();
+    let thread = fake.thread(Some("z-image-turbo"));
+    let original = fake.gallery(None, "gallery/2026-12-08/fox.png", json!({}));
+    let req = SendRequest {
+        thread_id: Some(thread),
+        text: "Can you make it higher resolution please".into(),
+        images: vec![ChatImageInput::Gallery { id: original }],
+        ..SendRequest::default()
+    };
+    let started = start::send_message(&mut driver, &fake, req).unwrap();
+    answer(
+        &mut driver,
+        &fake,
+        &started,
+        &call("Upscaling it.", "upscale", &[("image", "img_1")]),
+    );
+    // Nothing was queued; the model hears that the chat offers the install, and why.
+    assert!(fake.tool_specs().is_empty());
+    let (_, params) = fake.model_job(&started.message_id);
+    match params.conversation.turns.last() {
+        Some(Turn::ToolResponse(value)) => {
+            assert_eq!(value["ok"], json!(false));
+            assert_eq!(value["needs_upscaler"], json!(DEFAULT_UPSCALE_ID));
+            let error = value["error"].as_str().unwrap();
+            assert!(error.starts_with("No upscaler is installed."), "{error}");
+            assert!(error.contains("Install button"), "{error}");
+            assert!(error.contains("You can't install it yourself"), "{error}");
+        }
+        other => panic!("{other:?}"),
+    }
+    let offer = "No upscaler is installed yet. Install it with the button below and ask again, \
+                 or I can make the picture again at a larger size as a new picture.";
+    answer(&mut driver, &fake, &started, offer);
+
+    let message = fake.message(&started.message_id);
+    assert_eq!(message.status, ChatStatus::Done);
+    assert_eq!(message.content, offer);
+    let parts = fake.parts(&started.message_id);
+    assert_eq!(parts.len(), 4, "reply, result, install, reply: {parts:?}");
+    assert_eq!(
+        parts[2],
+        ChatPart::InstallUpscaler(InstallUpscalerPart {
+            model_id: DEFAULT_UPSCALE_ID.into(),
+            name: DEFAULT_UPSCALE_ID.into(),
+        })
+    );
+    // The card stays out of what the model reads back next turn.
+    let next = send(&mut driver, &fake, &started.thread_id, "Thanks");
+    let (_, params) = fake.model_job(&next.message_id);
+    let responses = params
+        .conversation
+        .turns
+        .iter()
+        .filter(|turn| matches!(turn, Turn::ToolResponse(_)))
+        .count();
+    assert_eq!(responses, 1);
 }
 
 #[test]

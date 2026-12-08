@@ -40,6 +40,36 @@ function handleNumber(handle: string): string {
   return handle.replace(/^img_/, "")
 }
 
+/** The picture a handle in reply text shows as, with its thumbnail; null for "a picture". */
+function handleThumb(
+  handle: string,
+  handles: Map<string, HandlePicture>
+): { picture: HandlePicture; thumb: string } | null {
+  const picture = handles.get(handle)
+  const thumb = picture ? pictureThumbSrc(picture.asset) : null
+  return picture && thumb ? { picture, thumb } : null
+}
+
+/**
+ * The plain text the Copy button puts on the clipboard: the reply's words, with each
+ * picture handle (`img_2`) said the way the screen shows it ("picture 2", or "a picture"
+ * when nothing is left to show), never as the raw name.
+ */
+export function replyCopyText(
+  text: string,
+  handles: Map<string, HandlePicture>
+): string {
+  return splitReplyHandles(text)
+    .map((segment) => {
+      if (segment.kind === "text") return segment.text
+      return handleThumb(segment.handle, handles)
+        ? `picture ${handleNumber(segment.handle)}`
+        : "a picture"
+    })
+    .join("")
+    .trim()
+}
+
 /**
  * Reply text, small beside the pictures. A picture handle the model let slip (`img_2`)
  * shows as a thumbnail of that picture that jumps to it, never as the raw name.
@@ -52,18 +82,18 @@ function ReplyText({
   handles: Map<string, HandlePicture>
 }) {
   return (
-    <p className="text-sm leading-relaxed break-words whitespace-pre-wrap text-foreground">
+    <p className="text-sm leading-relaxed break-words whitespace-pre-wrap text-foreground select-text">
       {splitReplyHandles(text).map((segment, i) => {
         if (segment.kind === "text") return segment.text
-        const picture = handles.get(segment.handle)
-        const thumb = picture ? pictureThumbSrc(picture.asset) : null
-        if (!picture || !thumb) {
+        const shown = handleThumb(segment.handle, handles)
+        if (!shown) {
           return (
             <span key={i} className="text-muted-foreground">
               a picture
             </span>
           )
         }
+        const { picture, thumb } = shown
         const target = chatPictureElementId(
           picture.messageId,
           picture.asset.idx
@@ -73,7 +103,7 @@ function ReplyText({
             key={i}
             type="button"
             aria-label={`Show picture ${handleNumber(segment.handle)}`}
-            className="mx-0.5 inline-flex size-6 overflow-hidden rounded align-middle ring-1 ring-border outline-none hover:ring-ring focus-visible:ring-2 focus-visible:ring-ring"
+            className="mx-0.5 inline-flex size-6 overflow-hidden rounded align-middle ring-1 ring-border outline-none select-none hover:ring-ring focus-visible:ring-2 focus-visible:ring-ring"
             onClick={() =>
               document
                 .getElementById(target)
@@ -119,8 +149,10 @@ export type MessageProps = {
  * its pictures at a modest size (side by side when there are several), each with its
  * Edit pill and its row of icon buttons; the license question when an Edit waits for a
  * yes; and while its turn runs, one quiet status line. A turn that failed, stopped or was
- * interrupted ends with its plain line. How the agent worked (its steps, prompts and
- * reasoning) never shows here: that is what Image mode is for.
+ * interrupted ends with its plain line. The words of both can be selected and copied (the
+ * rest of the app can't), and a finished reply with words has a Copy button for all of
+ * them. How the agent worked (its steps, prompts and reasoning) never shows here: that
+ * is what Image mode is for.
  */
 export function Message({ view, handles }: MessageProps) {
   const { message } = view
@@ -145,7 +177,7 @@ export function Message({ view, handles }: MessageProps) {
           </div>
         ) : null}
         {message.content.trim() ? (
-          <p className="max-w-[80%] rounded-2xl bg-accent px-3.5 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap text-foreground">
+          <p className="max-w-[80%] rounded-2xl bg-accent px-3.5 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap text-foreground select-text">
             {message.content}
           </p>
         ) : null}
@@ -189,7 +221,7 @@ export function Message({ view, handles }: MessageProps) {
       {ended ? (
         <p
           className={cn(
-            "text-sm",
+            "text-sm select-text",
             message.status === "failed"
               ? "text-destructive"
               : "text-muted-foreground"
@@ -198,7 +230,14 @@ export function Message({ view, handles }: MessageProps) {
           {ended}
         </p>
       ) : null}
-      <MessageActions view={view} />
+      <MessageActions
+        view={view}
+        copyText={
+          !running && message.content.trim()
+            ? replyCopyText(message.content, handles)
+            : null
+        }
+      />
     </article>
   )
 }

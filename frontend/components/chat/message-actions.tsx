@@ -1,6 +1,6 @@
 "use client"
 
-import { PencilIcon, RotateCcwIcon, Trash2Icon } from "lucide-react"
+import { CopyIcon, PencilIcon, RotateCcwIcon, Trash2Icon } from "lucide-react"
 import { useState } from "react"
 import { useStudioStore } from "@/components/studio/store"
 import {
@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { WithTooltip } from "@/components/ui/tooltip"
+import { copyText as copyToClipboard } from "@/lib/clipboard"
 import { isConversationPicture } from "@/lib/chat/picture-handles"
 import { isTurnActive, threadTurnRunning } from "@/lib/chat/turn-state"
 import type { ChatMessageView } from "@/lib/host"
@@ -59,18 +60,20 @@ export function RetryButton({ messageId, size }: RetryButtonProps) {
 export type MessageActionsProps = {
   /** The message, with its place among its versions. */
   view: ChatMessageView
+  /** A finished reply's words, for its Copy button; null (or left out) for no Copy. */
+  copyText?: string | null
 }
 
 /**
  * Branching under a message: the `‹ 2 / 3 ›` switcher when it has other versions, then,
- * on hover or focus, Edit message on the user's own messages, Retry on a finished reply
- * without pictures (a reply's pictures carry Retry in their own row), and Delete this
+ * on hover or focus, Copy on a finished reply with words (it copies them all), Edit
+ * message on the user's own messages, Retry on a finished reply without pictures (a reply's pictures carry Retry in their own row), and Delete this
  * version (asks first, since it can't be undone) when there are others to fall back on.
- * Edit and Retry add a version beside the old one, so nothing is lost. All of it waits
- * while a turn runs in the thread. Nothing at all when none of it applies, so the
+ * Edit and Retry add a version beside the old one, so nothing is lost. All of it but Copy
+ * waits while a turn runs in the thread. Nothing at all when none of it applies, so the
  * conversation stays tight.
  */
-export function MessageActions({ view }: MessageActionsProps) {
+export function MessageActions({ view, copyText }: MessageActionsProps) {
   const running = useStudioStore((s) => threadTurnRunning(s.chatThreadView))
   const showChatBranch = useStudioStore((s) => s.showChatBranch)
   const reviseChatMessage = useStudioStore((s) => s.reviseChatMessage)
@@ -96,7 +99,7 @@ export function MessageActions({ view }: MessageActionsProps) {
     !isTurnActive(message.status) &&
     !view.assets.some(isConversationPicture)
   const canDelete = view.siblingIds.length > 1
-  if (!mine && !canRetry && !canDelete) return null
+  if (!mine && !copyText && !canRetry && !canDelete) return null
 
   return (
     <div className={cn("flex items-center gap-1", mine && "flex-row-reverse")}>
@@ -109,6 +112,22 @@ export function MessageActions({ view }: MessageActionsProps) {
         }}
       />
       <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 focus-within:opacity-100 motion-reduce:transition-none">
+        {copyText ? (
+          <WithTooltip label="Copy">
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              aria-label="Copy"
+              onClick={() => {
+                // copyToClipboard says "Copied", or that the clipboard refused.
+                copyToClipboard(copyText).catch(() => {})
+              }}
+            >
+              <CopyIcon />
+            </Button>
+          </WithTooltip>
+        ) : null}
         {mine ? (
           <WithTooltip label="Edit message">
             <Button

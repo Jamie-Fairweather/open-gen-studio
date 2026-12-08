@@ -232,15 +232,16 @@ describe("StudioChrome", () => {
           within(toggle).getByRole("tab", { name: "Chat" })
         ).toHaveAttribute("aria-selected", "false")
         expect(screen.getByRole("link", { name: "Image" })).toBeInTheDocument()
-        for (const name of ["Tools", "Creator", "Downloads", "Settings"]) {
-          expect(screen.getByRole("link", { name })).toBeInTheDocument()
-        }
+        // Studio's nav is unchanged: Image, then every icon, and no Chat tab.
+        expect(
+          screen.getAllByRole("link").map((link) => link.getAttribute("href"))
+        ).toEqual(["/image", "/tools", "/creator", "/downloads", "/settings"])
         expect(
           screen.queryByRole("link", { name: "Chat" })
         ).not.toBeInTheDocument()
       }))
 
-    it("shows only the shared icons in Chat mode", () =>
+    it("shows Chat, then the shared icons, in Chat mode", () =>
       withChatOn(() => {
         state.studioTab = "chat"
         state.appMode = "chat"
@@ -249,21 +250,71 @@ describe("StudioChrome", () => {
           "aria-selected",
           "true"
         )
-        expect(
-          screen.queryByRole("link", { name: "Image" })
-        ).not.toBeInTheDocument()
-        expect(
-          screen.queryByRole("link", { name: "Tools" })
-        ).not.toBeInTheDocument()
-        expect(
-          screen.queryByRole("link", { name: "Creator" })
-        ).not.toBeInTheDocument()
-        expect(
-          screen.getByRole("link", { name: "Downloads" })
-        ).toBeInTheDocument()
-        expect(
-          screen.getByRole("link", { name: "Settings" })
-        ).toBeInTheDocument()
+        // The Chat item comes first, where Studio has Image; none of Studio's pages show.
+        const links = screen.getAllByRole("link")
+        expect(links.map((link) => link.getAttribute("href"))).toEqual([
+          "/chat",
+          "/downloads",
+          "/settings",
+        ])
+        expect(links[0]).toHaveAccessibleName("Chat")
+        expect(links[1]).toHaveAccessibleName("Downloads")
+        expect(links[2]).toHaveAccessibleName("Settings")
+        expect(screen.getByRole("link", { name: "Chat" })).toHaveAttribute(
+          "aria-current",
+          "page"
+        )
+        for (const name of ["Image", "Tools", "Creator"]) {
+          expect(screen.queryByRole("link", { name })).not.toBeInTheDocument()
+        }
+      }))
+
+    it("goes back to the chat from Settings with the Chat nav item", () =>
+      withChatOn(async () => {
+        const user = userEvent.setup()
+        state.studioTab = "settings"
+        state.appMode = "chat"
+        renderChrome()
+        const chatLink = screen.getByRole("link", { name: "Chat" })
+        expect(chatLink).not.toHaveAttribute("aria-current")
+        await user.click(chatLink)
+        // The Chat page opens the thread that was open last.
+        expect(push).toHaveBeenCalledWith("/chat")
+      }))
+
+    it("goes back from a shared page with the mode already selected", () =>
+      withChatOn(async () => {
+        const user = userEvent.setup()
+        state.studioTab = "settings"
+        state.appMode = "chat"
+        const { unmount } = renderChrome()
+        await user.click(screen.getByRole("tab", { name: "Chat" }))
+        expect(push).toHaveBeenCalledWith("/chat")
+        unmount()
+
+        push.mockClear()
+        state.studioTab = "downloads"
+        state.appMode = "studio"
+        state.lastStudioPath = "/tools/prompt-enhancer"
+        renderChrome()
+        await user.click(screen.getByRole("tab", { name: "Studio" }))
+        expect(push).toHaveBeenCalledWith("/tools/prompt-enhancer")
+      }))
+
+    it("does nothing on the selected mode's own page", () =>
+      withChatOn(async () => {
+        const user = userEvent.setup()
+        state.studioTab = "chat"
+        state.appMode = "chat"
+        const { unmount } = renderChrome()
+        await user.click(screen.getByRole("tab", { name: "Chat" }))
+        unmount()
+
+        state.studioTab = "image"
+        state.appMode = "studio"
+        renderChrome()
+        await user.click(screen.getByRole("tab", { name: "Studio" }))
+        expect(push).not.toHaveBeenCalled()
       }))
 
     it("keeps the mode it came from on a shared page", () =>

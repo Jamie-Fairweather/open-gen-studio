@@ -35,6 +35,7 @@ import {
 import { notifyHostError } from "@/lib/host-error"
 import { ACCEPTED_IMAGE_TYPES, imageFileProblem } from "@/lib/host/raw-image"
 import { notifyError, notifyInfo } from "@/lib/notify"
+import { THIN_SCROLLBAR } from "@/lib/thin-scrollbar"
 import { cn } from "@/lib/utils"
 import { ContinueFromNote } from "./continue-from-note"
 
@@ -367,7 +368,10 @@ export function Composer({ running, onSend, onStop }: ComposerProps) {
           onPaste={onPaste}
           placeholder="Ask for a picture, or say what to change."
           rows={1}
-          className="field-sizing-content max-h-40 min-h-11 w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-base leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/80"
+          className={cn(
+            "field-sizing-content max-h-40 min-h-11 w-full resize-none overflow-y-auto bg-transparent px-4 pt-3.5 pb-2 text-base leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/80",
+            THIN_SCROLLBAR
+          )}
         />
 
         <div className="flex items-center gap-1 px-2.5 pb-2.5">

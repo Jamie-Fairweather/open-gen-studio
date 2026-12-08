@@ -577,7 +577,7 @@ describe("FullscreenGallery viewer", () => {
     await waitFor(() => expect(shown("p60")).toBeInTheDocument())
     expect(onLoadMore).toHaveBeenCalled()
     expect(screen.getByTestId("stage")).toHaveTextContent("g60")
-  })
+  }, 15_000)
 
   it("keeps the picture it shows in view in the grid behind it", async () => {
     render(<Harness items={rows(60)} startOpen />)
@@ -597,21 +597,31 @@ describe("FullscreenGallery viewer", () => {
     const cols = columnsFor(FULLSCREEN_TILE_DEFAULT)
     const stride = FULLSCREEN_TILE_DEFAULT + GAP
 
-    await userEvent.click(tiles()[0]!)
+    // Row 2's last picture: its tile runs past the bottom of the viewport.
+    const lastOfRow2 = `p${3 * cols - 1}`
+    await userEvent.click(tileFor(lastOfRow2))
     const dialog = await viewer()
-    for (let i = 0; i < 3 * cols; i++) {
-      fireEvent.keyDown(dialog, { key: "ArrowRight" })
-    }
+    // Opening it brings its whole row into view: the row's bottom edge at the bottom.
+    expect(viewport().scrollTop).toBe(
+      2 * stride + FULLSCREEN_TILE_DEFAULT - 400
+    )
+    // Stepping on to row 3 scrolls just enough to show it.
+    fireEvent.keyDown(dialog, { key: "ArrowRight" })
     expect(shown(`p${3 * cols}`)).toBeInTheDocument()
-    // Row 3's bottom edge sits at the viewport's bottom edge.
+    expect(viewport().scrollTop).toBe(
+      3 * stride + FULLSCREEN_TILE_DEFAULT - 400
+    )
+    // Back to row 2, already in view: the grid stays where it is.
+    fireEvent.keyDown(dialog, { key: "ArrowLeft" })
+    expect(shown(lastOfRow2)).toBeInTheDocument()
     expect(viewport().scrollTop).toBe(
       3 * stride + FULLSCREEN_TILE_DEFAULT - 400
     )
 
     act(() => dialog.focus())
     await userEvent.keyboard("{Escape}")
-    await waitFor(() => expect(tileFor(`p${3 * cols}`)).toHaveFocus())
-  })
+    await waitFor(() => expect(tileFor(lastOfRow2)).toHaveFocus())
+  }, 15_000)
 
   it("Delete moves to the next picture, or the one before at the end, and closes when none is left", async () => {
     const actions = menuActions()

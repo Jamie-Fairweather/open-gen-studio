@@ -1,23 +1,22 @@
 "use client"
 
-import { ChevronLeftIcon, ChevronRightIcon, ImagesIcon } from "lucide-react"
 import { useEffect } from "react"
-import { SIDE_RAIL_WIDTH, SideRailHandle } from "@/components/shell"
-import { selectStageInsetRight } from "@/components/studio/selectors"
-import { useStudioSelector, useStudioStore } from "@/components/studio/store"
+import { useStudioStore } from "@/components/studio/store"
+import { useFullscreenGallery } from "@/components/studio/use-fullscreen-gallery"
 import {
   sharedGalleryView,
   useGalleryRailProps,
 } from "@/components/studio/use-gallery-rail-props"
-import { GalleryPanel } from "@/components/workspace"
+import { FullscreenGallery } from "@/components/workspace"
 import { ChatEditNote } from "./chat-model-gate"
 import { Conversation } from "./conversation"
 import { ChatPictureViewer } from "./picture-viewer"
 import { ThreadRail, threadTitle } from "./thread-rail"
 
 /**
- * The Chat page: the thread rail on the left, the open thread's conversation and the
- * composer in the centre, and the image Gallery rail on the right. A picture clicked in
+ * The Chat page: the thread rail on the left and the open thread's conversation and the
+ * composer in the centre. There is no Gallery rail: the rail's Gallery button (or
+ * Ctrl+Shift+G) opens the full-screen image gallery over the page. A picture clicked in
  * the conversation opens large in the viewer over all of it.
  */
 export function ChatWorkspace() {
@@ -29,9 +28,8 @@ export function ChatWorkspace() {
   const openChatThread = useStudioStore((s) => s.openChatThread)
   const startChatThread = useStudioStore((s) => s.startChatThread)
   const removeChatThread = useStudioStore((s) => s.removeChatThread)
-  const insetRight = useStudioSelector(selectStageInsetRight)
   const rail = useGalleryRailProps()
-  const { gallery } = rail
+  const fullscreen = useFullscreenGallery(true)
 
   // Load the list the first time Chat opens; thread events keep it fresh after that.
   useEffect(() => {
@@ -62,11 +60,9 @@ export function ChatWorkspace() {
             // removeChatThread shows its own failure.
             removeChatThread(id).catch(() => {})
           }}
+          onOpenGallery={() => fullscreen.setOpen(true)}
         />
-        <main
-          className="relative flex min-w-0 flex-1 flex-col transition-[margin] duration-300 ease-out motion-reduce:transition-none"
-          style={{ marginRight: insetRight }}
-        >
+        <main className="relative flex min-w-0 flex-1 flex-col">
           <ChatEditNote className="mx-6 mt-3 w-auto shrink-0" />
           {activeThread ? (
             <header className="shrink-0 border-b border-border px-6 py-3">
@@ -79,25 +75,12 @@ export function ChatWorkspace() {
         </main>
       </div>
 
-      <SideRailHandle
-        side="right"
-        open={gallery.open}
-        offset={SIDE_RAIL_WIDTH}
-        count={gallery.total}
-        icon={<ImagesIcon className="size-3.5 opacity-90" />}
-        onClick={() => gallery.setOpen(!gallery.open)}
-        aria-label={gallery.open ? "Close gallery" : "Open gallery"}
-        tooltip={gallery.open ? "Close gallery" : "Open gallery"}
-      >
-        {gallery.open ? (
-          <ChevronRightIcon className="size-4 opacity-70" />
-        ) : (
-          <ChevronLeftIcon className="size-4 opacity-70" />
-        )}
-      </SideRailHandle>
-      <GalleryPanel
+      <FullscreenGallery
         {...sharedGalleryView(rail, "Image Gallery")}
-        open={gallery.open}
+        open={fullscreen.open}
+        onOpenChange={fullscreen.setOpen}
+        tileSize={fullscreen.tileSize}
+        onTileSizeChange={fullscreen.setTileSize}
       />
       <ChatPictureViewer />
     </>

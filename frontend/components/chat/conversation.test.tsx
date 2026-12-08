@@ -88,6 +88,8 @@ describe("conversation scrolling", () => {
     show([mine, reply("")])
     render(<Conversation hasThread />)
     const scroller = screen.getByRole("region", { name: "Conversation" })
+    // The app's themed ScrollArea scrolls it, not the browser's own scrollbar.
+    expect(scroller).toHaveAttribute("data-slot", "scroll-area-viewport")
     expect(scroller.scrollTop).toBe(1000)
 
     // The reply grows and its picture loads: still at the bottom.

@@ -79,7 +79,8 @@ export function useGalleryRailProps() {
 export type GalleryRailProps = ReturnType<typeof useGalleryRailProps>
 
 /**
- * The gallery view props every page with a gallery rail passes (the Image page and Chat):
+ * The gallery view props every page with a gallery passes (the Image page's rail and
+ * full-screen gallery, and Chat's full-screen gallery):
  * the list, its filter and paging, and the actions that work anywhere. A page adds the
  * Image-only hand-offs (Vary, Edit, Upscale…) and its stage's live tile and viewer itself.
  */

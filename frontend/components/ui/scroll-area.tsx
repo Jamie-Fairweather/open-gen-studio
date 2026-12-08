@@ -4,6 +4,12 @@ import { ScrollArea as ScrollAreaPrimitive } from "@base-ui/react/scroll-area"
 import type React from "react"
 import { cn } from "@/lib/utils"
 
+/** Props for the element that scrolls (see `viewportProps` on {@link ScrollArea}). */
+export type ScrollAreaViewportProps = Omit<
+  ScrollAreaPrimitive.Viewport.Props,
+  "className" | "children"
+>
+
 export function ScrollArea({
   className,
   children,
@@ -11,12 +17,18 @@ export function ScrollArea({
   scrollbarGutter = false,
   fill = false,
   clampContentMinWidth = true,
+  viewportRef,
+  viewportProps,
   ...props
 }: ScrollAreaPrimitive.Root.Props & {
   scrollFade?: boolean
   scrollbarGutter?: boolean
   fill?: boolean
   clampContentMinWidth?: boolean
+  /** The element that scrolls, for code that reads or sets its `scrollTop`. */
+  viewportRef?: React.Ref<HTMLDivElement>
+  /** More props for the element that scrolls: a role and name, `onScroll`… */
+  viewportProps?: ScrollAreaViewportProps
 }): React.ReactElement {
   return (
     <ScrollAreaPrimitive.Root
@@ -24,6 +36,8 @@ export function ScrollArea({
       {...props}
     >
       <ScrollAreaPrimitive.Viewport
+        {...viewportProps}
+        ref={viewportRef}
         className={cn(
           "transition-shadows h-full rounded-[inherit] outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background data-has-overflow-x:overscroll-x-contain data-has-overflow-y:overscroll-y-contain",
           scrollFade &&

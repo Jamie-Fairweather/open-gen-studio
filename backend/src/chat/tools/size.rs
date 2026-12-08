@@ -342,10 +342,15 @@ impl SizeChoice {
             }
         }
         if self.upscaled {
-            let (w, h) = finished;
-            notes.push(format!(
-                "It was made at {made}, then upscaled to {w}x{h}. Tell the user it is {w}x{h}."
-            ));
+            // Without the finished picture's size, claim none: the planned size is the one
+            // it was made at, not the upscaled one.
+            notes.push(match size {
+                Some((w, h)) => format!(
+                    "It was made at {made}, then upscaled to {w}x{h}. Tell the user it is \
+                     {w}x{h}."
+                ),
+                None => format!("It was made at {made}, then upscaled."),
+            });
         }
         (!notes.is_empty()).then(|| notes.join(" "))
     }
@@ -959,6 +964,11 @@ mod tests {
             choice.note(Some((8192, 8192))).unwrap(),
             "It was made at 2048x2048, then upscaled to 8192x8192. Tell the user it is \
              8192x8192."
+        );
+        // The finished size not known: no upscaled size is claimed.
+        assert_eq!(
+            choice.note(None).unwrap(),
+            "It was made at 2048x2048, then upscaled."
         );
     }
 }

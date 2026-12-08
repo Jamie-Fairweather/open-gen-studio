@@ -6,8 +6,8 @@ import { Radio, RadioGroup } from "@/components/ui/radio-group"
 import type { AppMode } from "@/lib/app-mode"
 
 const OPTIONS: { id: AppMode; label: string }[] = [
-  { id: "chat", label: "Chat" },
   { id: "studio", label: "Studio" },
+  { id: "chat", label: "Chat" },
 ]
 
 /** Settings card props: the mode the app opens in. */

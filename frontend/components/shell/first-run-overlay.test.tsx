@@ -1086,13 +1086,13 @@ describe("FirstRunOverlay", () => {
       chatFlag.on = true
     })
 
-    it("asks how to start first, with Chat picked, and saves the choice", async () => {
+    it("asks how to start first, with Studio picked, and saves the choice", async () => {
       const user = userEvent.setup()
       render(<FirstRunOverlay />)
       expect(
         await screen.findByText("How do you want to start?")
       ).toBeInTheDocument()
-      expect(screen.getByRole("radio", { name: "Chat" })).toHaveAttribute(
+      expect(screen.getByRole("radio", { name: "Studio" })).toHaveAttribute(
         "aria-checked",
         "true"
       )
@@ -1105,7 +1105,7 @@ describe("FirstRunOverlay", () => {
       expect(
         await screen.findByText("Pick your first Blueprint")
       ).toBeInTheDocument()
-      expect(host.setSetting).toHaveBeenCalledWith("start_mode", "chat")
+      expect(host.setSetting).toHaveBeenCalledWith("start_mode", "studio")
       expect(host.setSetting).toHaveBeenCalledWith(
         "ui_first_run_v1",
         JSON.stringify({
@@ -1113,7 +1113,7 @@ describe("FirstRunOverlay", () => {
           blueprintId: "krea2-turbo",
           specsBypassed: false,
           chatModelId: null,
-          startMode: "chat",
+          startMode: "studio",
         })
       )
     })
@@ -1263,6 +1263,7 @@ describe("FirstRunOverlay", () => {
       const user = userEvent.setup()
       render(<FirstRunOverlay />)
       await screen.findByText("How do you want to start?")
+      await user.click(screen.getByRole("radio", { name: "Chat" }))
       await waitForEnabled("Continue")
       await user.click(screen.getByRole("button", { name: "Continue" }))
       await screen.findByText("Pick your first Blueprint")

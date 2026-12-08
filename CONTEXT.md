@@ -85,7 +85,7 @@ The user's generated outputs with their settings, in the studio's gallery pane a
 _Avoid_: library (for outputs), Projects
 
 **Chat mode** (Chat):
-One of the app's two modes, picked with the **Chat | Studio** toggle in the titlebar: the user asks the **Agent** in words to make and change pictures, one **Thread** at a time. It works with the Image tab's Blueprints and the image Gallery. Every picture it makes is an ordinary Gallery item with a "From chat" tag. While Chat is the mode, the titlebar nav shows a Chat item (the way back from Downloads or Settings) and the icons both modes share (Downloads, Settings). A mode, not a tab and not a kind of output.
+One of the app's two modes, picked with the **Studio | Chat** toggle in the titlebar: the user asks the **Agent** in words to make and change pictures, one **Thread** at a time. It works with the Image tab's Blueprints and the image Gallery. Every picture it makes is an ordinary Gallery item with a "From chat" tag. While Chat is the mode, the titlebar nav shows a Chat item (the way back from Downloads or Settings) and the icons both modes share (Downloads, Settings). A mode, not a tab and not a kind of output.
 _Avoid_: assistant mode, AI chat, copilot, Chat as a media category, the Chat tab
 
 **Studio mode** (Studio):

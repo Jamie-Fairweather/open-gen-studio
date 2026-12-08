@@ -4,12 +4,12 @@ import { Tabs, TabsList, TabsTab } from "@/components/ui/tabs"
 import type { AppMode } from "@/lib/app-mode"
 
 const MODES: { id: AppMode; label: string }[] = [
-  { id: "chat", label: "Chat" },
   { id: "studio", label: "Studio" },
+  { id: "chat", label: "Chat" },
 ]
 
 /**
- * The titlebar's Chat | Studio switch: a two-part segmented control (coss Tabs) that
+ * The titlebar's Studio | Chat switch: a two-part segmented control (coss Tabs) that
  * shows the current mode and asks for the other one. It doesn't change the mode itself:
  * `onSwitch` changes page, and the mode follows the page, so a cancelled switch (unsaved
  * edits kept) leaves it as it was. Clicking the selected segment calls `onSwitch` with

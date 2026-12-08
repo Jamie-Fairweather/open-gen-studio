@@ -183,7 +183,7 @@ describe("StudioChrome", () => {
     expect(screen.getByText("start-banner")).toBeInTheDocument()
   })
 
-  describe("Chat | Studio toggle", () => {
+  describe("Studio | Chat toggle", () => {
     function renderChrome() {
       return render(
         <StudioChrome>

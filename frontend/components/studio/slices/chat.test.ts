@@ -62,7 +62,13 @@ vi.mock("@/lib/host-error", async () => {
 })
 
 import { notifyHostError } from "@/lib/host-error"
+import {
+  NEW_CHAT_DRAFT,
+  uploadDraftPicture,
+  type ChatComposerDraft,
+} from "@/lib/chat/session"
 import { createTestStudioStore } from "@/test/create-test-store"
+import { selectChatContinueFrom, selectOpenChatDraft } from "./chat"
 import {
   makeBlueprint,
   makeChatAsset,
@@ -512,7 +518,7 @@ describe("chat slice: branching", () => {
       images: [],
       continueFrom: { messageId: "m1", idx: 0 },
     })
-    expect(store.getState().chatContinueFrom).toBeNull()
+    expect(selectChatContinueFrom(store.getState())).toBeNull()
     await store.getState().submitChatMessage({ text: "bigger", images: [] })
     expect(host.sendChatMessage).toHaveBeenLastCalledWith({
       threadId: "t1",
@@ -526,7 +532,7 @@ describe("chat slice: branching", () => {
     store.getState().continueChatFrom({ messageId: "m1", idx: 0 })
     host.sendChatMessage.mockRejectedValueOnce(new Error("busy"))
     await store.getState().submitChatMessage({ text: "blue", images: [] })
-    expect(store.getState().chatContinueFrom).toEqual({
+    expect(selectChatContinueFrom(store.getState())).toEqual({
       messageId: "m1",
       idx: 0,
     })
@@ -539,7 +545,7 @@ describe("chat slice: branching", () => {
     host.getChatThread.mockResolvedValueOnce(view)
     store.getState().handleChatThreadUpdated({ threadId: "t1", deleted: false })
     await vi.waitFor(() => expect(host.getChatThread).toHaveBeenCalledTimes(2))
-    expect(store.getState().chatContinueFrom).not.toBeNull()
+    expect(selectChatContinueFrom(store.getState())).not.toBeNull()
     // Another version on screen, without m1: dropped.
     host.switchChatBranch.mockResolvedValueOnce(
       makeChatThreadView(makeChatThread({ id: "t1" }), [
@@ -547,19 +553,241 @@ describe("chat slice: branching", () => {
       ])
     )
     await store.getState().showChatBranch("u9")
-    expect(store.getState().chatContinueFrom).toBeNull()
+    expect(selectChatContinueFrom(store.getState())).toBeNull()
   })
 
-  it("drops the picked picture when another thread opens or the thread closes", async () => {
+  it("keeps the picked picture with its thread while another one is open", async () => {
     const { store } = await openWithPicture()
     store.getState().continueChatFrom({ messageId: "m1", idx: 0 })
+    host.getChatThread.mockResolvedValueOnce(
+      makeChatThreadView(makeChatThread({ id: "t2" }))
+    )
     await store.getState().openChatThread("t2")
-    expect(store.getState().chatContinueFrom).toBeNull()
+    expect(selectChatContinueFrom(store.getState())).toBeNull()
+    await store.getState().openChatThread(null)
+    expect(selectChatContinueFrom(store.getState())).toBeNull()
+
+    // Back in its thread, with its message on screen: still picked.
+    await store.getState().openChatThread("t1")
+    expect(selectChatContinueFrom(store.getState())).toEqual({
+      messageId: "m1",
+      idx: 0,
+    })
+  })
+})
+
+describe("chat slice: drafts", () => {
+  const typed = (text: string) => (draft: ChatComposerDraft) => ({
+    ...draft,
+    text,
+  })
+
+  it("keeps a draft per thread, and one for a new thread", async () => {
+    const store = createTestStudioStore()
+    store.getState().updateChatDraft(null, typed("a new idea"))
+    await store.getState().openChatThread("t1")
+    expect(selectOpenChatDraft(store.getState()).text).toBe("")
+    store.getState().updateChatDraft("t1", typed("make it blue"))
+    await store.getState().openChatThread("t2")
+    store.getState().updateChatDraft("t2", typed("a cat"))
 
     await store.getState().openChatThread("t1")
-    store.getState().continueChatFrom({ messageId: "m1", idx: 0 })
+    expect(selectOpenChatDraft(store.getState()).text).toBe("make it blue")
     await store.getState().openChatThread(null)
-    expect(store.getState().chatContinueFrom).toBeNull()
+    expect(selectOpenChatDraft(store.getState()).text).toBe("a new idea")
+    expect(Object.keys(store.getState().chatDrafts).sort()).toEqual(
+      [NEW_CHAT_DRAFT, "t1", "t2"].sort()
+    )
+    // Emptied: nothing is kept for it.
+    store.getState().updateChatDraft(null, typed(""))
+    expect(store.getState().chatDrafts).not.toHaveProperty(NEW_CHAT_DRAFT)
+  })
+
+  it("drops a thread's draft when the thread is deleted, here or elsewhere", async () => {
+    const store = createTestStudioStore()
+    store.getState().updateChatDraft("t1", typed("one"))
+    store.getState().updateChatDraft("t2", typed("two"))
+    await store.getState().removeChatThread("t1")
+    expect(store.getState().chatDrafts).not.toHaveProperty("t1")
+    store.getState().handleChatThreadUpdated({ threadId: "t2", deleted: true })
+    expect(store.getState().chatDrafts).toEqual({})
+  })
+
+  it("keeps the draft of a thread the host failed to delete", async () => {
+    host.deleteChatThread.mockRejectedValueOnce(new Error("locked"))
+    const store = createTestStudioStore()
+    store.getState().updateChatDraft("t1", typed("one"))
+    await store.getState().removeChatThread("t1")
+    expect(store.getState().chatDrafts.t1?.text).toBe("one")
+  })
+
+  it("takes a deleted Gallery picture out of every draft", () => {
+    const store = createTestStudioStore()
+    const gallery = {
+      input: { kind: "gallery" as const, id: "g1" },
+      path: "C:/lib/thumbs/g1.webp",
+      version: "g1.0",
+    }
+    const upload = uploadDraftPicture("C:/lib/prompt-tools/upload_a.png")
+    store.getState().updateChatDraft("t1", (d) => ({
+      ...d,
+      pictures: [gallery, upload],
+    }))
+    store.getState().updateChatDraft(null, (d) => ({
+      ...d,
+      pictures: [gallery],
+    }))
+    store.getState().handleChatGalleryDeleted("g1")
+    expect(store.getState().chatDrafts).toEqual({
+      t1: { text: "", pictures: [upload], continueFrom: null },
+    })
+  })
+
+  it("puts Edit this picture in an empty draft, and keeps words already there", async () => {
+    const store = createTestStudioStore()
+    await store.getState().openChatThread("t1")
+    store.getState().editChatPicture({ messageId: "m1", idx: 0 })
+    expect(selectOpenChatDraft(store.getState())).toMatchObject({
+      text: "Edit this picture: ",
+      continueFrom: { messageId: "m1", idx: 0 },
+    })
+    store.getState().updateChatDraft("t1", typed("my own words"))
+    store.getState().editChatPicture({ messageId: "m1", idx: 1 })
+    expect(selectOpenChatDraft(store.getState())).toMatchObject({
+      text: "my own words",
+      continueFrom: { messageId: "m1", idx: 1 },
+    })
+    expect(store.getState().chatComposerFill?.seq).toBe(2)
+  })
+
+  it("a licence answer leaves the words and pictures being written alone", async () => {
+    const store = createTestStudioStore()
+    await store.getState().openChatThread("t1")
+    store.getState().updateChatDraft("t1", typed("half a thought"))
+    await store.getState().submitChatMessage({
+      text: "Yes, use it",
+      images: [],
+      approvedBlueprintId: "bp2",
+    })
+    expect(selectOpenChatDraft(store.getState()).text).toBe("half a thought")
+  })
+})
+
+describe("chat slice: restoring the session", () => {
+  const draft = (text: string): ChatComposerDraft => ({
+    text,
+    pictures: [],
+    continueFrom: null,
+  })
+
+  it("brings back the drafts and reopens the thread that was open", async () => {
+    const view = makeChatThreadView(makeChatThread({ id: "t1" }), [
+      makeChatMessageView({ id: "u1", role: "user", content: "a fox" }),
+      makeChatMessageView({ id: "m1", parentId: "u1" }),
+    ])
+    host.getChatThread.mockResolvedValueOnce(view)
+    const store = createTestStudioStore()
+    const restoring = store.getState().restoreChatSession({
+      v: 1,
+      threadId: "t1",
+      drafts: {
+        t1: {
+          ...draft("make it blue"),
+          continueFrom: { messageId: "m1", idx: 0 },
+        },
+        [NEW_CHAT_DRAFT]: draft("later"),
+      },
+    })
+    // Open at once, so a save meanwhile still names it.
+    expect(store.getState().activeChatThreadId).toBe("t1")
+    expect(store.getState().chatSessionLoaded).toBe(true)
+    await restoring
+    expect(store.getState().chatThreadView).toBe(view)
+    expect(selectOpenChatDraft(store.getState())).toEqual({
+      text: "make it blue",
+      pictures: [],
+      continueFrom: { messageId: "m1", idx: 0 },
+    })
+    expect(store.getState().chatDrafts[NEW_CHAT_DRAFT]?.text).toBe("later")
+    expect(notifyHostError).not.toHaveBeenCalled()
+  })
+
+  it("drops drafts of threads that are gone, and a Continue from here off the branch, quietly", async () => {
+    // t1 shows no messages now: the picked picture's message left the branch on screen.
+    const store = createTestStudioStore()
+    await store.getState().restoreChatSession({
+      v: 1,
+      threadId: "t1",
+      drafts: {
+        t1: { ...draft("blue"), continueFrom: { messageId: "m1", idx: 0 } },
+        gone: draft("lost"),
+        [NEW_CHAT_DRAFT]: draft("new"),
+      },
+    })
+    expect(store.getState().chatDrafts).toEqual({
+      t1: draft("blue"),
+      [NEW_CHAT_DRAFT]: draft("new"),
+    })
+    expect(notifyHostError).not.toHaveBeenCalled()
+  })
+
+  it("closes a thread that is gone, quietly", async () => {
+    const store = createTestStudioStore()
+    await store.getState().restoreChatSession({
+      v: 1,
+      threadId: "gone",
+      drafts: { gone: draft("lost") },
+    })
+    expect(store.getState().activeChatThreadId).toBeNull()
+    expect(store.getState().chatDrafts).toEqual({})
+    expect(host.getChatThread).not.toHaveBeenCalled()
+    expect(notifyHostError).not.toHaveBeenCalled()
+  })
+
+  it("closes a listed thread that can't be read, quietly", async () => {
+    host.getChatThread.mockRejectedValueOnce(new Error("gone"))
+    const store = createTestStudioStore()
+    await store.getState().restoreChatSession({
+      v: 1,
+      threadId: "t1",
+      drafts: {},
+    })
+    expect(store.getState().activeChatThreadId).toBeNull()
+    expect(notifyHostError).not.toHaveBeenCalled()
+  })
+
+  it("keeps what was written since launch, and a thread opened meanwhile", async () => {
+    const store = createTestStudioStore()
+    store.getState().updateChatDraft("t2", (d) => ({ ...d, text: "newer" }))
+    await store.getState().openChatThread("t2")
+    await store.getState().restoreChatSession({
+      v: 1,
+      threadId: "t1",
+      drafts: { t2: draft("older"), t1: draft("one") },
+    })
+    expect(store.getState().activeChatThreadId).toBe("t2")
+    expect(store.getState().chatDrafts.t2?.text).toBe("newer")
+    expect(store.getState().chatDrafts.t1?.text).toBe("one")
+  })
+
+  it("keeps the drafts when the thread list can't be read", async () => {
+    host.listChatThreads.mockRejectedValueOnce(new Error("db locked"))
+    const store = createTestStudioStore()
+    await store.getState().restoreChatSession({
+      v: 1,
+      threadId: null,
+      drafts: { maybe: draft("kept") },
+    })
+    expect(store.getState().chatDrafts.maybe?.text).toBe("kept")
+    expect(notifyHostError).not.toHaveBeenCalled()
+  })
+
+  it("with nothing saved, starts saving from an empty session", async () => {
+    const store = createTestStudioStore()
+    await store.getState().restoreChatSession(null)
+    expect(store.getState().chatSessionLoaded).toBe(true)
+    expect(store.getState().chatDrafts).toEqual({})
+    expect(host.listChatThreads).not.toHaveBeenCalled()
   })
 })
 

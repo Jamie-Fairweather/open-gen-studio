@@ -2,6 +2,7 @@ use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use super::data_path::pointed_mut;
 use super::Db;
 use crate::gpu::{SETTING_GPU_VENDOR, SETTING_NVIDIA_PORTABLE_OVERRIDE};
 
@@ -56,11 +57,19 @@ pub enum SettingKey {
     /// launch check stays quiet about it. Empty or no row: nothing skipped.
     #[serde(rename = "update_skipped_version")]
     UpdateSkippedVersion,
-    /// The mode the app opens in: `chat` or `studio`. Picked during setup while Chat mode
-    /// is on, changed in Settings. Anything else (or no row, as on installs from before
-    /// Chat) opens in Studio.
-    #[serde(rename = "start_mode")]
-    StartMode,
+    /// Settings → Start in: `studio` or `chat` opens in that mode at every launch; anything
+    /// else (`last`, or no row, as on every install from before it) opens where the app was
+    /// left ([`Self::LastMode`]). Setup never writes it: its pick only decides where the
+    /// first launch lands.
+    #[serde(rename = "start_in")]
+    StartIn,
+    /// The mode the app was last in (`studio` or `chat`), for Start in's "Where I left off".
+    #[serde(rename = "ui_last_mode")]
+    LastMode,
+    /// Chat's last session (JSON): the open thread, and each thread's unsent draft with the
+    /// pictures waiting in it.
+    #[serde(rename = "ui_chat_session_v1")]
+    ChatSession,
 }
 
 impl SettingKey {
@@ -80,7 +89,9 @@ impl SettingKey {
         Self::ExportParameters,
         Self::SmallerModelFiles,
         Self::UpdateSkippedVersion,
-        Self::StartMode,
+        Self::StartIn,
+        Self::LastMode,
+        Self::ChatSession,
     ];
 
     /// The `settings.key` this setting is stored under (the same text the screens send).
@@ -99,7 +110,9 @@ impl SettingKey {
             Self::ExportParameters => "export_parameters",
             Self::SmallerModelFiles => "smaller_model_files",
             Self::UpdateSkippedVersion => "update_skipped_version",
-            Self::StartMode => "start_mode",
+            Self::StartIn => "start_in",
+            Self::LastMode => "ui_last_mode",
+            Self::ChatSession => "ui_chat_session_v1",
         }
     }
 }
@@ -116,33 +129,54 @@ const STUDIO_SESSION_PATH_FIELDS: &[&str] = &[
     "/startImage/maskPath",
 ];
 
+/// The paths in the Chat session (JSON pointers, `*` for every draft and every picture in
+/// it), written by `frontend/lib/chat/session.ts`: each picture waiting in a thread's draft,
+/// as the file it shows (`path`: the upload, or the Gallery picture's thumbnail) and, for
+/// an upload, the file Send reads (`input.path`).
+const CHAT_SESSION_PATH_FIELDS: &[&str] = &[
+    "/drafts/*/pictures/*/path",
+    "/drafts/*/pictures/*/input/path",
+];
+
+/// The sessions that show image files, each with its path fields: the upload sweep keeps
+/// those files ([`Db::session_paths`]).
+const SESSIONS: &[(SettingKey, &[&str])] = &[
+    (SettingKey::StudioSession, STUDIO_SESSION_PATH_FIELDS),
+    (SettingKey::ChatSession, CHAT_SESSION_PATH_FIELDS),
+];
+
 /// The paths in setting `key`'s JSON value (JSON pointers), stored relative to the library
-/// folder. Only the Studio session holds any ([`STUDIO_SESSION_PATH_FIELDS`]).
+/// folder. Only the sessions hold any ([`SESSIONS`]).
 pub(super) fn setting_path_fields(key: &str) -> &'static [&'static str] {
-    if key == SettingKey::StudioSession.as_str() {
-        STUDIO_SESSION_PATH_FIELDS
-    } else {
-        &[]
-    }
+    SESSIONS
+        .iter()
+        .find(|(session, _)| session.as_str() == key)
+        .map_or(&[], |(_, fields)| fields)
 }
 
-/// The paths set in a Studio session's JSON (`session`), each of a list's in order,
+/// The paths set in a session's JSON (`session`) at `fields`, each of a list's in order,
 /// skipping empty and missing ones.
-fn session_paths_in(session: &str) -> Vec<String> {
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(session) else {
+fn session_paths_in(session: &str, fields: &[&str]) -> Vec<String> {
+    let Ok(mut json) = serde_json::from_str::<serde_json::Value>(session) else {
         return Vec::new();
     };
-    STUDIO_SESSION_PATH_FIELDS
-        .iter()
-        .filter_map(|field| json.pointer(field))
-        .flat_map(|value| match value {
-            serde_json::Value::Array(items) => items.iter().collect::<Vec<_>>(),
-            one => vec![one],
-        })
-        .filter_map(serde_json::Value::as_str)
-        .filter(|p| !p.trim().is_empty())
-        .map(str::to_string)
-        .collect()
+    let mut out = Vec::new();
+    for field in fields {
+        for value in pointed_mut(&mut json, field) {
+            let items: Vec<&serde_json::Value> = match value {
+                serde_json::Value::Array(items) => items.iter().collect(),
+                one => vec![&*one],
+            };
+            out.extend(
+                items
+                    .into_iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .filter(|p| !p.trim().is_empty())
+                    .map(str::to_string),
+            );
+        }
+    }
+    out
 }
 
 impl Db {
@@ -191,18 +225,21 @@ impl Db {
         Ok(())
     }
 
-    /// The image files the saved Studio session shows (the Vary start image and its inpaint
-    /// mask, the Image-to-Prompt image), resolved under the library folder. The upload sweep
-    /// keeps them, so the session still shows them after a restart. Empty when no session
-    /// is saved or it is not valid JSON.
+    /// The image files the saved sessions show (the Studio's Vary start image and its
+    /// inpaint mask and Image-to-Prompt images; the pictures waiting in Chat's drafts),
+    /// resolved under the library folder. The upload sweep keeps them, so the sessions still
+    /// show them after a restart. A session that is not saved, or not valid JSON, names none.
     ///
     /// # Errors
     /// When the settings table can't be read.
-    pub fn studio_session_paths(&self) -> Result<Vec<String>, String> {
-        Ok(self
-            .get_setting(SettingKey::StudioSession.as_str())?
-            .map(|session| session_paths_in(&session))
-            .unwrap_or_default())
+    pub fn session_paths(&self) -> Result<Vec<String>, String> {
+        let mut out = Vec::new();
+        for (key, fields) in SESSIONS {
+            if let Some(session) = self.get_setting(key.as_str())? {
+                out.extend(session_paths_in(&session, fields));
+            }
+        }
+        Ok(out)
     }
 
     pub fn delete_setting(&self, key: &str) -> Result<(), String> {
@@ -235,12 +272,15 @@ mod tests {
             "startImage": { "path": "C:/lib/a.png", "maskPath": "C:/lib/m.png", "sourceId": "g1" },
         });
         assert_eq!(
-            session_paths_in(&full.to_string()),
+            session_paths_in(&full.to_string(), STUDIO_SESSION_PATH_FIELDS),
             vec!["C:/lib/a.png".to_string(), "C:/lib/m.png".to_string()]
         );
         let no_mask =
             serde_json::json!({ "startImage": { "path": "C:/lib/a.png", "maskPath": "" } });
-        assert_eq!(session_paths_in(&no_mask.to_string()), vec!["C:/lib/a.png"]);
+        assert_eq!(
+            session_paths_in(&no_mask.to_string(), STUDIO_SESSION_PATH_FIELDS),
+            vec!["C:/lib/a.png"]
+        );
         for junk in [
             "",
             "not json",
@@ -249,7 +289,10 @@ mod tests {
             r#"{"startImage":{"path":7}}"#,
             r#"{"imageToPrompt":{"imagePaths":[7, "", null]}}"#,
         ] {
-            assert!(session_paths_in(junk).is_empty(), "{junk}");
+            assert!(
+                session_paths_in(junk, STUDIO_SESSION_PATH_FIELDS).is_empty(),
+                "{junk}"
+            );
         }
     }
 
@@ -260,12 +303,66 @@ mod tests {
             "startImage": { "path": "C:/lib/s.png" },
         });
         assert_eq!(
-            session_paths_in(&session.to_string()),
+            session_paths_in(&session.to_string(), STUDIO_SESSION_PATH_FIELDS),
             vec!["C:/lib/a.png", "C:/lib/b.png", "C:/lib/s.png"]
         );
         // A session an older build saved names one image.
         let old = serde_json::json!({ "imageToPrompt": { "imagePath": "C:/lib/a.png" } });
-        assert_eq!(session_paths_in(&old.to_string()), vec!["C:/lib/a.png"]);
+        assert_eq!(
+            session_paths_in(&old.to_string(), STUDIO_SESSION_PATH_FIELDS),
+            vec!["C:/lib/a.png"]
+        );
+    }
+
+    #[test]
+    fn a_chat_session_names_the_pictures_waiting_in_every_draft() {
+        let session = serde_json::json!({
+            "v": 1,
+            "threadId": "t1",
+            "drafts": {
+                "t1": {
+                    "text": "make it blue",
+                    "pictures": [
+                        {
+                            "input": { "kind": "file", "path": "C:/lib/prompt-tools/upload_a.png" },
+                            "path": "C:/lib/prompt-tools/upload_a.png",
+                        },
+                        {
+                            "input": { "kind": "gallery", "id": "g1" },
+                            "path": "C:/lib/gallery/thumbs/g1.webp",
+                        },
+                    ],
+                },
+                "new": {
+                    "pictures": [{
+                        "input": { "kind": "file", "path": "C:/lib/prompt-tools/upload_b.png" },
+                        "path": "C:/lib/prompt-tools/upload_b.png",
+                    }],
+                },
+            },
+        });
+        let mut paths = session_paths_in(&session.to_string(), CHAT_SESSION_PATH_FIELDS);
+        paths.sort();
+        paths.dedup();
+        assert_eq!(
+            paths,
+            vec![
+                "C:/lib/gallery/thumbs/g1.webp",
+                "C:/lib/prompt-tools/upload_a.png",
+                "C:/lib/prompt-tools/upload_b.png",
+            ]
+        );
+        assert_eq!(
+            setting_path_fields(SettingKey::ChatSession.as_str()),
+            CHAT_SESSION_PATH_FIELDS
+        );
+        assert!(setting_path_fields(SettingKey::LastMode.as_str()).is_empty());
+        for junk in ["", "{}", r#"{"drafts":[]}"#, r#"{"drafts":{"t1":null}}"#] {
+            assert!(
+                session_paths_in(junk, CHAT_SESSION_PATH_FIELDS).is_empty(),
+                "{junk}"
+            );
+        }
     }
 
     #[test]

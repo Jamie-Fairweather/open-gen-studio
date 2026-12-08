@@ -20,6 +20,8 @@ const {
   tabFromPath,
   blueprintSession,
   unlistenClose,
+  watchChatSession,
+  unwatchChatSession,
 } = await vi.hoisted(async () => {
   const { makeBlueprintDetail } = await import("@/test/fixtures")
   const state: Record<string, unknown> = {}
@@ -53,6 +55,8 @@ const {
     blueprintSession,
     tabFromPath: vi.fn(() => "image"),
     unlistenClose: vi.fn(),
+    watchChatSession: vi.fn((_store: unknown) => unwatchChatSession),
+    unwatchChatSession: vi.fn(),
   }
 })
 
@@ -106,6 +110,10 @@ vi.mock("./startup-hydrate", () => ({
 }))
 vi.mock("./close-flush", () => ({
   registerCloseFlush: () => unlistenClose,
+}))
+vi.mock("../slices/chat-session-persist", () => ({
+  watchChatSession: (...a: Parameters<typeof watchChatSession>) =>
+    watchChatSession(...a),
 }))
 
 import { StudioBootstrap } from "./studio-bootstrap"
@@ -218,6 +226,9 @@ describe("StudioBootstrap", () => {
     )
     expect(cleanupHostListeners).toHaveBeenCalled()
     expect(unlistenClose).toHaveBeenCalled()
+    // The Chat session was watched while the desktop app ran, and no longer is.
+    expect(watchChatSession).toHaveBeenCalled()
+    expect(unwatchChatSession).toHaveBeenCalled()
   })
 
   it("loads no Blueprint detail until the saved session is loaded", async () => {

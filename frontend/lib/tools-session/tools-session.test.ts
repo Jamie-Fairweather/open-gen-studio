@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest"
 import {
-  currentToolsPath,
   isKnownToolsPath,
   parseToolsSessionFields,
   serializeToolsSession,
@@ -238,16 +237,6 @@ describe("tools-session", () => {
   it("knows tools routes and parses persisted tool fields", () => {
     expect(isKnownToolsPath(null)).toBe(false)
     expect(isKnownToolsPath("/tools")).toBe(true)
-    expect(currentToolsPath()).toBeNull()
-
-    const prev = globalThis.window
-    // @ts-expect-error test shim
-    globalThis.window = { location: { pathname: "/tools/image-to-prompt" } }
-    expect(currentToolsPath()).toBe("/tools/image-to-prompt")
-    // @ts-expect-error restore
-    globalThis.window = { location: { pathname: "/image" } }
-    expect(currentToolsPath()).toBeNull()
-    globalThis.window = prev
 
     const parsed = parseToolsSessionFields({
       toolsPath: "/tools",
@@ -344,5 +333,25 @@ describe("tools-session", () => {
     })
     expect(ser.toolsPath).toBeNull()
     expect(ser.imageToPrompt.format).toBe("general")
+  })
+
+  it("saves the last Studio page as the Tools page when it is one, wherever the app is now", () => {
+    const tools = {
+      imageToPrompt: parseToolsSessionFields({}).imageToPrompt,
+      promptEnhance: parseToolsSessionFields({}).promptEnhance,
+    }
+    // Closed in Chat (or on Settings) after using a Tools page: that page is kept.
+    expect(
+      serializeToolsSession({
+        ...tools,
+        lastStudioPath: "/tools/prompt-enhancer",
+      }).toolsPath
+    ).toBe("/tools/prompt-enhancer")
+    expect(
+      serializeToolsSession({ ...tools, lastStudioPath: "/image" }).toolsPath
+    ).toBeNull()
+    expect(
+      serializeToolsSession({ ...tools, lastStudioPath: "/creator" }).toolsPath
+    ).toBeNull()
   })
 })

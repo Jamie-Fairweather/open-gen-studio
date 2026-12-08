@@ -42,13 +42,6 @@ export function isKnownToolsPath(
   return Boolean(path && KNOWN_TOOLS_PATHS.has(path))
 }
 
-/** Current tools route, or null when not on /tools (so reopen stays on image). */
-export function currentToolsPath(): string | null {
-  if (typeof window === "undefined") return null
-  const path = window.location.pathname
-  return isKnownToolsPath(path) ? path : null
-}
-
 function parseFormat(v: unknown): PromptFormatId {
   const s = asString(v, "general")
   if (s === "structured" || s === "graphicDesign" || s === "json") return s
@@ -130,7 +123,11 @@ export function serializeToolsSession(
   state: ToolsSessionSource
 ): ToolsSessionV1 {
   return {
-    toolsPath: currentToolsPath(),
+    // The last Studio page, not the page on screen: closed in Chat (or on Settings), the
+    // app still goes back to the Tools page Studio had open.
+    toolsPath: isKnownToolsPath(state.lastStudioPath)
+      ? state.lastStudioPath
+      : null,
     imageToPrompt: {
       // An upload is a temporary copy (possibly a personal photo): never saved.
       imagePaths: state.imageToPrompt.imagePaths.filter(

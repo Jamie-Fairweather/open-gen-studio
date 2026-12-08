@@ -6,8 +6,9 @@
 //!   picked from disk (or an inpaint mask they painted, or one Select by name made), saved so
 //!   the panel (Image to Prompt, or the Studio's start or control image) can show it and run
 //!   on it. It is deleted when the panel lets go of it ([`discard_upload`]) and at launch
-//!   ([`sweep`]), unless a job in the queue still reads it or the saved Studio session still
-//!   shows it (the Vary start image and its mask, which are kept across a restart).
+//!   ([`sweep`]), unless a job in the queue still reads it or a saved session still shows it
+//!   (the Studio's Vary start image and its mask, or a picture waiting in a Chat draft, which
+//!   are kept across a restart).
 //! - A *staged input* (`ComfyUI/input/oga_prompt_*`, `oga_upscale_*` for an Upscale job,
 //!   `oga_img2img_*` for a Vary, `oga_mask_*` for an inpaint mask, `oga_control_*` for a
 //!   ControlNet image, `oga_style_*` for a style reference picture, or `oga_segment_*` for
@@ -19,7 +20,7 @@
 
 use crate::comfy;
 use crate::commands::AppState;
-use crate::db::Job;
+use crate::db::{Db, Job};
 use crate::gpu_jobs::{self, JobKind};
 use crate::image_bytes::{self, format_extension, UNSUPPORTED_IMAGE};
 use image::imageops::FilterType;
@@ -555,13 +556,18 @@ fn paths_in_use(jobs: &[Job]) -> HashSet<String> {
         .collect()
 }
 
-/// Image paths the saved Studio session shows (the Vary start image and its mask), kept
-/// for the next launch to show again.
+/// Image paths the saved sessions show (the Studio's Vary start image and its mask, the
+/// pictures waiting in Chat's drafts), kept for the next launch to show again.
 fn session_paths(app: &AppHandle) -> Result<HashSet<String>, String> {
     let state = app.state::<AppState>();
     let db = state.db.lock().map_err(|e| e.to_string())?;
+    saved_session_paths(&db)
+}
+
+/// [`session_paths`] read from `db`, as path keys.
+fn saved_session_paths(db: &Db) -> Result<HashSet<String>, String> {
     Ok(db
-        .studio_session_paths()?
+        .session_paths()?
         .iter()
         .map(|p| path_key(Path::new(p)))
         .collect())
@@ -644,8 +650,8 @@ pub(crate) fn unused_library_uploads(library: &Path, keep: &HashSet<String>) -> 
     unused_uploads(&library.join(UPLOADS_DIR), keep)
 }
 
-/// Image copies that may be deleted now: uploads no queued job reads and the saved Studio
-/// session doesn't show, and staged inputs while no job is running (any GPU job kind may be
+/// Image copies that may be deleted now: uploads no queued job reads and no saved session
+/// shows, and staged inputs while no job is running (any GPU job kind may be
 /// reading one: Prompt Tools, an Upscale, or a Vary generate).
 ///
 /// # Errors
@@ -889,6 +895,37 @@ mod tests {
         let elsewhere = dir.join("sub").join(old.file_name().unwrap());
         assert!(!is_upload(&dir, &elsewhere));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_sweep_keeps_the_pictures_waiting_in_a_chat_draft() {
+        let library = tmp("chat-draft");
+        let dir = library.join(UPLOADS_DIR);
+        fs::create_dir_all(&dir).unwrap();
+        let drafted = save_upload(&dir, &encoded(ImageFormat::Png, 2, 2)).unwrap();
+        let sent = save_upload(&dir, &encoded(ImageFormat::Png, 2, 2)).unwrap();
+        let db = Db::open(&library).unwrap();
+        let draft = drafted.display().to_string();
+        let session = serde_json::json!({
+            "v": 1,
+            "threadId": null,
+            "drafts": { "new": { "text": "", "pictures": [
+                { "input": { "kind": "file", "path": draft }, "path": draft },
+                { "input": { "kind": "gallery", "id": "g1" }, "path": null },
+            ] } },
+        });
+        db.set_setting(
+            crate::db::SettingKey::ChatSession.as_str(),
+            &session.to_string(),
+        )
+        .unwrap();
+        // Only the upload no draft holds any more goes.
+        assert_eq!(
+            unused_library_uploads(&library, &saved_session_paths(&db).unwrap()),
+            vec![sent]
+        );
+        drop(db);
+        let _ = fs::remove_dir_all(&library);
     }
 
     #[test]

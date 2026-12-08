@@ -19,11 +19,21 @@ import {
   type KeyboardEvent,
 } from "react"
 import { pasteClipboardImage } from "@/components/studio/slices/paste-image"
-import type { ChatDraft } from "@/components/studio/slices/chat"
+import {
+  selectOpenChatDraft,
+  type ChatDraft,
+} from "@/components/studio/slices/chat"
 import { useStudioStore } from "@/components/studio/store"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { WithTooltip } from "@/components/ui/tooltip"
+import {
+  galleryDraftPicture,
+  sameChatInput,
+  uploadDraftPicture,
+  type ChatComposerDraft,
+  type ChatDraftPicture,
+} from "@/lib/chat/session"
 import {
   gallerySrc,
   galleryThumbSrc,
@@ -48,14 +58,30 @@ const DESKTOP_ONLY = "Adding a picture needs the desktop app."
 /** Gallery pictures the picker shows. */
 const GALLERY_SHOWN = 30
 
-/** A picture waiting in the composer, with the URL that shows it. */
-type Attachment = { input: ChatImageInput; src: string }
+/** The URL that shows a picture waiting in the composer. */
+function pictureSrc(picture: ChatDraftPicture): string {
+  return gallerySrc(picture.path, picture.version)
+}
 
-/** The same picture twice is one attachment. */
-function sameInput(a: ChatImageInput, b: ChatImageInput): boolean {
-  if (a.kind === "gallery" && b.kind === "gallery") return a.id === b.id
-  if (a.kind === "file" && b.kind === "file") return a.path === b.path
-  return false
+/** `draft` with `picture` added at the end, unless it is there already. */
+function withPicture(
+  draft: ChatComposerDraft,
+  picture: ChatDraftPicture
+): ChatComposerDraft {
+  return draft.pictures.some((p) => sameChatInput(p.input, picture.input))
+    ? draft
+    : { ...draft, pictures: [...draft.pictures, picture] }
+}
+
+/** `draft` without the picture `input`. */
+function withoutPicture(
+  draft: ChatComposerDraft,
+  input: ChatImageInput
+): ChatComposerDraft {
+  const pictures = draft.pictures.filter((p) => !sameChatInput(p.input, input))
+  return pictures.length === draft.pictures.length
+    ? draft
+    : { ...draft, pictures }
 }
 
 /** True when a drag carries files (not text or a link). */
@@ -86,29 +112,26 @@ export type ComposerProps = {
  * line. While a turn runs, Stop ends it (the chat model thinking or a picture being made).
  * The Thinking switch is Chat's one setting for every thread; the host keeps it. A
  * picture's Edit pill puts "Edit this picture: " in an empty composer and focuses it.
+ *
+ * Each thread keeps its own draft in the store (the words, the pictures and Continue from
+ * here), so opening another thread, or restarting the app, brings it back.
  */
 export function Composer({ running, onSend, onStop }: ComposerProps) {
   const gallery = useStudioStore((s) => s.gallery)
   const thinking = useStudioStore((s) => s.chatThinking)
   const changeChatThinking = useStudioStore((s) => s.changeChatThinking)
   const fill = useStudioStore((s) => s.chatComposerFill)
-  const [text, setText] = useState("")
-  const [attachments, setAttachments] = useState<Attachment[]>([])
+  const threadId = useStudioStore((s) => s.activeChatThreadId)
+  const draft = useStudioStore(selectOpenChatDraft)
+  const updateChatDraft = useStudioStore((s) => s.updateChatDraft)
+  const { text, pictures } = draft
   const [sending, setSending] = useState(false)
   const [dropping, setDropping] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
-  // The last fill taken, so each new one lands once; one from before this composer
-  // mounted counts as taken.
-  const [takenFill, setTakenFill] = useState(fill)
   const fileRef = useRef<HTMLInputElement>(null)
   const textRef = useRef<HTMLTextAreaElement>(null)
+  // A fill from before this composer mounted has been focused already.
   const focusedFill = useRef(fill)
-
-  if (fill !== takenFill) {
-    setTakenFill(fill)
-    // Words already written stay: the pill only starts an empty message.
-    if (fill && !text.trim()) setText(fill.text)
-  }
 
   useEffect(() => {
     if (!fill || fill === focusedFill.current) return
@@ -123,24 +146,20 @@ export function Composer({ running, onSend, onStop }: ComposerProps) {
   const pickerId = useId()
 
   const canSend =
-    !running && !sending && (text.trim() !== "" || attachments.length > 0)
+    !running && !sending && (text.trim() !== "" || pictures.length > 0)
   const galleryPictures = gallery
     .filter((item) => item.category === "image")
     .slice(0, GALLERY_SHOWN)
 
-  function add(next: Attachment) {
-    setAttachments((prev) =>
-      prev.some((a) => sameInput(a.input, next.input)) ? prev : [...prev, next]
-    )
-  }
-
-  function addUpload(path: string) {
-    add({ input: { kind: "file", path }, src: gallerySrc(path) })
+  /** Add the upload at `path` to thread `of`'s draft (the thread on screen when it began). */
+  function addUpload(of: string | null, path: string) {
+    updateChatDraft(of, (d) => withPicture(d, uploadDraftPicture(path)))
   }
 
   /** Save dropped or uploaded `files` as uploads and add them. Shows its own failures. */
   async function addFiles(files: File[]) {
     if (files.length === 0) return
+    const of = threadId
     if (!isTauri()) {
       notifyInfo("Desktop app only", DESKTOP_ONLY, PICTURE_TOAST_ID)
       return
@@ -154,6 +173,7 @@ export function Composer({ running, onSend, onStop }: ComposerProps) {
       }
       try {
         addUpload(
+          of,
           await saveTempToolImage(new Uint8Array(await file.arrayBuffer()))
         )
       } catch (e) {
@@ -164,34 +184,36 @@ export function Composer({ running, onSend, onStop }: ComposerProps) {
 
   /** Add the picture on the clipboard. Shows its own failures. */
   async function paste() {
+    const of = threadId
     const path = await pasteClipboardImage({
       title: PICTURE_FAILED,
       id: PICTURE_TOAST_ID,
       desktopOnly: DESKTOP_ONLY,
     })
-    if (path) addUpload(path)
+    if (path) addUpload(of, path)
   }
 
   function togglePicked(item: GalleryItem) {
-    const input: ChatImageInput = { kind: "gallery", id: item.id }
-    setAttachments((prev) =>
-      prev.some((a) => sameInput(a.input, input))
-        ? prev.filter((a) => !sameInput(a.input, input))
-        : [...prev, { input, src: galleryThumbSrc(item) }]
+    const picture = galleryDraftPicture(item)
+    updateChatDraft(threadId, (d) =>
+      d.pictures.some((p) => sameChatInput(p.input, picture.input))
+        ? withoutPicture(d, picture.input)
+        : withPicture(d, picture)
     )
   }
 
   async function send() {
     if (!canSend) return
+    const of = threadId
     setSending(true)
     try {
       const sent = await onSend({
         text: text.trim(),
-        images: attachments.map((a) => a.input),
+        images: pictures.map((p) => p.input),
       })
       if (sent) {
-        setText("")
-        setAttachments([])
+        // Sent: the thread's draft starts again (Continue from here is the send's to drop).
+        updateChatDraft(of, (d) => ({ ...d, text: "", pictures: [] }))
         setPickerOpen(false)
       }
     } finally {
@@ -291,8 +313,8 @@ export function Composer({ running, onSend, onStop }: ComposerProps) {
                 className="grid max-h-40 grid-cols-6 gap-1.5 overflow-y-auto sm:grid-cols-8"
               >
                 {galleryPictures.map((item, i) => {
-                  const picked = attachments.some((a) =>
-                    sameInput(a.input, { kind: "gallery", id: item.id })
+                  const picked = pictures.some((p) =>
+                    sameChatInput(p.input, { kind: "gallery", id: item.id })
                   )
                   return (
                     <li key={item.id}>
@@ -324,30 +346,33 @@ export function Composer({ running, onSend, onStop }: ComposerProps) {
 
         <ContinueFromNote />
 
-        {attachments.length > 0 ? (
+        {pictures.length > 0 ? (
           <ul
             aria-label="Pictures to send"
             className="flex flex-wrap gap-2 px-4 pt-3"
           >
-            {attachments.map((a, i) => (
+            {pictures.map((p, i) => (
               <li
-                key={a.input.kind === "gallery" ? a.input.id : a.input.path}
+                key={p.input.kind === "gallery" ? p.input.id : p.input.path}
                 className="relative size-16 overflow-hidden rounded-lg bg-muted"
               >
                 {/* eslint-disable-next-line @next/next/no-img-element -- a local picture */}
                 <img
-                  src={a.src}
+                  src={pictureSrc(p)}
                   alt={`Attachment ${i + 1}`}
                   className="size-full object-cover"
+                  // A picture a restart left in the draft may be gone (deleted from disk):
+                  // it leaves the draft quietly, as it could never be sent.
+                  onError={() =>
+                    updateChatDraft(threadId, (d) => withoutPicture(d, p.input))
+                  }
                 />
                 <button
                   type="button"
                   aria-label={`Remove picture ${i + 1}`}
                   className="absolute top-1 right-1 inline-flex size-6 items-center justify-center rounded-md border border-border/80 bg-background/90 text-foreground outline-none hover:bg-background focus-visible:ring-2 focus-visible:ring-ring"
                   onClick={() =>
-                    setAttachments((prev) =>
-                      prev.filter((x) => !sameInput(x.input, a.input))
-                    )
+                    updateChatDraft(threadId, (d) => withoutPicture(d, p.input))
                   }
                 >
                   <XIcon className="size-3.5" />
@@ -363,7 +388,10 @@ export function Composer({ running, onSend, onStop }: ComposerProps) {
           aria-describedby={hintId}
           aria-keyshortcuts="Enter"
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            const value = e.target.value
+            updateChatDraft(threadId, (d) => ({ ...d, text: value }))
+          }}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
           placeholder="Ask for a picture, or say what to change."

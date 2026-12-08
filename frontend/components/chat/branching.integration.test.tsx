@@ -194,6 +194,7 @@ vi.mock(
   }
 )
 
+import { selectChatContinueFrom } from "@/components/studio/slices/chat"
 import { useStudioStore } from "@/components/studio/store"
 import { expectNoAxeViolations } from "@/test/axe"
 import { makeBlueprint, makePromptToolsModels } from "@/test/fixtures"
@@ -409,7 +410,7 @@ describe("branching", () => {
     ).toBeInTheDocument()
     // Sent once: the next message follows the new branch.
     expect(composer).not.toHaveTextContent("continues from this picture")
-    expect(useStudioStore.getState().chatContinueFrom).toBeNull()
+    expect(selectChatContinueFrom(useStudioStore.getState())).toBeNull()
     expectKept(before)
   })
 
@@ -442,7 +443,7 @@ describe("branching", () => {
       within(replies()[0]!).getByRole("button", { name: "Edit" })
     )
     expect(box).toHaveValue("keep this")
-    expect(useStudioStore.getState().chatContinueFrom).toEqual({
+    expect(selectChatContinueFrom(useStudioStore.getState())).toEqual({
       messageId: "m2",
       idx: 0,
     })

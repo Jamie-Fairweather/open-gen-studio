@@ -3340,11 +3340,19 @@ export type SettingKey =
    */
   | "update_skipped_version"
   /**
-   *  The mode the app opens in: `chat` or `studio`. Picked during setup while Chat mode
-   *  is on, changed in Settings. Anything else (or no row, as on installs from before
-   *  Chat) opens in Studio.
+   *  Settings → Start in: `studio` or `chat` opens in that mode at every launch; anything
+   *  else (`last`, or no row, as on every install from before it) opens where the app was
+   *  left ([`Self::LastMode`]). Setup never writes it: its pick only decides where the
+   *  first launch lands.
    */
-  | "start_mode"
+  | "start_in"
+  /**  The mode the app was last in (`studio` or `chat`), for Start in's "Where I left off". */
+  | "ui_last_mode"
+  /**
+   *  Chat's last session (JSON): the open thread, and each thread's unsent draft with the
+   *  pictures waiting in it.
+   */
+  | "ui_chat_session_v1"
 
 /**  Space one part of the library takes. */
 export type StorageCategory = {

@@ -188,26 +188,46 @@ describe("SettingsPanel", () => {
       host.isTauri.mockReturnValue(true)
     })
 
-    it("shows Studio for an install with no start mode saved, and saves a change", async () => {
+    it("offers Where I left off, Studio and Chat, with Where I left off for an install that saved none", async () => {
       const user = userEvent.setup()
       const { unmount } = render(<SettingsPanel {...props()} />)
       const group = await screen.findByRole("radiogroup", { name: "Start in" })
+      const radios = within(group).getAllByRole("radio")
+      const last = within(group).getByRole("radio", {
+        name: "Where I left off",
+      })
       const studio = within(group).getByRole("radio", { name: "Studio" })
       const chat = within(group).getByRole("radio", { name: "Chat" })
+      expect(radios).toHaveLength(3)
       await waitFor(() => expect(chat).not.toHaveAttribute("aria-disabled"))
-      expect(studio).toHaveAttribute("aria-checked", "true")
+      expect(last).toHaveAttribute("aria-checked", "true")
+      expect(studio).toHaveAttribute("aria-checked", "false")
 
       await user.click(chat)
-      expect(host.setSetting).toHaveBeenCalledWith("start_mode", "chat")
+      expect(host.setSetting).toHaveBeenCalledWith("start_in", "chat")
       await waitFor(() => expect(chat).toHaveAttribute("aria-checked", "true"))
+      await user.click(last)
+      expect(host.setSetting).toHaveBeenLastCalledWith("start_in", "last")
+      await waitFor(() => expect(last).toHaveAttribute("aria-checked", "true"))
       unmount()
 
-      host.listSettings.mockResolvedValue({ start_mode: "chat" })
+      host.listSettings.mockResolvedValue({ start_in: "studio" })
       render(<SettingsPanel {...props()} />)
-      const reread = await screen.findByRole("radio", { name: "Chat" })
+      const reread = await screen.findByRole("radio", { name: "Studio" })
       await waitFor(() =>
         expect(reread).toHaveAttribute("aria-checked", "true")
       )
+    })
+
+    it("ignores the start mode an older build saved during setup", async () => {
+      // Setup used to save its pick as a forced start mode; that row means nothing now.
+      host.listSettings.mockResolvedValue({ start_mode: "chat" })
+      render(<SettingsPanel {...props()} />)
+      const last = await screen.findByRole("radio", {
+        name: "Where I left off",
+      })
+      await waitFor(() => expect(last).not.toHaveAttribute("aria-disabled"))
+      expect(last).toHaveAttribute("aria-checked", "true")
     })
 
     it("keeps the old choice when the save fails", async () => {
@@ -218,10 +238,9 @@ describe("SettingsPanel", () => {
       await waitFor(() => expect(chat).not.toHaveAttribute("aria-disabled"))
       await user.click(chat)
       await waitFor(() => expect(notifyHostError).toHaveBeenCalled())
-      expect(screen.getByRole("radio", { name: "Studio" })).toHaveAttribute(
-        "aria-checked",
-        "true"
-      )
+      expect(
+        screen.getByRole("radio", { name: "Where I left off" })
+      ).toHaveAttribute("aria-checked", "true")
     })
 
     it("has no axe violations", async () => {

@@ -9,7 +9,6 @@ import type {
   ImageSessionV1,
 } from "@/lib/blueprint-session/types"
 import {
-  currentToolsPath,
   isKnownToolsPath,
   parseToolsSessionFields,
   serializeToolsSession,
@@ -22,7 +21,7 @@ import type {
 import { SETTING_STUDIO_SESSION } from "./helpers"
 
 export { SETTING_STUDIO_SESSION }
-export { currentToolsPath, isKnownToolsPath }
+export { isKnownToolsPath }
 export {
   overlayControlValues,
   overlaySessionControls,

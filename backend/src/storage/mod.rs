@@ -13,6 +13,10 @@
 //! Prompt Tools model and the old one older builds installed are listed on their own
 //! ([`StorageExtra`]): their catalogs always list their files, so they are never "unused",
 //! and each one is removed by its Catalog row's Uninstall.
+//!
+//! The image safety check's classifier is never "unused" either (its catalog entry is
+//! [`model_uninstall::PackRef::SafetyCheck`]), and it has no row: every Official Blueprint
+//! needs it, so removing it would only download it again. Its space counts under Models.
 
 mod scan;
 pub mod wipe;

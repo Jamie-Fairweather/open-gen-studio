@@ -149,6 +149,12 @@ describe("chat page", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
     )
+
+    // Ctrl+Shift+G opens it in Chat too.
+    await userEvent.keyboard("{Control>}{Shift>}g{/Shift}{/Control}")
+    expect(
+      await screen.findByRole("dialog", { name: /^Image Gallery/ })
+    ).toBeInTheDocument()
   })
 
   it("says the chat is opening, not 'start a new chat', while an unlisted thread loads", async () => {

@@ -3,6 +3,7 @@ import {
   bytesToGb,
   FIRST_RUN_RECOMMENDED,
   resolveFirstRunStep,
+  savedStartMode,
 } from "./helpers"
 import type {
   FirstRunCatalogRow,
@@ -60,5 +61,9 @@ export function resumeFirstRun(
     blueprintId,
     specsBypassed: Boolean(input.persisted?.specsBypassed),
     chatModelId: input.persisted?.chatModelId ?? null,
+    // With Chat off the start mode isn't asked for, so an older save isn't read as one.
+    startMode: input.chatEnabled
+      ? savedStartMode(input.persisted)
+      : (input.persisted?.startMode ?? null),
   }
 }

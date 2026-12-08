@@ -3324,6 +3324,12 @@ export type SettingKey =
    *  launch check stays quiet about it. Empty or no row: nothing skipped.
    */
   | "update_skipped_version"
+  /**
+   *  The mode the app opens in: `chat` or `studio`. Picked during setup while Chat mode
+   *  is on, changed in Settings. Anything else (or no row, as on installs from before
+   *  Chat) opens in Studio.
+   */
+  | "start_mode"
 
 /**  Space one part of the library takes. */
 export type StorageCategory = {

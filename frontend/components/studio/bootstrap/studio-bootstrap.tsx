@@ -45,10 +45,11 @@ export function StudioBootstrap({ children }: { children: ReactNode }) {
     useStudioStore.getState().setDesktop(desktop)
   }, [desktop])
 
-  // Sync before paint so tab-scoped selectors don't lag a frame behind the route.
+  // Sync before paint so tab-scoped selectors (and the titlebar's mode) don't lag a
+  // frame behind the route.
   useLayoutEffect(() => {
-    useStudioStore.getState().setStudioTab(studioTab)
-  }, [studioTab])
+    useStudioStore.getState().followRoute(studioTab, pathname)
+  }, [studioTab, pathname])
 
   // Persist toolsPath as current route when entering/leaving /tools. A no-op
   // until the saved session is loaded, so mount cannot overwrite it.

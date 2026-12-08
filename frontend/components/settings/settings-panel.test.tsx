@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { render, screen, waitFor } from "@testing-library/react"
+import { render, screen, waitFor, within } from "@testing-library/react"
 import { notifyHostError } from "@/lib/host-error"
 import { withErrorText } from "@/test/mocks/host-error"
 import userEvent from "@testing-library/user-event"
@@ -70,6 +70,10 @@ vi.mock("@/lib/host", async () => {
 })
 
 vi.mock("@/lib/notify", () => notify)
+
+// Chat mode's flag: off unless a test turns it on.
+const chatFlag = vi.hoisted(() => ({ on: false }))
+vi.mock("@/lib/chat/flag", () => ({ chatEnabled: () => chatFlag.on }))
 
 import { SettingsPanel } from "./settings-panel"
 
@@ -175,6 +179,66 @@ describe("SettingsPanel", () => {
     host.setComfyLaunchOptions.mockClear()
     notify.notifyError.mockReset()
     notify.notifySuccess.mockReset()
+    chatFlag.on = false
+  })
+
+  describe("Start in (Chat mode on)", () => {
+    beforeEach(() => {
+      chatFlag.on = true
+      host.isTauri.mockReturnValue(true)
+    })
+
+    it("shows Studio for an install with no start mode saved, and saves a change", async () => {
+      const user = userEvent.setup()
+      const { unmount } = render(<SettingsPanel {...props()} />)
+      const group = await screen.findByRole("radiogroup", { name: "Start in" })
+      const studio = within(group).getByRole("radio", { name: "Studio" })
+      const chat = within(group).getByRole("radio", { name: "Chat" })
+      await waitFor(() => expect(chat).not.toHaveAttribute("aria-disabled"))
+      expect(studio).toHaveAttribute("aria-checked", "true")
+
+      await user.click(chat)
+      expect(host.setSetting).toHaveBeenCalledWith("start_mode", "chat")
+      await waitFor(() => expect(chat).toHaveAttribute("aria-checked", "true"))
+      unmount()
+
+      host.listSettings.mockResolvedValue({ start_mode: "chat" })
+      render(<SettingsPanel {...props()} />)
+      const reread = await screen.findByRole("radio", { name: "Chat" })
+      await waitFor(() =>
+        expect(reread).toHaveAttribute("aria-checked", "true")
+      )
+    })
+
+    it("keeps the old choice when the save fails", async () => {
+      const user = userEvent.setup()
+      host.setSetting.mockRejectedValueOnce(new Error("disk"))
+      render(<SettingsPanel {...props()} />)
+      const chat = await screen.findByRole("radio", { name: "Chat" })
+      await waitFor(() => expect(chat).not.toHaveAttribute("aria-disabled"))
+      await user.click(chat)
+      await waitFor(() => expect(notifyHostError).toHaveBeenCalled())
+      expect(screen.getByRole("radio", { name: "Studio" })).toHaveAttribute(
+        "aria-checked",
+        "true"
+      )
+    })
+
+    it("has no axe violations", async () => {
+      render(<SettingsPanel {...props()} />)
+      await screen.findByRole("radiogroup", { name: "Start in" })
+      await expectNoAxeViolations()
+    })
+  })
+
+  it("has no Start in option while Chat is off", async () => {
+    host.isTauri.mockReturnValue(true)
+    render(<SettingsPanel {...props()} />)
+    await waitFor(() => expect(host.listSettings).toHaveBeenCalled())
+    expect(
+      screen.queryByRole("radiogroup", { name: "Start in" })
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText("Start in")).not.toBeInTheDocument()
   })
 
   it("skips host load when not Tauri", async () => {

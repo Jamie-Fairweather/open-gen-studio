@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils"
 
 const STEP_LABEL: Record<FirstRunStep, string> = {
   specs: "Hardware",
+  mode: "Start",
   storage: "Storage",
   gpu: "GPU",
   blueprint: "Blueprint",

@@ -8,8 +8,8 @@ import {
   SETTINGS_TAB,
   STUDIO_TABS,
   UTILITY_TABS,
-  navTabs,
   tabFromPath,
+  titlebarTabs,
 } from "./studio-tabs"
 
 describe("studio-tabs", () => {
@@ -53,30 +53,41 @@ describe("studio-tabs", () => {
     expect(tabFromPath("/nope")).toBe("image")
   })
 
-  it("hides Chat with the flag off: not in the nav, and /chat lands on Image", () => {
-    expect(navTabs().map((tab) => tab.id)).toEqual(["image"])
-    expect(navTabs(false)).toEqual(MEDIA_TABS)
+  it("keeps the Studio nav as it was before Chat: no Chat tab in it", () => {
+    const studio = titlebarTabs("studio")
+    expect(studio.media).toEqual(MEDIA_TABS)
+    expect(studio.media.map((tab) => tab.id)).not.toContain(CHAT_TAB.id)
+    expect(studio.utility.map((tab) => tab.id)).toEqual([
+      "tools",
+      "creator",
+      "downloads",
+    ])
+  })
+
+  it("shows only the shared icons in Chat mode", () => {
+    const chat = titlebarTabs("chat")
+    expect(chat.media).toEqual([])
+    expect(chat.utility.map((tab) => tab.id)).toEqual(["downloads"])
+  })
+
+  it("lands /chat on Image with the flag off", () => {
     expect(tabFromPath("/chat")).toBe("image")
     expect(tabFromPath("/chat", false)).toBe("image")
   })
 
-  it("puts Chat first with the flag on, and routes /chat to it", () => {
-    expect(navTabs(true).map((tab) => tab.id)).toEqual(["chat", "image"])
-    expect(navTabs(true)[0]).toBe(CHAT_TAB)
+  it("routes /chat to Chat with the flag on", () => {
     expect(tabFromPath("/chat", true)).toBe("chat")
-    // The default route doesn't change yet.
+    // The default route stays Studio's; the saved start mode picks the page at launch.
     expect(tabFromPath("/", true)).toBe("image")
   })
 
   it("turns Chat on from the ogs.chat localStorage override", () => {
     storage.setItem(CHAT_FLAG_KEY, "1")
-    expect(navTabs().map((tab) => tab.id)).toEqual(["chat", "image"])
     expect(tabFromPath("/chat")).toBe("chat")
   })
 
   it("counts storage that throws as off", () => {
     vi.stubGlobal("localStorage", throwingStorage())
-    expect(navTabs().map((tab) => tab.id)).toEqual(["image"])
     expect(tabFromPath("/chat")).toBe("image")
   })
 })

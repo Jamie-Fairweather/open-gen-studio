@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useState, useSyncExternalStore } from "react"
 import {
   GpuVendorDialog,
   vendorOptionsFromAdapters,
@@ -19,6 +19,7 @@ import {
 import { SettingsLaunchCard } from "@/components/settings/settings-launch-card"
 import { SettingsModelsCard } from "@/components/settings/settings-models-card"
 import { SettingsGalleryCard } from "@/components/settings/settings-gallery-card"
+import { SettingsStartModeCard } from "@/components/settings/settings-start-mode-card"
 import { SettingsStorageCard } from "@/components/settings/settings-storage-card"
 import { SettingsSwitchCard } from "@/components/settings/settings-switch-card"
 import { SettingsTokenCard } from "@/components/settings/settings-token-card"
@@ -39,6 +40,12 @@ import {
   type RuntimeInstall,
   type RuntimePinsStatus,
 } from "@/lib/host"
+import {
+  parseStartMode,
+  SETTING_START_MODE,
+  type AppMode,
+} from "@/lib/app-mode"
+import { chatEnabled } from "@/lib/chat/flag"
 import { notifyHostError } from "@/lib/host-error"
 import { notifySuccess } from "@/lib/notify"
 import {
@@ -92,6 +99,8 @@ type SettingsPanelProps = {
   /** List the gallery folder's images that are not in the gallery again; says how it went. */
   onRescanGallery: () => Promise<void>
 }
+
+const subscribeNoop = () => () => {}
 
 /** The ComfyUI build an NVIDIA choice installs. */
 const NVIDIA_BUILD: Record<NvidiaVariant, PortableKind> = {
@@ -154,6 +163,11 @@ export function SettingsPanel({
   // On until the user turns it off (no row reads as on).
   const [smallerModelFiles, setSmallerModelFiles] = useState(true)
   const [smallerModelFilesSaving, setSmallerModelFilesSaving] = useState(false)
+  // Studio until a saved row says Chat (installs from before Chat have none).
+  const [startMode, setStartMode] = useState<AppMode>("studio")
+  const [startModeSaving, setStartModeSaving] = useState(false)
+  // Off while prerendering (no localStorage there), so the static page hydrates cleanly.
+  const chatOn = useSyncExternalStore(subscribeNoop, chatEnabled, () => false)
 
   // Re-read when ComfyUI starts or stops: "still running the old options" depends on it.
   // Also after a GPU vendor change, which forgets the chosen card in Rust: a stale copy
@@ -193,6 +207,7 @@ export function SettingsPanel({
         setNotifyWhenDone(settings[SETTING_NOTIFY_WHEN_DONE] !== "0")
         setExportParameters(settings[SETTING_EXPORT_PARAMETERS] !== "0")
         setSmallerModelFiles(settings[SETTING_SMALLER_MODEL_FILES] !== "0")
+        setStartMode(parseStartMode(settings[SETTING_START_MODE]))
         setSettingsLoaded(true)
       })
       .catch(() => {
@@ -282,6 +297,18 @@ export function SettingsPanel({
     }
   }
 
+  async function saveStartMode(next: AppMode) {
+    setStartModeSaving(true)
+    try {
+      await setSetting(SETTING_START_MODE, next)
+      setStartMode(next)
+    } catch (e) {
+      notifyHostError(e, "Couldn't save the start mode")
+    } finally {
+      setStartModeSaving(false)
+    }
+  }
+
   return (
     <>
       <StudioPanel>
@@ -290,6 +317,13 @@ export function SettingsPanel({
           description="Your GPU, ComfyUI, storage and account keys on this PC."
         />
         <StudioPanelBody className="gap-4 text-sm">
+          {chatOn ? (
+            <SettingsStartModeCard
+              startMode={startMode}
+              saving={startModeSaving || (isTauri() && !settingsLoaded)}
+              onChange={(next) => void saveStartMode(next)}
+            />
+          ) : null}
           <SettingsGpuCard
             gpu={gpu}
             activeVendor={activeVendor}

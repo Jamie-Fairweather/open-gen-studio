@@ -319,6 +319,7 @@ describe("resumeFirstRun", () => {
       blueprintId: "other-official",
       specsBypassed: true,
       chatModelId: null,
+      startMode: null,
     }
     expect(
       resumeFirstRun({
@@ -334,6 +335,7 @@ describe("resumeFirstRun", () => {
       blueprintId: "other-official",
       specsBypassed: true,
       chatModelId: null,
+      startMode: null,
     })
     expect(
       resumeFirstRun({
@@ -419,6 +421,7 @@ describe("resumeFirstRun", () => {
         blueprintId: "krea2-turbo",
         specsBypassed: false,
         chatModelId: null,
+        startMode: "chat",
       })
       // The retired Hugging Face step resumes the same way.
       expect(
@@ -470,6 +473,58 @@ describe("resumeFirstRun", () => {
           catalog: [{ id: "krea2-turbo" }],
         }).step
       ).toBe("install")
+    })
+
+    it("asks how to start first on a fresh setup, and on a save from before the step that hasn't reached Install", () => {
+      expect(resume(null)).toMatchObject({ step: "mode", startMode: null })
+      const early = parseFirstRunState(
+        JSON.stringify({ step: "blueprint", blueprintId: "krea2-turbo" })
+      )
+      expect(resume(early)).toMatchObject({ step: "mode", startMode: null })
+    })
+
+    it("goes on past the start mode once it is picked", () => {
+      const picked = parseFirstRunState(
+        JSON.stringify({
+          step: "blueprint",
+          blueprintId: "krea2-turbo",
+          startMode: "studio",
+        })
+      )
+      expect(resume(picked)).toMatchObject({
+        step: "blueprint",
+        startMode: "studio",
+      })
+    })
+
+    it("installs without a chat model when starting in Studio", () => {
+      for (const step of ["install", "chat-model"]) {
+        const saved = parseFirstRunState(
+          JSON.stringify({
+            step,
+            blueprintId: "krea2-turbo",
+            startMode: "studio",
+          })
+        )
+        expect(resume(saved)).toMatchObject({
+          step: "install",
+          chatModelId: null,
+          startMode: "studio",
+        })
+      }
+    })
+
+    it("never asks how to start while Chat is off", () => {
+      expect(
+        resumeFirstRun({
+          persisted: null,
+          gpu,
+          savedVendor: "nvidia",
+          storageChosen: true,
+          specs: specs(),
+          catalog: [{ id: "krea2-turbo" }],
+        })
+      ).toMatchObject({ step: "blueprint", startMode: null })
     })
   })
 })
@@ -531,6 +586,7 @@ describe("pickFirstRunBlueprintId", () => {
           blueprintId,
           specsBypassed: false,
           chatModelId: null,
+          startMode: null,
         },
         gpu,
         savedVendor: "nvidia",

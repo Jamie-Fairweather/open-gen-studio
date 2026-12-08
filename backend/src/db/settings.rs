@@ -56,6 +56,11 @@ pub enum SettingKey {
     /// launch check stays quiet about it. Empty or no row: nothing skipped.
     #[serde(rename = "update_skipped_version")]
     UpdateSkippedVersion,
+    /// The mode the app opens in: `chat` or `studio`. Picked during setup while Chat mode
+    /// is on, changed in Settings. Anything else (or no row, as on installs from before
+    /// Chat) opens in Studio.
+    #[serde(rename = "start_mode")]
+    StartMode,
 }
 
 impl SettingKey {
@@ -75,6 +80,7 @@ impl SettingKey {
         Self::ExportParameters,
         Self::SmallerModelFiles,
         Self::UpdateSkippedVersion,
+        Self::StartMode,
     ];
 
     /// The `settings.key` this setting is stored under (the same text the screens send).
@@ -93,6 +99,7 @@ impl SettingKey {
             Self::ExportParameters => "export_parameters",
             Self::SmallerModelFiles => "smaller_model_files",
             Self::UpdateSkippedVersion => "update_skipped_version",
+            Self::StartMode => "start_mode",
         }
     }
 }

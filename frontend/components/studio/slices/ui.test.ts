@@ -28,6 +28,41 @@ describe("createUiSlice", () => {
     expect(push).toHaveBeenCalledWith("/video")
   })
 
+  it("follows the route: the mode and the last Studio page come from the page", () => {
+    const store = createTestStudioStore()
+    const s = () => store.getState()
+    expect(s().appMode).toBe("studio")
+    expect(s().lastStudioPath).toBe("/image")
+
+    s().followRoute("tools", "/tools/prompt-enhancer")
+    expect(s()).toMatchObject({
+      studioTab: "tools",
+      appMode: "studio",
+      lastStudioPath: "/tools/prompt-enhancer",
+    })
+
+    // A hand-off into Chat (or the toggle) switches the mode; Studio's page is kept.
+    s().followRoute("chat", "/chat")
+    expect(s()).toMatchObject({
+      studioTab: "chat",
+      appMode: "chat",
+      lastStudioPath: "/tools/prompt-enhancer",
+    })
+
+    // Downloads and Settings belong to both modes: the mode stays Chat.
+    s().followRoute("settings", "/settings")
+    expect(s()).toMatchObject({ studioTab: "settings", appMode: "chat" })
+    s().followRoute("downloads", "/downloads")
+    expect(s().appMode).toBe("chat")
+
+    // "Open in Image mode" from Chat lands in Studio.
+    s().followRoute("image", "/image")
+    expect(s()).toMatchObject({ appMode: "studio", lastStudioPath: "/image" })
+    s().followRoute("settings", "/settings")
+    expect(s().appMode).toBe("studio")
+    expect(s().lastStudioPath).toBe("/image")
+  })
+
   it("opening or closing a rail remembers it for the next launch; a failed save stays quiet", async () => {
     const store = createTestStudioStore()
     const s = store.getState()

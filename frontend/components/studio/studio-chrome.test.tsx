@@ -1,12 +1,20 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi, beforeEach } from "vitest"
-import { cleanup, render, screen, waitFor } from "@testing-library/react"
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
 const { state, push } = vi.hoisted(() => ({
   state: {
     desktop: false,
     studioTab: "image",
+    appMode: "studio" as "chat" | "studio",
+    lastStudioPath: "/image",
     downloadSnapshot: {
       active: null as unknown,
       paused: [] as unknown[],
@@ -175,41 +183,146 @@ describe("StudioChrome", () => {
     expect(screen.getByText("start-banner")).toBeInTheDocument()
   })
 
-  it("shows the Chat tab first only while Chat is on", () => {
-    state.desktop = true
-    state.studioTab = "image"
-    state.downloadSnapshot = { active: null, paused: [], queued: [] }
-    render(
-      <StudioChrome>
-        <span>kid</span>
-      </StudioChrome>
-    )
-    // The flag ships off: Image mode's nav is unchanged.
-    expect(screen.queryByRole("link", { name: "Chat" })).not.toBeInTheDocument()
-
-    cleanup()
-    const storage = memoryStorage()
-    storage.setItem(CHAT_FLAG_KEY, "1")
-    vi.stubGlobal("localStorage", storage)
-    try {
-      state.studioTab = "chat"
-      render(
+  describe("Chat | Studio toggle", () => {
+    function renderChrome() {
+      return render(
         <StudioChrome>
           <span>kid</span>
         </StudioChrome>
       )
-      const chat = screen.getByRole("link", { name: "Chat" })
-      expect(chat).toHaveAttribute("href", "/chat")
-      expect(chat).toHaveAttribute("aria-current", "page")
-      // First in the nav, before Image.
-      const links = screen.getAllByRole("link")
-      expect(links.indexOf(chat)).toBeLessThan(
-        links.indexOf(screen.getByRole("link", { name: "Image" }))
-      )
-      expect(links[0]).toBe(chat)
-    } finally {
-      vi.unstubAllGlobals()
     }
+
+    function withChatOn(run: () => Promise<void> | void) {
+      const storage = memoryStorage()
+      storage.setItem(CHAT_FLAG_KEY, "1")
+      vi.stubGlobal("localStorage", storage)
+      return Promise.resolve(run()).finally(() => vi.unstubAllGlobals())
+    }
+
+    beforeEach(() => {
+      state.desktop = true
+      state.studioTab = "image"
+      state.appMode = "studio"
+      state.lastStudioPath = "/image"
+      state.downloadSnapshot = { active: null, paused: [], queued: [] }
+    })
+
+    it("is hidden while Chat is off, and the nav stays Studio's", () => {
+      // Even a store left in Chat mode shows nothing of it with the flag off.
+      state.appMode = "chat"
+      renderChrome()
+      expect(
+        screen.queryByRole("tablist", { name: "Mode" })
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole("link", { name: "Chat" })
+      ).not.toBeInTheDocument()
+      expect(screen.getByRole("link", { name: "Image" })).toBeInTheDocument()
+      expect(screen.getByRole("link", { name: "Tools" })).toBeInTheDocument()
+    })
+
+    it("shows Studio's nav in Studio mode, with no Chat tab in it", () =>
+      withChatOn(() => {
+        renderChrome()
+        const toggle = screen.getByRole("tablist", { name: "Mode" })
+        expect(
+          within(toggle).getByRole("tab", { name: "Studio" })
+        ).toHaveAttribute("aria-selected", "true")
+        expect(
+          within(toggle).getByRole("tab", { name: "Chat" })
+        ).toHaveAttribute("aria-selected", "false")
+        expect(screen.getByRole("link", { name: "Image" })).toBeInTheDocument()
+        for (const name of ["Tools", "Creator", "Downloads", "Settings"]) {
+          expect(screen.getByRole("link", { name })).toBeInTheDocument()
+        }
+        expect(
+          screen.queryByRole("link", { name: "Chat" })
+        ).not.toBeInTheDocument()
+      }))
+
+    it("shows only the shared icons in Chat mode", () =>
+      withChatOn(() => {
+        state.studioTab = "chat"
+        state.appMode = "chat"
+        renderChrome()
+        expect(screen.getByRole("tab", { name: "Chat" })).toHaveAttribute(
+          "aria-selected",
+          "true"
+        )
+        expect(
+          screen.queryByRole("link", { name: "Image" })
+        ).not.toBeInTheDocument()
+        expect(
+          screen.queryByRole("link", { name: "Tools" })
+        ).not.toBeInTheDocument()
+        expect(
+          screen.queryByRole("link", { name: "Creator" })
+        ).not.toBeInTheDocument()
+        expect(
+          screen.getByRole("link", { name: "Downloads" })
+        ).toBeInTheDocument()
+        expect(
+          screen.getByRole("link", { name: "Settings" })
+        ).toBeInTheDocument()
+      }))
+
+    it("keeps the mode it came from on a shared page", () =>
+      withChatOn(() => {
+        state.studioTab = "settings"
+        state.appMode = "chat"
+        renderChrome()
+        expect(screen.getByRole("tab", { name: "Chat" })).toHaveAttribute(
+          "aria-selected",
+          "true"
+        )
+        expect(
+          screen.queryByRole("link", { name: "Image" })
+        ).not.toBeInTheDocument()
+      }))
+
+    it("switches to Chat, and back to the last Studio page used", () =>
+      withChatOn(async () => {
+        const user = userEvent.setup()
+        const { unmount } = renderChrome()
+        await user.click(screen.getByRole("tab", { name: "Chat" }))
+        expect(push).toHaveBeenCalledWith("/chat")
+        unmount()
+
+        push.mockClear()
+        state.studioTab = "chat"
+        state.appMode = "chat"
+        state.lastStudioPath = "/tools/prompt-enhancer"
+        renderChrome()
+        await user.click(screen.getByRole("tab", { name: "Studio" }))
+        expect(push).toHaveBeenCalledWith("/tools/prompt-enhancer")
+      }))
+
+    it("switches from the keyboard", () =>
+      withChatOn(async () => {
+        const user = userEvent.setup()
+        renderChrome()
+        screen.getByRole("tab", { name: "Studio" }).focus()
+        await user.keyboard("{ArrowLeft}")
+        expect(screen.getByRole("tab", { name: "Chat" })).toHaveFocus()
+        // Moving focus doesn't switch; Enter does.
+        expect(push).not.toHaveBeenCalled()
+        await user.keyboard("{Enter}")
+        expect(push).toHaveBeenCalledWith("/chat")
+      }))
+
+    it("asks before a switch drops unsaved edits", () =>
+      withChatOn(async () => {
+        const user = userEvent.setup()
+        state.studioTab = "creator"
+        state.lastStudioPath = "/creator"
+        state.unsavedEdits = true
+        renderChrome()
+        await user.click(screen.getByRole("tab", { name: "Chat" }))
+        expect(push).not.toHaveBeenCalled()
+        await user.click(await screen.findByRole("button", { name: "Discard" }))
+        expect(state.setUnsavedEdits).toHaveBeenCalledWith(false)
+        expect(push).toHaveBeenCalledWith("/chat")
+      }))
   })
 
   it("asks before a tab switch drops unsaved edits", async () => {

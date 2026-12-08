@@ -1,3 +1,4 @@
+import type { AppMode } from "@/lib/app-mode"
 import { isInstalled } from "@/lib/blueprint-helpers"
 import { blueprintVramFit, hasAtLeastGb } from "@/lib/hardware-fit"
 import type {
@@ -18,15 +19,17 @@ export const SETTING_FIRST_RUN_COMPLETE =
 
 /**
  * First-run wizard page; `resolveFirstRunStep` may skip GPU/Specs when they don't apply,
- * and Chat model while Chat mode is off (`chatEnabled`).
+ * and the start-mode step (`mode`) and Chat model while Chat mode is off (`chatEnabled`).
+ * Chat model is also skipped when the user starts in Studio.
  */
 export type FirstRunStep =
-  "specs" | "storage" | "gpu" | "blueprint" | "chat-model" | "install"
+  "specs" | "mode" | "storage" | "gpu" | "blueprint" | "chat-model" | "install"
 
 /**
  * Persisted first-run snapshot (`ui_first_run_v1`); invalid/unknown `step` parses as null.
  * Older saves also carry `hfSkipped`; nothing reads it, so parsing drops it. Saves from
- * before the Chat model step have no `chatModelId` and parse with null.
+ * before the Chat model step have no `chatModelId` and parse with null, and saves from
+ * before the start-mode step have no `startMode` and parse with null.
  */
 export type FirstRunState = {
   step: FirstRunStep
@@ -38,6 +41,11 @@ export type FirstRunState = {
    * pick. Only used while Chat mode is on.
    */
   chatModelId: PromptToolsModelId | null
+  /**
+   * The mode picked on the start-mode step, or null before a pick. Only used while Chat
+   * mode is on: Chat makes the Chat model step required, Studio skips it.
+   */
+  startMode: AppMode | null
 }
 
 /** Product floor for local generation (Surface / iGPU machines typically fail this). */
@@ -79,6 +87,7 @@ export const FIRST_RUN_RECOMMENDED: {
 
 const FIRST_RUN_STEPS: FirstRunStep[] = [
   "specs",
+  "mode",
   "storage",
   "gpu",
   "blueprint",
@@ -94,6 +103,36 @@ const CHAT_MODEL_IDS = [
 
 function parseChatModelId(raw: unknown): PromptToolsModelId | null {
   return CHAT_MODEL_IDS.find((id) => id === raw) ?? null
+}
+
+function parseSavedStartMode(raw: unknown): AppMode | null {
+  return raw === "chat" || raw === "studio" ? raw : null
+}
+
+/**
+ * Setup asks for a chat model and installs it: Chat mode is on and the user starts in
+ * Chat. Starting in Studio skips it; Chat's own model gate asks if they switch later.
+ */
+export function chatModelRequired(
+  chatEnabled: boolean | undefined,
+  startMode: AppMode | null | undefined
+): boolean {
+  return Boolean(chatEnabled) && startMode === "chat"
+}
+
+/**
+ * The start mode a save stands for. Saves from before the start-mode step that are
+ * already past Blueprint were made when Chat always asked for its model, so they carry
+ * on as Chat; earlier ones have no pick yet.
+ */
+export function savedStartMode(
+  persisted: FirstRunState | null | undefined
+): AppMode | null {
+  if (!persisted) return null
+  if (persisted.startMode) return persisted.startMode
+  return persisted.step === "chat-model" || persisted.step === "install"
+    ? "chat"
+    : null
 }
 
 /**
@@ -142,6 +181,7 @@ export function parseFirstRunState(
           : null,
       specsBypassed: Boolean(parsed.specsBypassed),
       chatModelId: parseChatModelId(parsed.chatModelId),
+      startMode: parseSavedStartMode(parsed.startMode),
     }
   } catch {
     return null
@@ -349,9 +389,10 @@ export function stepAfterStorage(
 }
 
 /**
- * First-run order: Specs (if under min) → Storage → GPU (if needed) → Blueprint → Chat
- * model (while Chat mode is on) → Install. A pick that needs a token asks for it (and its
- * licences) on the Blueprint step.
+ * First-run order: Specs (if under min) → start mode (while Chat mode is on) → Storage →
+ * GPU (if needed) → Blueprint → Chat model (while Chat mode is on and the user starts in
+ * Chat) → Install. A pick that needs a token asks for it (and its licences) on the
+ * Blueprint step.
  */
 export function resolveFirstRunStep(opts: {
   persisted: FirstRunState | null
@@ -359,7 +400,10 @@ export function resolveFirstRunStep(opts: {
   savedVendor: string | null | undefined
   storageChosen: boolean
   specs: SystemSpecs | null
-  /** Chat mode is on, so setup asks for a chat model. Off when left out. */
+  /**
+   * Chat mode is on, so setup asks how to start, and for a chat model when starting in
+   * Chat. Off when left out.
+   */
   chatEnabled?: boolean
 }): FirstRunStep {
   const { persisted, gpu, savedVendor, storageChosen, specs } = opts
@@ -368,17 +412,21 @@ export function resolveFirstRunStep(opts: {
     ? false
     : Boolean(persisted?.specsBypassed)
   if (needsSpecsStep({ specs, gpu, specsBypassed })) return "specs"
+  // While Chat mode is on, setup asks how to start before anything else is picked.
+  const startMode = savedStartMode(persisted)
+  if (opts.chatEnabled && !startMode) return "mode"
   if (!storageChosen) return "storage"
   const afterStorage = stepAfterStorage(gpu, savedVendor)
   // Chat model and Install need a pick and a saved GPU: the ComfyUI download is built for
-  // that GPU. While Chat mode is on, Install also needs a chat model pick, so a save from
-  // before that step asks for one first. With Chat off the Chat model step doesn't apply.
+  // that GPU. Starting in Chat, Install also needs a chat model pick, so a save from
+  // before that step asks for one first. With Chat off, or starting in Studio, the Chat
+  // model step doesn't apply.
   if (
     (persisted?.step === "install" || persisted?.step === "chat-model") &&
     persisted.blueprintId &&
     afterStorage === "blueprint"
   ) {
-    if (!opts.chatEnabled) return "install"
+    if (!chatModelRequired(opts.chatEnabled, startMode)) return "install"
     return persisted.step === "install" && persisted.chatModelId
       ? "install"
       : "chat-model"

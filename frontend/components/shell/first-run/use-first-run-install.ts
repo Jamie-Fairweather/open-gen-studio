@@ -3,6 +3,8 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react"
 import type { BlueprintInstallRequest } from "@/components/studio/slices/settings"
 import { useStudioStore } from "@/components/studio/store"
+import { pushStudioPath } from "@/components/studio/studio-router"
+import { CHAT_PATH, SETTING_START_MODE } from "@/lib/app-mode"
 import { isInstalled } from "@/lib/blueprint-helpers"
 import { unfinishedJobs } from "@/lib/download-snapshot"
 import {
@@ -16,6 +18,7 @@ import {
   ensureDownload,
   listDownloads,
   setPromptToolsModel,
+  setSetting,
   type DownloadSnapshot,
   type EnsureResult,
   type PromptToolsModelId,
@@ -87,10 +90,10 @@ const jobIsPending = (snap: DownloadSnapshot, jobId: string) =>
 
 /**
  * Drives the first-run install: starts ComfyUI as soon as the wizard reaches the
- * Blueprint step, then the picked Blueprint on Install (with the picked chat model while
- * Chat mode is on), watches for a job that never appears, and saves first-run as done
- * once everything is installed, saving the chat model as the active Prompt Tools model.
- * `planFirstRunInstall` decides each move. Also offers Pause / Resume and Change
+ * Blueprint step, then the picked Blueprint on Install (with the picked chat model when
+ * starting in Chat), watches for a job that never appears, and saves first-run as done
+ * once everything is installed, saving the chat model as the active Prompt Tools model
+ * and opening Chat when the user starts there. `planFirstRunInstall` decides each move. Also offers Pause / Resume and Change
  * Blueprint for Install.
  */
 export function useFirstRunInstall({
@@ -98,14 +101,20 @@ export function useFirstRunInstall({
   blueprintId,
   chatModelRequired = false,
   chatModelId = null,
+  landInChat = false,
   hidden,
 }: {
   step: FirstRunStep
   blueprintId: string | null
-  /** Chat mode is on: setup also installs `chatModelId` and waits for it. */
+  /**
+   * Chat mode is on and the user starts in Chat: setup also installs `chatModelId` and
+   * waits for it.
+   */
   chatModelRequired?: boolean
   /** The chat model picked on the Chat model step, or null before a pick. */
   chatModelId?: PromptToolsModelId | null
+  /** The user starts in Chat: once setup is done, the app opens the Chat page. */
+  landInChat?: boolean
   /** The overlay isn't showing: never start anything. */
   hidden: boolean
 }): FirstRunInstall {
@@ -256,7 +265,16 @@ export function useFirstRunInstall({
         // The store keeps the last answer when the read fails, so this never rejects.
         refreshPromptToolsModels().catch(() => {})
       }
+      // A save from before the start-mode step carries on as Chat without ever having
+      // saved `start_mode`: save it, so launch and Settings agree with where setup lands.
+      if (landInChat) {
+        await setSetting(SETTING_START_MODE, "chat").catch((e: unknown) =>
+          notifyHostError(e, "Couldn't save how you want to start")
+        )
+      }
       await markFirstRunComplete()
+      // The studio behind the wizard opened on Studio's page; open the mode picked.
+      if (landInChat) pushStudioPath(CHAT_PATH)
     } finally {
       finishingRef.current = false
     }

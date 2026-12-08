@@ -131,6 +131,12 @@ const store = vi.hoisted(() => ({
 const chatFlag = vi.hoisted(() => ({ on: false }))
 vi.mock("@/lib/chat/flag", () => ({ chatEnabled: () => chatFlag.on }))
 
+// Page changes the wizard asks for (opening Chat once setup is done).
+const pushStudioPath = vi.hoisted(() => vi.fn<(path: string) => void>())
+vi.mock("@/components/studio/studio-router", () => ({
+  pushStudioPath: (path: string) => pushStudioPath(path),
+}))
+
 const host = await vi.hoisted(async () => {
   const { makeDownloadJob } = await import("@/test/fixtures")
   return {
@@ -788,6 +794,7 @@ describe("FirstRunOverlay", () => {
         blueprintId: "other-official",
         specsBypassed: false,
         chatModelId: null,
+        startMode: null,
       })
     )
   })
@@ -890,6 +897,7 @@ describe("FirstRunOverlay", () => {
           blueprintId: "flux3-image-klein",
           specsBypassed: false,
           chatModelId: null,
+          startMode: null,
         })
       )
     })
@@ -924,6 +932,7 @@ describe("FirstRunOverlay", () => {
           blueprintId: "z-image-turbo",
           specsBypassed: false,
           chatModelId: null,
+          startMode: null,
         })
       )
     })
@@ -1072,7 +1081,180 @@ describe("FirstRunOverlay", () => {
     expect(store.handleInstallComfy).not.toHaveBeenCalled()
   })
 
-  describe("Chat model step (Chat mode on)", () => {
+  describe("Start mode step (Chat mode on)", () => {
+    beforeEach(() => {
+      chatFlag.on = true
+    })
+
+    it("asks how to start first, with Chat picked, and saves the choice", async () => {
+      const user = userEvent.setup()
+      render(<FirstRunOverlay />)
+      expect(
+        await screen.findByText("How do you want to start?")
+      ).toBeInTheDocument()
+      expect(screen.getByRole("radio", { name: "Chat" })).toHaveAttribute(
+        "aria-checked",
+        "true"
+      )
+      // Nothing before it on a PC that meets the specs: no Back.
+      expect(
+        screen.queryByRole("button", { name: "Back" })
+      ).not.toBeInTheDocument()
+      await waitForEnabled("Continue")
+      await user.click(screen.getByRole("button", { name: "Continue" }))
+      expect(
+        await screen.findByText("Pick your first Blueprint")
+      ).toBeInTheDocument()
+      expect(host.setSetting).toHaveBeenCalledWith("start_mode", "chat")
+      expect(host.setSetting).toHaveBeenCalledWith(
+        "ui_first_run_v1",
+        JSON.stringify({
+          step: "blueprint",
+          blueprintId: "krea2-turbo",
+          specsBypassed: false,
+          chatModelId: null,
+          startMode: "chat",
+        })
+      )
+    })
+
+    it("picking Studio skips the chat model, and setup installs only the Blueprint", async () => {
+      const user = userEvent.setup()
+      render(<FirstRunOverlay />)
+      await screen.findByText("How do you want to start?")
+      await user.click(screen.getByRole("radio", { name: "Studio" }))
+      await waitForEnabled("Continue")
+      await user.click(screen.getByRole("button", { name: "Continue" }))
+      await screen.findByText("Pick your first Blueprint")
+      expect(host.setSetting).toHaveBeenCalledWith("start_mode", "studio")
+
+      await waitForEnabled("Continue")
+      await user.click(screen.getByRole("button", { name: "Continue" }))
+      expect(await screen.findByText("Installing")).toBeInTheDocument()
+      expect(
+        screen.queryByText("Choose your chat model")
+      ).not.toBeInTheDocument()
+      expect(
+        screen.getByRole("button", { name: "Change Blueprint" })
+      ).toBeInTheDocument()
+    })
+
+    it("resumes a save on the step, and goes back to it from Storage", async () => {
+      const user = userEvent.setup()
+      host.listSettings.mockResolvedValue({
+        ui_first_run_v1: JSON.stringify({
+          step: "storage",
+          blueprintId: null,
+          startMode: "studio",
+        }),
+      })
+      host.getDataDirInfo.mockResolvedValueOnce({
+        path: "C:/Users/test/AppData/Roaming/Open Gen Studio",
+        isCustom: false,
+        locatorPath: "C:/Users/test/AppData/Roaming/Open Gen Studio",
+        defaultPath: "C:/Users/test/Open Gen Studio",
+        storageChosen: false,
+      })
+      render(<FirstRunOverlay />)
+      expect(await screen.findByText("Choose data folder")).toBeInTheDocument()
+      await waitForEnabled("Back")
+      await user.click(screen.getByRole("button", { name: "Back" }))
+      expect(
+        await screen.findByText("How do you want to start?")
+      ).toBeInTheDocument()
+      // The saved pick shows.
+      expect(screen.getByRole("radio", { name: "Studio" })).toHaveAttribute(
+        "aria-checked",
+        "true"
+      )
+    })
+
+    it("opens Chat once setup is done when starting in Chat", async () => {
+      host.listSettings.mockResolvedValue({
+        ui_first_run_v1: JSON.stringify({
+          step: "install",
+          blueprintId: "krea2-turbo",
+          chatModelId: "qwen3.5-4b",
+          startMode: "chat",
+        }),
+      })
+      store.runtimes = [readyComfy()] as never[]
+      store.blueprints = [
+        { ...store.blueprints[0]!, modelsReady: 1 },
+      ] as never[]
+      host.listPromptToolsModels.mockResolvedValue(
+        makePromptToolsModels({ installed: ["qwen3.5-4b"] })
+      )
+      render(<FirstRunOverlay />)
+      await waitFor(() => {
+        expect(store.markFirstRunComplete).toHaveBeenCalledTimes(1)
+      })
+      await waitFor(() => expect(pushStudioPath).toHaveBeenCalledWith("/chat"))
+    })
+
+    it("saves Chat as the start mode when a save from before the step finishes in Chat", async () => {
+      // Made when Chat always asked for its model: no `startMode`, and `start_mode`
+      // was never saved.
+      host.listSettings.mockResolvedValue({
+        ui_first_run_v1: JSON.stringify({
+          step: "install",
+          blueprintId: "krea2-turbo",
+          chatModelId: "qwen3.5-4b",
+        }),
+      })
+      store.runtimes = [readyComfy()] as never[]
+      store.blueprints = [
+        { ...store.blueprints[0]!, modelsReady: 1 },
+      ] as never[]
+      host.listPromptToolsModels.mockResolvedValue(
+        makePromptToolsModels({ installed: ["qwen3.5-4b"] })
+      )
+      render(<FirstRunOverlay />)
+      await waitFor(() => {
+        expect(store.markFirstRunComplete).toHaveBeenCalledTimes(1)
+      })
+      expect(host.setSetting).toHaveBeenCalledWith("start_mode", "chat")
+      await waitFor(() => expect(pushStudioPath).toHaveBeenCalledWith("/chat"))
+    })
+
+    it("stays on Studio's page once setup is done when starting in Studio", async () => {
+      host.listSettings.mockResolvedValue({
+        ui_first_run_v1: JSON.stringify({
+          step: "install",
+          blueprintId: "krea2-turbo",
+          startMode: "studio",
+        }),
+      })
+      store.runtimes = [readyComfy()] as never[]
+      store.blueprints = [
+        { ...store.blueprints[0]!, modelsReady: 1 },
+      ] as never[]
+      render(<FirstRunOverlay />)
+      await waitFor(() => {
+        expect(store.markFirstRunComplete).toHaveBeenCalledTimes(1)
+      })
+      // No chat model was asked for or installed.
+      expect(host.setPromptToolsModel).not.toHaveBeenCalled()
+      expect(host.ensureDownload).not.toHaveBeenCalled()
+      expect(pushStudioPath).not.toHaveBeenCalled()
+    })
+  })
+
+  it("never asks how to start while Chat is off", async () => {
+    render(<FirstRunOverlay />)
+    expect(
+      await screen.findByText("Pick your first Blueprint")
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText("How do you want to start?")
+    ).not.toBeInTheDocument()
+    expect(host.setSetting).not.toHaveBeenCalledWith(
+      "start_mode",
+      expect.anything()
+    )
+  })
+
+  describe("Chat model step (Chat mode on, starting in Chat)", () => {
     beforeEach(() => {
       chatFlag.on = true
     })
@@ -1080,6 +1262,9 @@ describe("FirstRunOverlay", () => {
     it("comes after Blueprint, can't be skipped, preselects the recommended model and saves the pick", async () => {
       const user = userEvent.setup()
       render(<FirstRunOverlay />)
+      await screen.findByText("How do you want to start?")
+      await waitForEnabled("Continue")
+      await user.click(screen.getByRole("button", { name: "Continue" }))
       await screen.findByText("Pick your first Blueprint")
       await user.click(screen.getByRole("button", { name: /Other Pack/i }))
       await waitForEnabled("Continue")
@@ -1110,6 +1295,7 @@ describe("FirstRunOverlay", () => {
           blueprintId: "other-official",
           specsBypassed: false,
           chatModelId: "qwen3.5-4b",
+          startMode: "chat",
         })
       )
       expect(
@@ -1426,6 +1612,7 @@ describe("FirstRunOverlay", () => {
           blueprintId: "krea2-turbo",
           specsBypassed: false,
           chatModelId: null,
+          startMode: null,
         })
       )
 

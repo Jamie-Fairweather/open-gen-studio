@@ -39,6 +39,7 @@ function state(
     blueprintId: "krea2-turbo",
     specsBypassed: false,
     chatModelId: null,
+    startMode: null,
     ...partial,
   }
 }
@@ -143,51 +144,112 @@ describe("firstRunWizardTransition", () => {
   })
 })
 
-describe("firstRunWizardTransition with Chat mode on", () => {
+describe("firstRunWizardTransition: the start-mode step (Chat mode on)", () => {
   const chat = ctx({ chatEnabled: true })
 
-  it("goes Blueprint → Chat model → Install", () => {
-    expect(next(state("blueprint"), CONTINUE, chat).step).toBe("chat-model")
+  it("comes right after Specs, before Storage", () => {
+    expect(next(state("specs"), CONTINUE, chat)).toEqual(
+      state("mode", { specsBypassed: true })
+    )
+    const picked = state("mode", { startMode: "chat" })
     expect(
-      next(state("chat-model", { chatModelId: "qwen3.5-9b" }), CONTINUE, chat)
-    ).toEqual(state("install", { chatModelId: "qwen3.5-9b" }))
+      next(picked, CONTINUE, ctx({ chatEnabled: true, storageChosen: false }))
+        .step
+    ).toBe("storage")
+    // A folder saved before: on to GPU or Blueprint, as from Storage.
+    expect(next(picked, CONTINUE, chat).step).toBe("blueprint")
+    expect(
+      next(picked, CONTINUE, ctx({ chatEnabled: true, gpu: mixedGpu })).step
+    ).toBe("gpu")
+  })
+
+  it("needs a pick to go on, and a pick alone doesn't move", () => {
+    const noPick = state("mode")
+    expect(next(noPick, CONTINUE, chat)).toBe(noPick)
+    const picked = next(
+      noPick,
+      { type: "select-start-mode", startMode: "studio" },
+      chat
+    )
+    expect(picked).toEqual(state("mode", { startMode: "studio" }))
+    expect(
+      next(picked, { type: "select-start-mode", startMode: "studio" }, chat)
+    ).toBe(picked)
+  })
+
+  it("goes back from Storage to the start mode, and from there to Specs only on an under-powered PC", () => {
+    expect(next(state("storage"), BACK, chat).step).toBe("mode")
+    const mode = state("mode", { startMode: "chat" })
+    expect(next(mode, BACK, chat)).toBe(mode)
+    expect(
+      next(
+        state("mode", { specsBypassed: true }),
+        BACK,
+        ctx({ chatEnabled: true, specs: weakPc })
+      )
+    ).toEqual(state("specs", { specsBypassed: false }))
+  })
+
+  it("isn't a step while Chat is off", () => {
+    expect(next(state("specs"), CONTINUE).step).toBe("blueprint")
+    expect(next(state("storage"), BACK).step).toBe("storage")
+  })
+})
+
+describe("firstRunWizardTransition: the Chat model step", () => {
+  const chat = ctx({ chatEnabled: true })
+  const inChat = (step: FirstRunStep, partial: Partial<FirstRunState> = {}) =>
+    state(step, { startMode: "chat", ...partial })
+
+  it("starting in Chat goes Blueprint → Chat model → Install", () => {
+    expect(next(inChat("blueprint"), CONTINUE, chat).step).toBe("chat-model")
+    expect(
+      next(inChat("chat-model", { chatModelId: "qwen3.5-9b" }), CONTINUE, chat)
+    ).toEqual(inChat("install", { chatModelId: "qwen3.5-9b" }))
+  })
+
+  it("starting in Studio skips it both ways", () => {
+    const inStudio = (step: FirstRunStep) =>
+      state(step, { startMode: "studio" })
+    expect(next(inStudio("blueprint"), CONTINUE, chat).step).toBe("install")
+    expect(next(inStudio("install"), BACK, chat).step).toBe("blueprint")
   })
 
   it("can't skip the Chat model step: Continue needs a pick, and nothing else moves on", () => {
-    const noPick = state("chat-model")
+    const noPick = inChat("chat-model")
     expect(next(noPick, CONTINUE, chat)).toBe(noPick)
-    // Blueprint never jumps past it to Install while Chat is on.
-    expect(next(state("blueprint"), CONTINUE, chat).step).not.toBe("install")
+    // Blueprint never jumps past it to Install when starting in Chat.
+    expect(next(inChat("blueprint"), CONTINUE, chat).step).not.toBe("install")
     // Picking a model alone doesn't move either.
     const picked = next(
       noPick,
       { type: "select-chat-model", chatModelId: "qwen3.5-4b" },
       chat
     )
-    expect(picked).toEqual(state("chat-model", { chatModelId: "qwen3.5-4b" }))
+    expect(picked).toEqual(inChat("chat-model", { chatModelId: "qwen3.5-4b" }))
   })
 
   it("ignores re-selecting the same chat model", () => {
-    const from = state("chat-model", { chatModelId: "qwen3.5-9b" })
+    const from = inChat("chat-model", { chatModelId: "qwen3.5-9b" })
     expect(
       next(from, { type: "select-chat-model", chatModelId: "qwen3.5-9b" }, chat)
     ).toBe(from)
   })
 
   it("goes back Install → Chat model → Blueprint, keeping both picks", () => {
-    const install = state("install", { chatModelId: "qwen3.5-4b" })
+    const install = inChat("install", { chatModelId: "qwen3.5-4b" })
     const chatModel = next(install, BACK, chat)
     expect(chatModel).toEqual(
-      state("chat-model", { chatModelId: "qwen3.5-4b" })
+      inChat("chat-model", { chatModelId: "qwen3.5-4b" })
     )
     expect(next(chatModel, BACK, chat)).toEqual(
-      state("blueprint", { chatModelId: "qwen3.5-4b" })
+      inChat("blueprint", { chatModelId: "qwen3.5-4b" })
     )
   })
 
-  it("skips the Chat model step while Chat is off", () => {
-    expect(next(state("blueprint"), CONTINUE).step).toBe("install")
-    expect(next(state("install"), BACK).step).toBe("blueprint")
+  it("skips the Chat model step while Chat is off, whatever the start mode says", () => {
+    expect(next(inChat("blueprint"), CONTINUE).step).toBe("install")
+    expect(next(inChat("install"), BACK).step).toBe("blueprint")
   })
 })
 
@@ -195,6 +257,7 @@ describe("firstRunBackStep", () => {
   it("matches what Back does", () => {
     const steps: FirstRunStep[] = [
       "specs",
+      "mode",
       "storage",
       "gpu",
       "blueprint",
@@ -205,22 +268,25 @@ describe("firstRunBackStep", () => {
       ctx(),
       ctx({ specs: weakPc, gpu: mixedGpu }),
       ctx({ chatEnabled: true }),
+      ctx({ chatEnabled: true, specs: weakPc }),
     ]) {
-      for (const step of steps) {
-        const back = firstRunBackStep(step, context)
-        const moved = next(state(step), BACK, context)
-        expect(moved.step).toBe(back ?? step)
+      for (const startMode of [null, "chat", "studio"] as const) {
+        for (const step of steps) {
+          const from = state(step, { startMode })
+          const back = firstRunBackStep(from, context)
+          expect(next(from, BACK, context).step).toBe(back ?? step)
+        }
       }
     }
   })
 
   it("treats unknown specs as no way back to Specs", () => {
-    expect(firstRunBackStep("storage", ctx({ specs: null }))).toBeNull()
+    expect(firstRunBackStep(state("storage"), ctx({ specs: null }))).toBeNull()
   })
 
   it("goes back to Specs from Storage when the GPU can't run its build", () => {
     const uhd = makeGpuInfo({ unsupportedReason: "UHD can't run it." })
-    expect(firstRunBackStep("storage", ctx({ gpu: uhd }))).toBe("specs")
-    expect(firstRunBackStep("storage", ctx())).toBeNull()
+    expect(firstRunBackStep(state("storage"), ctx({ gpu: uhd }))).toBe("specs")
+    expect(firstRunBackStep(state("storage"), ctx())).toBeNull()
   })
 })

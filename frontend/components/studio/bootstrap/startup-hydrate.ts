@@ -31,8 +31,10 @@ import {
 import {
   CHAT_PATH,
   launchMode,
+  parseLastMode,
   SETTING_LAST_MODE,
   SETTING_START_IN,
+  type AppMode,
 } from "@/lib/app-mode"
 import { chatEnabled } from "@/lib/chat/flag"
 import { parseChatSession, SETTING_CHAT_SESSION } from "@/lib/chat/session"
@@ -86,20 +88,18 @@ type Store = ReturnType<typeof useStudioStore.getState>
 type StudioSession = NonNullable<ReturnType<typeof parseStudioSession>>
 
 /**
- * Launch lands in Chat: Chat is on, setup is done, and Settings → Start in says Chat, or
- * says "Where I left off" (the default) and the app was closed in Chat. Setup not done yet
- * means the wizard covers the app; when it finishes it opens the mode it picked itself.
- * Installs from before Chat saved no mode, so they open in Studio.
+ * The mode launch opens in: Chat when Chat is on, setup is done, and Settings → Start in
+ * says Chat, or says "Where I left off" (the default) and the app was closed in Chat. Setup
+ * not done yet means the wizard covers the app; when it finishes it opens the mode it
+ * picked itself. Installs from before Chat saved no mode, so they open in Studio.
  */
-function opensInChat(settings: Record<string, string>): boolean {
-  return (
-    launchMode({
-      chatOn: chatEnabled(),
-      setupDone: settings[SETTING_FIRST_RUN_COMPLETE] === "1",
-      startIn: settings[SETTING_START_IN],
-      lastMode: settings[SETTING_LAST_MODE],
-    }) === "chat"
-  )
+function launchModeOf(settings: Record<string, string>): AppMode {
+  return launchMode({
+    chatOn: chatEnabled(),
+    setupDone: settings[SETTING_FIRST_RUN_COMPLETE] === "1",
+    startIn: settings[SETTING_START_IN],
+    lastMode: settings[SETTING_LAST_MODE],
+  })
 }
 
 /** Start the bootstrap detail prefetch for `id`, unless one for it is already out. */
@@ -299,7 +299,18 @@ export async function runStartupLoad(
         .restoreChatSession(parseChatSession(settings[SETTING_CHAT_SESSION]))
         .catch(() => {})
     }
-    if (opensInChat(settings)) {
+    const mode = launchModeOf(settings)
+    // Start in forced a mode other than the one the app was left in: that is the mode it
+    // is in now, so "Where I left off" picked later doesn't reopen an older one. (Changing
+    // mode later saves it in `followRoute`.)
+    if (
+      chatEnabled() &&
+      settings[SETTING_FIRST_RUN_COMPLETE] === "1" &&
+      mode !== parseLastMode(settings[SETTING_LAST_MODE])
+    ) {
+      void setSetting(SETTING_LAST_MODE, mode).catch(() => {})
+    }
+    if (mode === "chat") {
       router.replace(CHAT_PATH)
     } else if (toolsPath) {
       router.replace(toolsPath)

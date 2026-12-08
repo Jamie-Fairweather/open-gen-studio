@@ -1497,6 +1497,21 @@ describe("startup landing mode", () => {
     })
     await runStartupLoad(router)
     expect(router.replace).not.toHaveBeenCalledWith("/chat")
+    // The app is in Studio now: Where I left off, picked later, reopens Studio, not Chat.
+    expect(host.setSetting).toHaveBeenCalledWith("ui_last_mode", "studio")
+  })
+
+  it("leaves the last mode alone when launch opens where the app was left", async () => {
+    chatFlag.on = true
+    for (const mode of ["chat", "studio"]) {
+      host.setSetting.mockClear()
+      host.listSettings.mockResolvedValue({ ...done, ui_last_mode: mode })
+      await runStartupLoad(router)
+      expect(host.setSetting).not.toHaveBeenCalledWith(
+        "ui_last_mode",
+        expect.anything()
+      )
+    }
   })
 
   it("no longer forces the start mode an older build saved during setup", async () => {

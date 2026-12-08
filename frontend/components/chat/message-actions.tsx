@@ -67,8 +67,9 @@ export type MessageActionsProps = {
 /**
  * Branching under a message: the `‹ 2 / 3 ›` switcher when it has other versions, then,
  * on hover or focus, Copy on a finished reply with words (it copies them all), Edit
- * message on the user's own messages, Retry on a finished reply without pictures (a reply's pictures carry Retry in their own row), and Delete this
- * version (asks first, since it can't be undone) when there are others to fall back on.
+ * message on the user's own messages, Retry on a finished reply without pictures (a
+ * reply's pictures carry Retry in their own row), and Delete this version (asks first,
+ * since it can't be undone) when there are others to fall back on.
  * Edit and Retry add a version beside the old one, so nothing is lost. All of it but Copy
  * waits while a turn runs in the thread. Nothing at all when none of it applies, so the
  * conversation stays tight.

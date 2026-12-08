@@ -227,7 +227,7 @@ Below `text-xs` there are two named steps (`frontend/app/globals.css`): `text-2x
 
 Desktop studio, full-bleed void, framed by the titlebar on top and the job queue strip at the bottom.
 
-- **Titlebar** (`frontend/components/shell/titlebar.tsx`): full width, 40px (`--titlebar-height`), Popover Ink with a hairline bottom border. Three columns: brand mark + name and the Chat | Studio toggle (left, then a drag region), nav (center), drag region + window buttons (right: Fullscreen, Minimize, Maximize, Close). The app draws its own frame, so these replace the OS ones.
+- **Titlebar** (`frontend/components/shell/titlebar.tsx`): full width, 40px (`--titlebar-height`), Popover Ink with a hairline bottom border. Three columns: brand mark + name and the Studio | Chat toggle (left, then a drag region), nav (center), drag region + window buttons (right: Fullscreen, Minimize, Maximize, Close). The app draws its own frame, so these replace the OS ones.
 - **Image workspace:** Advanced rail (left) · centered stage · Gallery rail (right). Rails slide in over the edges with handles, and the stage insets so the image is never covered. The prompt card floats at the bottom of the stage; Generate sits inside it.
 - **Chat workspace:** chat list (left) · conversation and composer (centre). No Gallery rail: a Gallery button pinned under the chat list opens the full-screen gallery. The conversation and the list scroll with the app's themed ScrollArea, not the browser's scrollbar.
 - **Full-screen gallery** (`frontend/components/workspace/fullscreen-gallery.tsx`): the expand button in the Gallery rail's title, Chat's Gallery button (or Ctrl+Shift+G) opens the gallery over the whole studio, below the titlebar so the window can still be moved. It has the rail's search, filters, Select mode and tile menu, plus a tile size slider and a grid that fits as many columns as the window holds. Actions that hand a picture to the studio (Vary, Edit, Inpaint, reuse…) close it; Esc closes it too.
@@ -301,7 +301,7 @@ Refined, restrained; primary is the bright exception.
 ### Navigation
 
 - Lives in the titlebar's center column (`frontend/components/studio/studio-chrome.tsx`); the brand mark (lime-tinted icon) + name sits at the titlebar's left end.
-- **Mode toggle** (`frontend/components/studio/mode-toggle.tsx`): a small `Chat | Studio` segmented control right after the name, built on coss Tabs (default variant). The track is the Muted well; the current mode sits on a raised Background/Input pill with Paper White text, the other stays Zinc Mute, so the pick reads by fill and weight, never colour alone. Arrow keys move between the two, Enter or Space switches. It shows the mode of the current page; Downloads and Settings belong to both modes and keep the one you came from. Only while Chat mode is switched on.
+- **Mode toggle** (`frontend/components/studio/mode-toggle.tsx`): a small `Studio | Chat` segmented control right after the name, built on coss Tabs (default variant). The track is the Muted well; the current mode sits on a raised Background/Input pill with Paper White text, the other stays Zinc Mute, so the pick reads by fill and weight, never colour alone. Arrow keys move between the two, Enter or Space switches. It shows the mode of the current page; Downloads and Settings belong to both modes and keep the one you came from. Only while Chat mode is switched on.
 - **Studio mode** nav: media tabs (Image, Video, Audio) are text links. Inactive: Zinc Mute; hover → Paper White; active: Paper White + a 2px Acid Lime underline bar. After a hairline divider, Tools, Creator, Downloads and Settings are ghost icon buttons with tooltips; the active one gets the Accent Wash fill. There is no Chat tab: the toggle is the way in.
 - **Chat mode** nav: a Chat text link styled like Image (active on `/chat`, opens the last thread), a hairline divider, then only the icons both modes share (Downloads, Settings); no Studio tabs. It is the way back to the chat from Downloads or Settings, which keep Chat mode. Clicking the selected toggle segment on those pages goes back too (Studio to the last Studio page).
 - Live activity: Acid Lime status dot on the Downloads icon while a download runs.
@@ -328,7 +328,7 @@ Media workspace with centered artwork, a floating prompt card (Blueprint chip, s
 
 ### Signature: Titlebar
 
-The app's frame and nav in one 40px Popover Ink bar: brand and the Chat | Studio toggle left, tabs centered, window buttons right, the rest a drag region. Keep it flat and full width; put new top-level destinations in its nav rather than adding a second bar.
+The app's frame and nav in one 40px Popover Ink bar: brand and the Studio | Chat toggle left, tabs centered, window buttons right, the rest a drag region. Keep it flat and full width; put new top-level destinations in its nav rather than adding a second bar.
 
 ## Do's and Don'ts
 

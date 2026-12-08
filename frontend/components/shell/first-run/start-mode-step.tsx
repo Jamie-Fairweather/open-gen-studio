@@ -15,7 +15,7 @@ import {
 import { SelectionMark } from "./option-card"
 import { FirstRunStepFrame, useStageBusy } from "./step-frame"
 
-/** The two cards, Chat first: it is the one picked until the user picks. */
+/** The two cards, Studio first: it is the one picked until the user picks (this is Open Gen *Studio*). */
 const MODES: {
   id: AppMode
   name: string
@@ -23,24 +23,24 @@ const MODES: {
   Illustration: typeof ChatModeIllustration
 }[] = [
   {
-    id: "chat",
-    name: "Chat",
-    description: "Describe what you want, then keep asking for changes.",
-    Illustration: ChatModeIllustration,
-  },
-  {
     id: "studio",
     name: "Studio",
     description:
       "Full control: pick a Blueprint, tune settings, edit and upscale by hand.",
     Illustration: StudioModeIllustration,
   },
+  {
+    id: "chat",
+    name: "Chat",
+    description: "Describe what you want, then keep asking for changes.",
+    Illustration: ChatModeIllustration,
+  },
 ]
 
 /**
- * Start-mode step (Chat mode on): "How do you want to start?" with a Chat card and a
- * Studio card side by side, each with a drawing of the mode, its name and one line on
- * what it is for. They work as a radio group (arrow keys move the pick); Chat starts
+ * Start-mode step (Chat mode on): "How do you want to start?" with a Studio card and a
+ * Chat card side by side, each with a drawing of the mode, its name and one line on
+ * what it is for. They work as a radio group (arrow keys move the pick); Studio starts
  * picked. Chat makes the next steps ask for a chat model; Studio skips that. The app
  * opens in the picked mode, and Settings can change it later.
  */
@@ -50,7 +50,7 @@ export function StartModeStep({
   onContinue,
   onBack,
 }: {
-  /** The user's pick so far; null shows Chat as picked. */
+  /** The user's pick so far; null shows Studio as picked. */
   selected: AppMode | null
   onSelect: (mode: AppMode) => void
   /** Go on with the mode shown as picked. */
@@ -60,7 +60,7 @@ export function StartModeStep({
 }) {
   const stageBusy = useStageBusy()
   const labelId = useId()
-  const choice = selected ?? "chat"
+  const choice = selected ?? "studio"
 
   return (
     <FirstRunStepFrame

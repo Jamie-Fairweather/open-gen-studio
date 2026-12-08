@@ -21,7 +21,7 @@ export const MEDIA_TABS: { id: MediaCategory; label: string }[] = [
 /**
  * Chat mode's page, and the first tab of Chat mode's nav (where Studio has Image), so
  * Downloads and Settings, which keep Chat mode, have a way back to it. It opens the
- * thread that was open last. Studio's nav has no Chat tab: the titlebar's Chat | Studio
+ * thread that was open last. Studio's nav has no Chat tab: the titlebar's Studio | Chat
  * toggle opens it there. Only while Chat is on (`chatEnabled`, see `tabFromPath`).
  */
 export const CHAT_TAB: { id: StudioTab; label: string } = {

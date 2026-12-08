@@ -21,7 +21,7 @@ function renderStep(
 }
 
 describe("StartModeStep", () => {
-  it("shows a Chat and a Studio card, with Chat picked until the user picks", async () => {
+  it("shows a Studio and a Chat card, Studio first and picked until the user picks", async () => {
     renderStep()
     expect(screen.getByText("How do you want to start?")).toBeInTheDocument()
     expect(screen.getByText("Setup · Start")).toBeInTheDocument()
@@ -29,8 +29,12 @@ describe("StartModeStep", () => {
     expect(group).toHaveAccessibleName(/Pick the way you like to work/)
     const chat = screen.getByRole("radio", { name: "Chat" })
     const studio = screen.getByRole("radio", { name: "Studio" })
-    expect(chat).toHaveAttribute("aria-checked", "true")
-    expect(studio).toHaveAttribute("aria-checked", "false")
+    expect(studio).toHaveAttribute("aria-checked", "true")
+    expect(chat).toHaveAttribute("aria-checked", "false")
+    // Studio comes first: this is Open Gen Studio.
+    expect(
+      studio.compareDocumentPosition(chat) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
     expect(chat).toHaveAccessibleDescription(
       "Describe what you want, then keep asking for changes."
     )
@@ -61,9 +65,9 @@ describe("StartModeStep", () => {
     const user = userEvent.setup()
     const onSelect = vi.fn()
     renderStep({ onSelect })
-    screen.getByRole("radio", { name: "Chat" }).focus()
+    screen.getByRole("radio", { name: "Studio" }).focus()
     await user.keyboard("{ArrowRight}")
-    expect(onSelect).toHaveBeenCalledWith("studio")
+    expect(onSelect).toHaveBeenCalledWith("chat")
   })
 
   it("continues with the mode shown as picked, and has Back only when given one", async () => {
@@ -74,7 +78,7 @@ describe("StartModeStep", () => {
       screen.queryByRole("button", { name: "Back" })
     ).not.toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "Continue" }))
-    expect(onContinue).toHaveBeenCalledWith("chat")
+    expect(onContinue).toHaveBeenCalledWith("studio")
 
     const onBack = vi.fn()
     rerender(

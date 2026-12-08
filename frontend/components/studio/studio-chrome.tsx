@@ -24,7 +24,7 @@ const subscribeNoop = () => () => {}
 /**
  * Desktop shell: titlebar tabs, job-queue rail, and store-wired dialogs. Browser visitors
  * get a desktop-only notice. While a page has unsaved edits, the tabs (and the mode
- * toggle) ask before leaving. While Chat is on (`chatEnabled`), a Chat | Studio toggle
+ * toggle) ask before leaving. While Chat is on (`chatEnabled`), a Studio | Chat toggle
  * sits after the app name: Studio shows the nav as it always was, Chat a Chat item
  * and the icons both modes share. With Chat off there is no toggle and the nav is
  * Studio's.

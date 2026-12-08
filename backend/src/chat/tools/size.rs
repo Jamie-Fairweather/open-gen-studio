@@ -296,12 +296,18 @@ impl SizeChoice {
                 "{made} is the largest size this Blueprint makes. An upscale can make it \
                  bigger."
             ));
-        } else if let SizeRequest::Exact {
-            width: w,
-            height: h,
-        } = asked
-        {
-            if (w, h) != (width, height) {
+        } else {
+            // A named size keeps its short side (1080p is 1080 high at 16:9); an exact size
+            // keeps both. The 16 px grid can move them (1080 is 1088).
+            let off = match asked {
+                SizeRequest::Exact {
+                    width: w,
+                    height: h,
+                } => (w, h) != (width, height),
+                SizeRequest::Named { short_side, .. } => width.min(height) != short_side,
+                SizeRequest::LongSide(_) | SizeRequest::Largest => false,
+            };
+            if off {
                 notes.push(format!(
                     "It was asked for {asked}; the nearest size this Blueprint makes is \
                      {made}. Tell the user its real size plainly."
@@ -624,6 +630,16 @@ mod tests {
             assert_eq!(choice.aspect, aspect);
             assert!(!choice.capped, "{asked}");
         }
+        // 1080 is off the grid: the result says the real size, so "1080p" isn't claimed.
+        let choice = choose_size(named(1080, "1080p"), None, square);
+        assert_eq!(
+            choice.note(Some((1920, 1088))).unwrap(),
+            "It was asked for 1080p; the nearest size this Blueprint makes is 1920x1088. \
+             Tell the user its real size plainly."
+        );
+        // A named size on the grid has nothing to say.
+        let choice = choose_size(named(720, "720p"), None, square);
+        assert_eq!(choice.note(Some((1280, 720))), None);
     }
 
     #[test]

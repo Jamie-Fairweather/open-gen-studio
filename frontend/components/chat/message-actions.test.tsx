@@ -1,7 +1,14 @@
 /** @vitest-environment jsdom */
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { render, screen, within } from "@testing-library/react"
+import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+
+const notifySuccess = vi.hoisted(() => vi.fn())
+
+vi.mock("@/lib/notify", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/notify")>()),
+  notifySuccess,
+}))
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
@@ -58,6 +65,7 @@ function renderBranch(messages: ChatMessageView[]) {
 
 afterEach(() => {
   useStudioStore.setState(initial, true)
+  notifySuccess.mockReset()
 })
 
 describe("message actions", () => {
@@ -125,5 +133,44 @@ describe("message actions", () => {
   it("keeps Retry beside a reply without pictures", () => {
     renderBranch([makeChatMessageView({ id: "m1", content: "Hi!" })])
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument()
+  })
+
+  it("copies a finished reply's words, reached by keyboard", async () => {
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    })
+    renderBranch([
+      makeChatMessageView({
+        id: "m1",
+        content: "A red fox in the snow, soft light\n",
+      }),
+    ])
+    // Tab reaches Copy first in the reply's row; Enter copies.
+    await userEvent.tab()
+    const copy = screen.getByRole("button", { name: "Copy" })
+    expect(copy).toHaveFocus()
+    await userEvent.keyboard("{Enter}")
+    expect(writeText).toHaveBeenCalledWith("A red fox in the snow, soft light")
+    await waitFor(() => expect(notifySuccess).toHaveBeenCalledWith("Copied"))
+  })
+
+  it("offers Copy only on a finished reply with words", () => {
+    renderBranch([
+      makeChatMessageView({ id: "u1", role: "user", content: "a fox" }),
+      makeChatMessageView({ id: "m1", parentId: "u1", content: "" }, [
+        makeChatAsset({ idx: 0 }),
+      ]),
+      makeChatMessageView({
+        id: "m2",
+        parentId: "m1",
+        status: "running",
+        content: "Half a rep",
+      }),
+    ])
+    expect(
+      screen.queryByRole("button", { name: "Copy" })
+    ).not.toBeInTheDocument()
   })
 })

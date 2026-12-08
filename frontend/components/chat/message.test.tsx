@@ -34,6 +34,7 @@ import {
   FAILED_FALLBACK,
   INTERRUPTED_FALLBACK,
   Message,
+  replyCopyText,
   STOPPED_LINE,
 } from "./message"
 import { ChatPictureViewer } from "./picture-viewer"
@@ -235,6 +236,56 @@ describe("chat message", () => {
     await userEvent.click(jump)
     expect(target.scrollIntoView).toHaveBeenCalled()
     await expectNoAxeViolations()
+  })
+
+  it("lets people select the words of both sides, but not the buttons or pictures", () => {
+    const cat = makeGalleryItem({ id: "cat", path: "C:/gallery/cat.png" })
+    const mine = makeChatMessageView(
+      { id: "u1", role: "user", content: "write me the prompt" },
+      [makeChatAsset({ role: "input", galleryItem: cat })]
+    )
+    const reply = makeChatMessageView({
+      id: "m1",
+      parentId: "u1",
+      content: "Here it is, from img_1: a red fox",
+    })
+    renderMessage(reply, [mine, reply])
+
+    // The whole app is select-none (globals.css); message words opt back in.
+    expect(screen.getByText("write me the prompt")).toHaveClass("select-text")
+    const words = screen.getByText(/Here it is/)
+    expect(words).toHaveClass("select-text")
+    // The thumbnail standing in for a handle is a button, so a click on it never selects.
+    expect(screen.getByRole("button", { name: "Show picture 1" })).toHaveClass(
+      "select-none"
+    )
+    // The rest stays as the app is: buttons and the pictures people sent can't be selected.
+    for (const name of ["Copy", "Retry"]) {
+      expect(
+        screen.getByRole("button", { name }).closest(".select-text")
+      ).toBeNull()
+    }
+    expect(
+      screen.getByRole("img", { name: "Sent by you" }).closest(".select-text")
+    ).toBeNull()
+  })
+
+  it("copies a handle the way the screen shows it, never the raw name", () => {
+    const cat = makeGalleryItem({ id: "cat", path: "C:/gallery/cat.png" })
+    const first = makeChatMessageView({ id: "m1" }, [
+      makeChatAsset({ galleryItem: cat }),
+    ])
+    expect(
+      replyCopyText(
+        "  I changed img_1 and kept img_9.\n",
+        pictureHandles([first])
+      )
+    ).toBe("I changed picture 1 and kept a picture.")
+  })
+
+  it("lets people select the line a turn that didn't finish ends with", () => {
+    renderMessage(makeChatMessageView({ status: "failed" }))
+    expect(screen.getByText(FAILED_FALLBACK)).toHaveClass("select-text")
   })
 
   it.each([

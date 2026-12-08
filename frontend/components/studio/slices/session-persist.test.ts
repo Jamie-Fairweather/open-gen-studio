@@ -13,7 +13,6 @@ vi.mock("@/lib/host", async () => {
 
 import {
   bindSessionPersist,
-  currentToolsPath,
   flushPersistImageSession,
   flushPersistSession,
   flushPersistToolsSession,
@@ -98,16 +97,8 @@ describe("session-persist", () => {
   it("restores only /tools paths the app has", () => {
     expect(isKnownToolsPath(null)).toBe(false)
     expect(isKnownToolsPath("/tools")).toBe(true)
-    expect(currentToolsPath()).toBeNull()
-
-    const prev = globalThis.window
-    // @ts-expect-error test shim
-    globalThis.window = { location: { pathname: "/tools/image-to-prompt" } }
-    expect(currentToolsPath()).toBe("/tools/image-to-prompt")
-    // @ts-expect-error test shim
-    globalThis.window = { location: { pathname: "/image" } }
-    expect(currentToolsPath()).toBeNull()
-    globalThis.window = prev
+    expect(isKnownToolsPath("/tools/image-to-prompt")).toBe(true)
+    expect(isKnownToolsPath("/image")).toBe(false)
   })
 
   it("a saved value that isn't a session of this version reads as none", () => {

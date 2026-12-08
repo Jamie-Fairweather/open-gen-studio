@@ -28,6 +28,14 @@ import {
   type JobUpdated,
 } from "@/lib/host"
 import { notifyHostError } from "@/lib/host-error"
+import {
+  chatDraftKey,
+  EMPTY_CHAT_DRAFT,
+  isEmptyChatDraft,
+  NEW_CHAT_DRAFT,
+  type ChatComposerDraft,
+  type ChatSessionV1,
+} from "@/lib/chat/session"
 import type { StudioStore } from "../studio-store-types"
 import { computeActiveSelectedId, computeTabBlueprints } from "./tab-compute"
 
@@ -37,13 +45,48 @@ const THREADS_TOAST_ID = "chat-threads"
 /** What the Edit pill puts in an empty composer, for the user to say what to change. */
 export const EDIT_PICTURE_TEXT = "Edit this picture: "
 
-/** No thread open: nothing on screen, nothing to continue from and no picture shown large. */
+/** No thread open: nothing on screen and no picture shown large. */
 const CLOSED = {
   activeChatThreadId: null,
   chatThreadView: null,
-  chatContinueFrom: null,
   chatViewing: null,
 } satisfies Partial<ChatSlice>
+
+/**
+ * The composer's draft for the open thread (or for a new thread when none is open), or an
+ * empty one when nothing was written there.
+ */
+export function selectOpenChatDraft(s: {
+  activeChatThreadId: string | null
+  chatDrafts: Record<string, ChatComposerDraft>
+}): ChatComposerDraft {
+  return s.chatDrafts[chatDraftKey(s.activeChatThreadId)] ?? EMPTY_CHAT_DRAFT
+}
+
+/**
+ * "Continue from here" in the open thread: the picture the next Send branches from, or
+ * null when Send follows the branch on screen.
+ */
+export function selectChatContinueFrom(s: {
+  activeChatThreadId: string | null
+  chatDrafts: Record<string, ChatComposerDraft>
+}): ChatPictureRef | null {
+  return selectOpenChatDraft(s).continueFrom
+}
+
+/** `drafts` with `key`'s draft changed by `change`; an emptied draft is dropped. */
+function withDraft(
+  drafts: Record<string, ChatComposerDraft>,
+  key: string,
+  change: (draft: ChatComposerDraft) => ChatComposerDraft
+): Record<string, ChatComposerDraft> {
+  const was = drafts[key] ?? EMPTY_CHAT_DRAFT
+  const next = change(was)
+  if (next === was) return drafts
+  const rest = { ...drafts }
+  delete rest[key]
+  return isEmptyChatDraft(next) ? rest : { ...rest, [key]: next }
+}
 
 /**
  * Where one Job a chat turn queued stands, from its `jobs://progress` and `jobs://updated`
@@ -108,12 +151,37 @@ export type ChatSlice = {
   /** Chat's thinking switch, as the host keeps it; null until it has been read. */
   chatThinking: boolean | null
   /**
-   * "Continue from here": the picture the next Send in the open thread branches from; null
-   * when Send follows the branch on screen. Sent once, and dropped when its message leaves
-   * the branch on screen or another thread opens.
+   * What the composer holds for each thread until it is sent, by `chatDraftKey` (the
+   * thread's id, or `NEW_CHAT_DRAFT` with no thread open): the words, the pictures waiting
+   * and "Continue from here". Opening another thread keeps each one, and a restart brings
+   * them back (`chat-session-persist.ts`). Empty drafts are left out.
    */
-  chatContinueFrom: ChatPictureRef | null
-  /** Pick the picture the next Send continues from; null follows the branch on screen. */
+  chatDrafts: Record<string, ChatComposerDraft>
+  /**
+   * Startup has read the saved Chat session ({@link restoreChatSession}). Nothing saves
+   * the session before, so launch can't overwrite it.
+   */
+  chatSessionLoaded: boolean
+  /**
+   * Change the draft of thread `threadId` (null: the composer with no thread open). The
+   * composer names the thread it showed, so a picture still saving when another thread
+   * opens lands in the draft it was added to.
+   */
+  updateChatDraft: (
+    threadId: string | null,
+    change: (draft: ChatComposerDraft) => ChatComposerDraft
+  ) => void
+  /**
+   * Put back the Chat session a restart left (null: none was saved) and start saving it.
+   * The drafts come back at once and the thread that was open opens again; drafts of
+   * threads that are gone, and the thread itself when it is gone, are dropped quietly.
+   */
+  restoreChatSession: (session: ChatSessionV1 | null) => Promise<void>
+  /**
+   * Pick the picture the next Send in the open thread continues from ("Continue from
+   * here"); null follows the branch on screen. Sent once, kept with the thread's draft, and
+   * dropped when its message leaves the branch on screen.
+   */
   continueChatFrom: (picture: ChatPictureRef | null) => void
   /**
    * Text for the composer to take next (the Edit pill's {@link EDIT_PICTURE_TEXT}), with a
@@ -123,7 +191,8 @@ export type ChatSlice = {
   chatComposerFill: { text: string; seq: number } | null
   /**
    * The Edit pill on a picture: the next Send continues from `picture` (Continue from
-   * here), and the composer gets "Edit this picture: " and the focus.
+   * here), and an empty composer gets "Edit this picture: " (words already written stay);
+   * either way it gets the focus.
    */
   editChatPicture: (picture: ChatPictureRef) => void
   /** The picture of the open thread shown large in the viewer; null when none is. */
@@ -163,7 +232,10 @@ export type ChatSlice = {
    * thread, or null when the host refused (shown as a toast).
    */
   startChatThread: () => Promise<ChatThread | null>
-  /** Delete thread `id` for good (the screens confirm first). Shows its own failure. */
+  /**
+   * Delete thread `id` for good (the screens confirm first), and its draft with it. Shows
+   * its own failure.
+   */
   removeChatThread: (id: string) => Promise<void>
   /**
    * Show version `messageId` of a message in the open thread (the `‹ 2 / 3 ›` switcher).
@@ -196,8 +268,9 @@ export type ChatSlice = {
    */
   handleChatMessageUpdated: (update: ChatMessageUpdated) => void
   /**
-   * A `gallery://deleted` event: when the open thread lists that picture, read it again so
-   * the picture turns into its "deleted" placeholder. The host sends no thread event for it.
+   * A `gallery://deleted` event: the picture leaves every draft it waits in, and when the
+   * open thread lists it, the thread is read again so the picture turns into its "deleted"
+   * placeholder. The host sends no thread event for it.
    */
   handleChatGalleryDeleted: (galleryItemId: string) => void
   /** A `jobs://progress` event of a Job Chat queued (`isChatJob`). */
@@ -226,10 +299,11 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
     return [thread, ...threads.filter((t) => t.id !== thread.id)]
   }
 
-  /** Forget thread `id`: out of the list, and closed if it was open. */
+  /** Forget thread `id`: out of the list, its draft gone, and closed if it was open. */
   function dropThread(id: string) {
     set((s) => ({
       chatThreads: s.chatThreads.filter((t) => t.id !== id),
+      chatDrafts: withDraft(s.chatDrafts, id, () => EMPTY_CHAT_DRAFT),
       ...(s.activeChatThreadId === id ? CLOSED : {}),
     }))
   }
@@ -246,16 +320,21 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
         view.messages.some((m) => m.message.id === picture.messageId)
       return {
         chatThreadView: view,
-        chatContinueFrom: listed(s.chatContinueFrom)
-          ? s.chatContinueFrom
-          : null,
+        chatDrafts: withDraft(s.chatDrafts, view.thread.id, (draft) =>
+          draft.continueFrom === null || listed(draft.continueFrom)
+            ? draft
+            : { ...draft, continueFrom: null }
+        ),
         chatViewing: listed(s.chatViewing) ? s.chatViewing : null,
       }
     })
   }
 
-  /** Read the open thread `id` again; the answer lands only while it is still open. */
-  async function readView(id: string, failTitle: string): Promise<void> {
+  /**
+   * Read the open thread `id` again; the answer lands only while it is still open. A
+   * thread that can't be read is closed, with `failTitle` (null: quietly).
+   */
+  async function readView(id: string, failTitle: string | null): Promise<void> {
     const seq = ++viewSeq
     try {
       const view = await getChatThread(id)
@@ -264,8 +343,15 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
     } catch (e) {
       if (seq !== viewSeq || get().activeChatThreadId !== id) return
       set(CLOSED)
-      notifyHostError(e, failTitle)
+      if (failTitle !== null) notifyHostError(e, failTitle)
     }
+  }
+
+  /** Change the open thread's draft. */
+  function updateOpenDraft(
+    change: (draft: ChatComposerDraft) => ChatComposerDraft
+  ) {
+    get().updateChatDraft(get().activeChatThreadId, change)
   }
 
   /**
@@ -284,20 +370,73 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
     chatThreadView: null,
     chatJobs: {},
     chatThinking: null,
-    chatContinueFrom: null,
+    chatDrafts: {},
+    chatSessionLoaded: false,
     chatComposerFill: null,
     chatViewing: null,
 
-    continueChatFrom: (picture) => set({ chatContinueFrom: picture }),
-
-    editChatPicture: (picture) =>
+    updateChatDraft: (threadId, change) =>
       set((s) => ({
-        chatContinueFrom: picture,
+        chatDrafts: withDraft(s.chatDrafts, chatDraftKey(threadId), change),
+      })),
+
+    restoreChatSession: async (session) => {
+      // Drafts written since launch win over the saved ones.
+      set((s) => ({
+        chatDrafts: { ...(session?.drafts ?? {}), ...s.chatDrafts },
+        chatSessionLoaded: true,
+      }))
+      if (!session) return
+      const savedId = session.threadId
+      // Open it at once, so the session saved meanwhile still names it.
+      if (savedId && get().activeChatThreadId === null) {
+        set({ activeChatThreadId: savedId, chatThreadView: null })
+      }
+      let threads: ChatThread[]
+      try {
+        threads = await listChatThreads()
+      } catch {
+        // Kept as they are: the Chat page loads the list again and says what went wrong.
+        if (savedId && get().activeChatThreadId === savedId) {
+          await readView(savedId, null)
+        }
+        return
+      }
+      const listed = new Set(threads.map((t) => t.id))
+      set((s) => {
+        const chatDrafts = { ...s.chatDrafts }
+        for (const [key, draft] of Object.entries(session.drafts)) {
+          // A draft changed since it came back is live again, whatever the list said.
+          if (key === NEW_CHAT_DRAFT || listed.has(key)) continue
+          if (chatDrafts[key] === draft) delete chatDrafts[key]
+        }
+        return { chatDrafts }
+      })
+      if (!savedId || get().activeChatThreadId !== savedId) return
+      if (listed.has(savedId)) {
+        await readView(savedId, null)
+      } else {
+        viewSeq++
+        set(CLOSED)
+      }
+    },
+
+    continueChatFrom: (picture) =>
+      updateOpenDraft((draft) => ({ ...draft, continueFrom: picture })),
+
+    editChatPicture: (picture) => {
+      updateOpenDraft((draft) => ({
+        ...draft,
+        continueFrom: picture,
+        text: draft.text.trim() ? draft.text : EDIT_PICTURE_TEXT,
+      }))
+      set((s) => ({
         chatComposerFill: {
           text: EDIT_PICTURE_TEXT,
           seq: (s.chatComposerFill?.seq ?? 0) + 1,
         },
-      })),
+      }))
+    },
 
     viewChatPicture: (picture) => set({ chatViewing: picture }),
 
@@ -334,7 +473,7 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
     submitChatMessage: async (draft) => {
       const threadId = get().activeChatThreadId
       // The picture picked with Continue from here, unless the draft names its own.
-      const continueFrom = draft.continueFrom ?? get().chatContinueFrom
+      const continueFrom = draft.continueFrom ?? selectChatContinueFrom(get())
       let started: ChatTurnStarted
       try {
         started = await sendChatMessage({
@@ -347,9 +486,14 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
         return false
       }
       // Sent: the next message follows the new branch, unless another picture was picked
-      // meanwhile.
-      if (continueFrom && get().chatContinueFrom === continueFrom) {
-        set({ chatContinueFrom: null })
+      // meanwhile. The words and pictures are the composer's to clear: a licence answer
+      // sends none of them.
+      if (continueFrom) {
+        get().updateChatDraft(threadId, (was) =>
+          was.continueFrom === continueFrom
+            ? { ...was, continueFrom: null }
+            : was
+        )
       }
       if (threadId === null) {
         // A new thread: open it, and list it once the list has loaded.
@@ -395,12 +539,8 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
       }
       const s = get()
       if (s.activeChatThreadId !== id) {
-        set({
-          activeChatThreadId: id,
-          chatThreadView: null,
-          chatContinueFrom: null,
-          chatViewing: null,
-        })
+        // Each thread keeps its own draft, so nothing of this one's carries over.
+        set({ activeChatThreadId: id, chatThreadView: null, chatViewing: null })
       }
       await readView(id, "Couldn't open the chat")
     },
@@ -541,6 +681,22 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
     },
 
     handleChatGalleryDeleted: (galleryItemId) => {
+      // It can't be sent any more: out of every draft it waits in.
+      set((s) => {
+        let chatDrafts = s.chatDrafts
+        for (const key of Object.keys(s.chatDrafts)) {
+          chatDrafts = withDraft(chatDrafts, key, (draft) => {
+            const pictures = draft.pictures.filter(
+              (p) =>
+                !(p.input.kind === "gallery" && p.input.id === galleryItemId)
+            )
+            return pictures.length === draft.pictures.length
+              ? draft
+              : { ...draft, pictures }
+          })
+        }
+        return { chatDrafts }
+      })
       const { activeChatThreadId: id, chatThreadView: view } = get()
       if (id === null || view?.thread.id !== id) return
       const listed = view.messages.some((m) =>

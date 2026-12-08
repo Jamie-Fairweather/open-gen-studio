@@ -12,7 +12,12 @@ import {
   SETTING_FIRST_RUN_COMPLETE,
   SETTING_FIRST_RUN_STATE,
 } from "@/lib/first-run"
-import { DEFAULT_STUDIO_PATH, modeOfTab, type AppMode } from "@/lib/app-mode"
+import {
+  DEFAULT_STUDIO_PATH,
+  modeOfTab,
+  SETTING_LAST_MODE,
+  type AppMode,
+} from "@/lib/app-mode"
 import type { StudioStore } from "../studio-store-types"
 import { pushStudioPath } from "../studio-router"
 import {
@@ -113,7 +118,8 @@ export type UiSlice = {
   /**
    * The route changed to `path` (tab `tab`): set the tab, and the mode and last Studio
    * page from it. Every page change goes through here, hand-offs included, so the toggle
-   * always matches the page.
+   * always matches the page. Once startup has read the settings, a change of mode is
+   * saved (`SETTING_LAST_MODE`), so the next launch can open where the app was left.
    */
   followRoute: (tab: StudioTab, path: string) => void
   setPickerOpen: Dispatch<SetStateAction<boolean>>
@@ -201,6 +207,12 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
     set((s) => ({ studioTab: applySet(s.studioTab, next) })),
   followRoute: (tab, path) => {
     const mode = modeOfTab(tab)
+    const s = get()
+    // Remember the mode for Start in's "Where I left off". Not before startup has read
+    // the settings: the page the app opens on first is not where the user was.
+    if (mode !== null && mode !== s.appMode && s.sessionLoaded) {
+      void setSetting(SETTING_LAST_MODE, mode).catch(() => {})
+    }
     if (mode === "studio") {
       set({ studioTab: tab, appMode: mode, lastStudioPath: path })
     } else if (mode === "chat") {

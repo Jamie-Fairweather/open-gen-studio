@@ -21,7 +21,7 @@ import { InstallGateDialogs } from "@/components/studio/install-gate-dialogs"
 import { useStudioStore } from "@/components/studio/store"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import { useModalLayer } from "@/hooks/use-modal-layer"
-import { SETTING_START_MODE, type AppMode } from "@/lib/app-mode"
+import type { AppMode } from "@/lib/app-mode"
 import { chatEnabled } from "@/lib/chat/flag"
 import {
   bytesToGb,
@@ -270,16 +270,14 @@ export function FirstRunOverlay() {
   }
 
   /**
-   * Start-mode step's Continue: record the mode shown as picked, save it as the mode the
-   * app opens in, and move on.
+   * Start-mode step's Continue: record the mode shown as picked (setup lands in it when it
+   * is done, and the next launch opens in it) and move on. It is not Settings → Start in,
+   * which stays "Where I left off".
    */
   async function continueFromStartMode(mode: AppMode) {
     await send(
       { type: "select-start-mode", startMode: mode },
       { type: "continue" }
-    )
-    await setSetting(SETTING_START_MODE, mode).catch((e: unknown) =>
-      notifyHostError(e, "Couldn't save how you want to start")
     )
   }
 

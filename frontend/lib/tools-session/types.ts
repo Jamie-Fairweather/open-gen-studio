@@ -60,6 +60,12 @@ export type ToolsSessionV1 = {
 
 /** Live store slice `serializeToolsSession` reads (same fields, not versioned). */
 export type ToolsSessionSource = {
+  /**
+   * The last Studio page open (the store's `lastStudioPath`): saved as `toolsPath` when it
+   * is a Tools page, so a restart reopens it even when the app was closed in Chat. None
+   * saves no Tools page.
+   */
+  lastStudioPath?: string
   imageToPrompt: {
     imagePaths: string[]
     imageMode: ImageSetModeId

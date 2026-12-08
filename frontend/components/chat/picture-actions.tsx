@@ -14,6 +14,7 @@ import {
   computeActiveSelectedId,
   computeTabBlueprints,
 } from "@/components/studio/slices/tab-compute"
+import { selectChatContinueFrom } from "@/components/studio/slices/chat"
 import { useStudioStore } from "@/components/studio/store"
 import {
   AlertDialog,
@@ -102,11 +103,10 @@ export function PictureActions({
   const reuse = useStudioStore((s) => s.handleReuseGallerySettings)
   const vary = useStudioStore((s) => s.handleVaryGalleryImage)
   const inpaint = useStudioStore((s) => s.handleInpaintGalleryImage)
-  const picked = useStudioStore(
-    (s) =>
-      s.chatContinueFrom?.messageId === message.id &&
-      s.chatContinueFrom.idx === asset.idx
-  )
+  const picked = useStudioStore((s) => {
+    const from = selectChatContinueFrom(s)
+    return from?.messageId === message.id && from.idx === asset.idx
+  })
   const continueChatFrom = useStudioStore((s) => s.continueChatFrom)
   const deleteChatPicture = useStudioStore((s) => s.deleteChatPicture)
   const [confirming, setConfirming] = useState(false)

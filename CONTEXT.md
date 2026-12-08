@@ -93,8 +93,12 @@ The app's other mode: everything that isn't Chat, with full control by hand — 
 _Avoid_: advanced mode, pro mode
 
 **Start mode**:
-The mode the app opens in, saved as `start_mode`. Setup asks for it ("How do you want to start?") while Chat mode is switched on; starting in Chat makes setup ask for the chat model too, starting in Studio skips that. Settings → Start in changes it. Installs from before Chat have none, so they open in Studio.
+Where the app opens, set in Settings → Start in (`start_in`): **Where I left off** (the default: the mode it was closed in, saved as `ui_last_mode`, on the page it was on), **Studio** or **Chat** (that mode at every launch). Setup asks "How do you want to start?" while Chat mode is switched on; that pick only decides where setup lands and so the first launch after it, and starting in Chat makes setup ask for the chat model too. Installs from before Chat saved no mode, so they open in Studio. With Chat mode off the app always opens in Studio.
 _Avoid_: default tab, home page
+
+**Draft**:
+What the Chat composer holds for one Thread until it is sent: the words, the pictures waiting to go and the picture picked with Continue from here. Each Thread keeps its own, and so does a new chat; a restart brings them back with the Thread that was open (the Chat session, `ui_chat_session_v1`). Sending clears it, and deleting the Thread drops it.
+_Avoid_: unsent message, input state
 
 **Thread**:
 One conversation in Chat: the user's messages, the Agent's replies and the pictures they made. Editing or retrying a message adds a branch beside the old one and loses nothing; the thread shows one branch at a time. Buttons and the thread rail call it a chat ("New chat", "Delete chat"). Deleting it keeps its Gallery pictures.

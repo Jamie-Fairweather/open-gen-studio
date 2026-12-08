@@ -28,8 +28,16 @@ import {
   defaultUpscaleModelId,
   pickDefaultBlueprintId,
 } from "@/lib/blueprint-helpers"
-import { CHAT_PATH, parseStartMode, SETTING_START_MODE } from "@/lib/app-mode"
+import {
+  CHAT_PATH,
+  launchMode,
+  parseLastMode,
+  SETTING_LAST_MODE,
+  SETTING_START_IN,
+  type AppMode,
+} from "@/lib/app-mode"
 import { chatEnabled } from "@/lib/chat/flag"
+import { parseChatSession, SETTING_CHAT_SESSION } from "@/lib/chat/session"
 import { listGalleryFirstPages } from "@/lib/gallery-pages"
 import { unfinishedJobs } from "@/lib/download-snapshot"
 import { notifyHostError } from "@/lib/host-error"
@@ -80,16 +88,18 @@ type Store = ReturnType<typeof useStudioStore.getState>
 type StudioSession = NonNullable<ReturnType<typeof parseStudioSession>>
 
 /**
- * Launch lands in Chat: Chat is on, setup is done and the saved start mode is Chat. Setup
+ * The mode launch opens in: Chat when Chat is on, setup is done, and Settings → Start in
+ * says Chat, or says "Where I left off" (the default) and the app was closed in Chat. Setup
  * not done yet means the wizard covers the app; when it finishes it opens the mode it
- * picked itself. Installs from before Chat have no start mode, so they open in Studio.
+ * picked itself. Installs from before Chat saved no mode, so they open in Studio.
  */
-function opensInChat(settings: Record<string, string>): boolean {
-  return (
-    chatEnabled() &&
-    settings[SETTING_FIRST_RUN_COMPLETE] === "1" &&
-    parseStartMode(settings[SETTING_START_MODE]) === "chat"
-  )
+function launchModeOf(settings: Record<string, string>): AppMode {
+  return launchMode({
+    chatOn: chatEnabled(),
+    setupDone: settings[SETTING_FIRST_RUN_COMPLETE] === "1",
+    startIn: settings[SETTING_START_IN],
+    lastMode: settings[SETTING_LAST_MODE],
+  })
 }
 
 /** Start the bootstrap detail prefetch for `id`, unless one for it is already out. */
@@ -280,9 +290,27 @@ export async function runStartupLoad(
       restored && isKnownToolsPath(restored.toolsPath)
         ? restored.toolsPath
         : null
-    if (opensInChat(settings)) {
-      // Switching to Studio still goes back to the Tools page the session had open.
-      if (toolsPath) useStudioStore.setState({ lastStudioPath: toolsPath })
+    // Studio's last page, before anything saves the session again: it is what the next
+    // save keeps as the Tools page, and where switching to Studio goes from Chat.
+    if (toolsPath) useStudioStore.setState({ lastStudioPath: toolsPath })
+    if (chatEnabled()) {
+      // The open thread and every draft; restoreChatSession says nothing of what is gone.
+      void s
+        .restoreChatSession(parseChatSession(settings[SETTING_CHAT_SESSION]))
+        .catch(() => {})
+    }
+    const mode = launchModeOf(settings)
+    // Start in forced a mode other than the one the app was left in: that is the mode it
+    // is in now, so "Where I left off" picked later doesn't reopen an older one. (Changing
+    // mode later saves it in `followRoute`.)
+    if (
+      chatEnabled() &&
+      settings[SETTING_FIRST_RUN_COMPLETE] === "1" &&
+      mode !== parseLastMode(settings[SETTING_LAST_MODE])
+    ) {
+      void setSetting(SETTING_LAST_MODE, mode).catch(() => {})
+    }
+    if (mode === "chat") {
       router.replace(CHAT_PATH)
     } else if (toolsPath) {
       router.replace(toolsPath)

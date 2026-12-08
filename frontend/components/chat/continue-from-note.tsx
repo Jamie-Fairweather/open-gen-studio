@@ -1,6 +1,7 @@
 "use client"
 
 import { CornerDownRightIcon, XIcon } from "lucide-react"
+import { selectChatContinueFrom } from "@/components/studio/slices/chat"
 import { useStudioStore } from "@/components/studio/store"
 import { pictureThumbSrc } from "./message"
 
@@ -10,7 +11,7 @@ import { pictureThumbSrc } from "./message"
  * shows when no picture is picked.
  */
 export function ContinueFromNote() {
-  const picked = useStudioStore((s) => s.chatContinueFrom)
+  const picked = useStudioStore(selectChatContinueFrom)
   const view = useStudioStore((s) => s.chatThreadView)
   const continueChatFrom = useStudioStore((s) => s.continueChatFrom)
   if (!picked) return null

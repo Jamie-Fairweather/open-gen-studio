@@ -246,6 +246,16 @@ mod tests {
         });
         db.set_setting(SettingKey::StudioSession.as_str(), &session.to_string())
             .unwrap();
+        let chat = serde_json::json!({
+            "v": 1,
+            "threadId": "t1",
+            "drafts": { "t1": { "text": "this one", "pictures": [{
+                "input": { "kind": "file", "path": at(r"prompt-tools\upload_chat.png") },
+                "path": at(r"prompt-tools\upload_chat.png"),
+            }] } },
+        });
+        db.set_setting(SettingKey::ChatSession.as_str(), &chat.to_string())
+            .unwrap();
         item.id
     }
 
@@ -300,12 +310,25 @@ mod tests {
             session["startImage"]["path"],
             at(r"prompt-tools\upload_start.png")
         );
+        // A picture waiting in a Chat draft follows too, and the sweep keeps it.
+        let chat: serde_json::Value = serde_json::from_str(
+            &db.get_setting(SettingKey::ChatSession.as_str())
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
         assert_eq!(
-            db.studio_session_paths().unwrap(),
+            chat["drafts"]["t1"]["pictures"][0]["input"]["path"],
+            at(r"prompt-tools\upload_chat.png")
+        );
+        assert_eq!(
+            db.session_paths().unwrap(),
             vec![
                 at(r"gallery\2026-01-01\a.png"),
                 at(r"prompt-tools\upload_start.png"),
                 at(r"prompt-tools\upload_mask.png"),
+                at(r"prompt-tools\upload_chat.png"),
+                at(r"prompt-tools\upload_chat.png"),
             ]
         );
         let listed: std::collections::HashMap<_, _> =

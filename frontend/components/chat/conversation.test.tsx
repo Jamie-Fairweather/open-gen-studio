@@ -107,6 +107,23 @@ describe("conversation scrolling", () => {
     expect(scroller.scrollTop).toBe(1900)
   })
 
+  it("opens a thread a restart reopens at the bottom", () => {
+    // Startup opens the thread before its messages are read.
+    act(() =>
+      useStudioStore.setState({
+        activeChatThreadId: "t1",
+        chatThinking: true,
+        chatThreadView: null,
+      })
+    )
+    render(<Conversation hasThread />)
+    const scroller = screen.getByRole("region", { name: "Conversation" })
+    expect(screen.getByText("Opening the chat…")).toBeInTheDocument()
+    box.scrollHeight = 2400
+    show([mine, reply("Here it is.")])
+    expect(scroller.scrollTop).toBe(2400)
+  })
+
   it("leaves the user where they scrolled to read, until they send again", () => {
     show([mine, reply("")])
     render(<Conversation hasThread />)

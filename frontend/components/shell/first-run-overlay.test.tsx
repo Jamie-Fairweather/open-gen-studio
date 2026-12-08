@@ -1105,7 +1105,11 @@ describe("FirstRunOverlay", () => {
       expect(
         await screen.findByText("Pick your first Blueprint")
       ).toBeInTheDocument()
-      expect(host.setSetting).toHaveBeenCalledWith("start_mode", "studio")
+      // The pick is setup's, not Settings → Start in (which stays Where I left off).
+      expect(host.setSetting).not.toHaveBeenCalledWith(
+        "start_in",
+        expect.anything()
+      )
       expect(host.setSetting).toHaveBeenCalledWith(
         "ui_first_run_v1",
         JSON.stringify({
@@ -1126,7 +1130,6 @@ describe("FirstRunOverlay", () => {
       await waitForEnabled("Continue")
       await user.click(screen.getByRole("button", { name: "Continue" }))
       await screen.findByText("Pick your first Blueprint")
-      expect(host.setSetting).toHaveBeenCalledWith("start_mode", "studio")
 
       await waitForEnabled("Continue")
       await user.click(screen.getByRole("button", { name: "Continue" }))
@@ -1189,10 +1192,12 @@ describe("FirstRunOverlay", () => {
       await waitFor(() => {
         expect(store.markFirstRunComplete).toHaveBeenCalledTimes(1)
       })
+      // The first launch after setup opens in Chat too ("Where I left off").
+      expect(host.setSetting).toHaveBeenCalledWith("ui_last_mode", "chat")
       await waitFor(() => expect(pushStudioPath).toHaveBeenCalledWith("/chat"))
     })
 
-    it("saves Chat as the start mode when a save from before the step finishes in Chat", async () => {
+    it("lands in Chat when a save from before the step finishes in Chat", async () => {
       // Made when Chat always asked for its model: no `startMode`, and `start_mode`
       // was never saved.
       host.listSettings.mockResolvedValue({
@@ -1213,7 +1218,7 @@ describe("FirstRunOverlay", () => {
       await waitFor(() => {
         expect(store.markFirstRunComplete).toHaveBeenCalledTimes(1)
       })
-      expect(host.setSetting).toHaveBeenCalledWith("start_mode", "chat")
+      expect(host.setSetting).toHaveBeenCalledWith("ui_last_mode", "chat")
       await waitFor(() => expect(pushStudioPath).toHaveBeenCalledWith("/chat"))
     })
 
@@ -1237,6 +1242,8 @@ describe("FirstRunOverlay", () => {
       expect(host.setPromptToolsModel).not.toHaveBeenCalled()
       expect(host.ensureDownload).not.toHaveBeenCalled()
       expect(pushStudioPath).not.toHaveBeenCalled()
+      // The first launch after setup opens in Studio too.
+      expect(host.setSetting).toHaveBeenCalledWith("ui_last_mode", "studio")
     })
   })
 
@@ -1249,7 +1256,7 @@ describe("FirstRunOverlay", () => {
       screen.queryByText("How do you want to start?")
     ).not.toBeInTheDocument()
     expect(host.setSetting).not.toHaveBeenCalledWith(
-      "start_mode",
+      "start_in",
       expect.anything()
     )
   })

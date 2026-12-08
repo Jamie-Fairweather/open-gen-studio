@@ -40,11 +40,7 @@ import {
   type RuntimeInstall,
   type RuntimePinsStatus,
 } from "@/lib/host"
-import {
-  parseStartMode,
-  SETTING_START_MODE,
-  type AppMode,
-} from "@/lib/app-mode"
+import { parseStartIn, SETTING_START_IN, type StartIn } from "@/lib/app-mode"
 import { chatEnabled } from "@/lib/chat/flag"
 import { notifyHostError } from "@/lib/host-error"
 import { notifySuccess } from "@/lib/notify"
@@ -163,9 +159,9 @@ export function SettingsPanel({
   // On until the user turns it off (no row reads as on).
   const [smallerModelFiles, setSmallerModelFiles] = useState(true)
   const [smallerModelFilesSaving, setSmallerModelFilesSaving] = useState(false)
-  // Studio until a saved row says Chat (installs from before Chat have none).
-  const [startMode, setStartMode] = useState<AppMode>("studio")
-  const [startModeSaving, setStartModeSaving] = useState(false)
+  // Where I left off until a saved row says Studio or Chat (setup never saves one).
+  const [startIn, setStartIn] = useState<StartIn>("last")
+  const [startInSaving, setStartInSaving] = useState(false)
   // Off while prerendering (no localStorage there), so the static page hydrates cleanly.
   const chatOn = useSyncExternalStore(subscribeNoop, chatEnabled, () => false)
 
@@ -207,7 +203,7 @@ export function SettingsPanel({
         setNotifyWhenDone(settings[SETTING_NOTIFY_WHEN_DONE] !== "0")
         setExportParameters(settings[SETTING_EXPORT_PARAMETERS] !== "0")
         setSmallerModelFiles(settings[SETTING_SMALLER_MODEL_FILES] !== "0")
-        setStartMode(parseStartMode(settings[SETTING_START_MODE]))
+        setStartIn(parseStartIn(settings[SETTING_START_IN]))
         setSettingsLoaded(true)
       })
       .catch(() => {
@@ -297,15 +293,15 @@ export function SettingsPanel({
     }
   }
 
-  async function saveStartMode(next: AppMode) {
-    setStartModeSaving(true)
+  async function saveStartIn(next: StartIn) {
+    setStartInSaving(true)
     try {
-      await setSetting(SETTING_START_MODE, next)
-      setStartMode(next)
+      await setSetting(SETTING_START_IN, next)
+      setStartIn(next)
     } catch (e) {
       notifyHostError(e, "Couldn't save the start mode")
     } finally {
-      setStartModeSaving(false)
+      setStartInSaving(false)
     }
   }
 
@@ -319,9 +315,9 @@ export function SettingsPanel({
         <StudioPanelBody className="gap-4 text-sm">
           {chatOn ? (
             <SettingsStartModeCard
-              startMode={startMode}
-              saving={startModeSaving || (isTauri() && !settingsLoaded)}
-              onChange={(next) => void saveStartMode(next)}
+              startIn={startIn}
+              saving={startInSaving || (isTauri() && !settingsLoaded)}
+              onChange={(next) => void saveStartIn(next)}
             />
           ) : null}
           <SettingsGpuCard

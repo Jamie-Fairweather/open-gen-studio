@@ -5,7 +5,6 @@ export type {
   ToolsSessionV1,
 } from "./types"
 export {
-  currentToolsPath,
   isKnownToolsPath,
   parseToolsSessionFields,
   serializeToolsSession,

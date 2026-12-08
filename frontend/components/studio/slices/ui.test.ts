@@ -63,6 +63,33 @@ describe("createUiSlice", () => {
     expect(s().lastStudioPath).toBe("/image")
   })
 
+  it("remembers the mode for the next launch once startup has read the settings", async () => {
+    const store = createTestStudioStore()
+    const s = () => store.getState()
+    const lastModes = () =>
+      host.setSetting.mock.calls.filter(
+        ([key]: unknown[]) => key === "ui_last_mode"
+      )
+    // The page the app opens on first is not where the user was: nothing saved.
+    s().followRoute("chat", "/chat")
+    expect(lastModes()).toEqual([])
+
+    store.setState({ sessionLoaded: true })
+    s().followRoute("image", "/image")
+    expect(lastModes()).toEqual([["ui_last_mode", "studio"]])
+    // Another page of the same mode, or a page both modes share: no change to save.
+    s().followRoute("tools", "/tools")
+    s().followRoute("settings", "/settings")
+    expect(lastModes()).toHaveLength(1)
+    s().followRoute("chat", "/chat")
+    expect(lastModes().at(-1)).toEqual(["ui_last_mode", "chat"])
+
+    host.setSetting.mockRejectedValueOnce(new Error("disk"))
+    s().followRoute("image", "/image")
+    await vi.runAllTimersAsync()
+    expect(s().appMode).toBe("studio")
+  })
+
   it("opening or closing a rail remembers it for the next launch; a failed save stays quiet", async () => {
     const store = createTestStudioStore()
     const s = store.getState()

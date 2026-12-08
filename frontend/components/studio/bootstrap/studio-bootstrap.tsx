@@ -22,6 +22,7 @@ import {
   failBlueprintDetailLoad,
 } from "@/components/studio/bootstrap/bootstrap-helpers"
 import { registerCloseFlush } from "@/components/studio/bootstrap/close-flush"
+import { watchChatSession } from "@/components/studio/slices/chat-session-persist"
 import {
   cleanupHostListeners,
   registerHostListeners,
@@ -145,6 +146,8 @@ export function StudioBootstrap({ children }: { children: ReactNode }) {
     const getStore = () => useStudioStore.getState()
     const handles = registerHostListeners(getStore)
     const unlistenClose = registerCloseFlush()
+    // Saves nothing until startup has read the saved Chat session.
+    const unwatchChatSession = watchChatSession(useStudioStore)
     let disposed = false
     let stopUpdateCheck = () => {}
     const startUpdateCheck = () => {
@@ -162,6 +165,7 @@ export function StudioBootstrap({ children }: { children: ReactNode }) {
       stopUpdateCheck()
       cleanupHostListeners(handles)
       unlistenClose()
+      unwatchChatSession()
     }
   }, [desktop, router])
 

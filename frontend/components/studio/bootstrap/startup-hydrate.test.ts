@@ -6,6 +6,8 @@ const host = await vi.hoisted(async () => {
   const { makeBlueprint, makeBlueprintDetail, makeGalleryItem, makeGpuInfo } =
     await import("@/test/fixtures")
   const {
+    makeChatThread,
+    makeChatThreadView,
     makeLoraPack,
     makeProviderTokenStatus,
     makeRuntimeInstall,
@@ -52,6 +54,12 @@ const host = await vi.hoisted(async () => {
     setSetting: vi.fn<HostFns["setSetting"]>(async () => {}),
     providerTokenStatus: vi.fn<HostFns["providerTokenStatus"]>(async () =>
       makeProviderTokenStatus({ huggingface: false, civitai: false })
+    ),
+    listChatThreads: vi.fn<HostFns["listChatThreads"]>(async () => [
+      makeChatThread({ id: "t1" }),
+    ]),
+    getChatThread: vi.fn<HostFns["getChatThread"]>(async (id: string) =>
+      makeChatThreadView(makeChatThread({ id }))
     ),
   }
 })
@@ -1407,6 +1415,7 @@ describe("startup-hydrate: failures in the background tiers show", () => {
 describe("startup landing mode", () => {
   const session = (toolsPath: string | null) =>
     JSON.stringify({ v: 1, blueprintId: "bp1", prompt: "p", toolsPath })
+  const done = { first_run_complete: "1" }
 
   beforeEach(() => {
     chatFlag.on = false
@@ -1418,18 +1427,23 @@ describe("startup landing mode", () => {
     host.listUpscalers.mockResolvedValue([])
     host.listRuntimes.mockResolvedValue([])
     host.comfyuiStatus.mockResolvedValue(comfyDown)
-    useStudioStore.setState({ lastStudioPath: "/image" })
+    useStudioStore.setState({
+      lastStudioPath: "/image",
+      activeChatThreadId: null,
+      chatDrafts: {},
+      chatSessionLoaded: false,
+    })
   })
 
   afterEach(() => {
     chatFlag.on = false
   })
 
-  it("opens in Chat when that is the saved start mode", async () => {
+  it("reopens in Chat when it was closed in Chat (Where I left off)", async () => {
     chatFlag.on = true
     host.listSettings.mockResolvedValue({
-      first_run_complete: "1",
-      start_mode: "chat",
+      ...done,
+      ui_last_mode: "chat",
       [SETTING_STUDIO_SESSION]: session("/tools/prompt-enhancer"),
     })
     await runStartupLoad(router)
@@ -1441,35 +1455,123 @@ describe("startup landing mode", () => {
     )
   })
 
-  it("opens in Studio as before for a Studio start mode, or none (an install from before Chat)", async () => {
+  it("reopens in Studio, on its last page, when it was closed in Studio or never saved a mode", async () => {
     chatFlag.on = true
-    const saved: Record<string, string>[] = [{ start_mode: "studio" }, {}]
-    for (const startMode of saved) {
+    const saved: Record<string, string>[] = [
+      { ui_last_mode: "studio" },
+      { start_in: "last", ui_last_mode: "studio" },
+      // An install from before Chat.
+      {},
+    ]
+    for (const mode of saved) {
       router.replace.mockClear()
       host.listSettings.mockResolvedValue({
-        first_run_complete: "1",
-        ...startMode,
+        ...done,
+        ...mode,
         [SETTING_STUDIO_SESSION]: session("/tools/image-to-prompt"),
       })
       await runStartupLoad(router)
       expect(router.replace).not.toHaveBeenCalledWith("/chat")
       expect(router.replace).toHaveBeenCalledWith("/tools/image-to-prompt")
+      expect(useStudioStore.getState().lastStudioPath).toBe(
+        "/tools/image-to-prompt"
+      )
     }
+  })
+
+  it("opens in the mode Start in forces, wherever it was left", async () => {
+    chatFlag.on = true
+    host.listSettings.mockResolvedValue({
+      ...done,
+      start_in: "chat",
+      ui_last_mode: "studio",
+    })
+    await runStartupLoad(router)
+    expect(router.replace).toHaveBeenCalledWith("/chat")
+
+    router.replace.mockClear()
+    host.listSettings.mockResolvedValue({
+      ...done,
+      start_in: "studio",
+      ui_last_mode: "chat",
+    })
+    await runStartupLoad(router)
+    expect(router.replace).not.toHaveBeenCalledWith("/chat")
+    // The app is in Studio now: Where I left off, picked later, reopens Studio, not Chat.
+    expect(host.setSetting).toHaveBeenCalledWith("ui_last_mode", "studio")
+  })
+
+  it("leaves the last mode alone when launch opens where the app was left", async () => {
+    chatFlag.on = true
+    for (const mode of ["chat", "studio"]) {
+      host.setSetting.mockClear()
+      host.listSettings.mockResolvedValue({ ...done, ui_last_mode: mode })
+      await runStartupLoad(router)
+      expect(host.setSetting).not.toHaveBeenCalledWith(
+        "ui_last_mode",
+        expect.anything()
+      )
+    }
+  })
+
+  it("no longer forces the start mode an older build saved during setup", async () => {
+    chatFlag.on = true
+    host.listSettings.mockResolvedValue({
+      ...done,
+      start_mode: "studio",
+      ui_last_mode: "chat",
+    })
+    await runStartupLoad(router)
+    expect(router.replace).toHaveBeenCalledWith("/chat")
   })
 
   it("leaves landing to setup until it is done", async () => {
     chatFlag.on = true
-    host.listSettings.mockResolvedValue({ start_mode: "chat" })
+    host.listSettings.mockResolvedValue({
+      start_in: "chat",
+      ui_last_mode: "chat",
+    })
     await runStartupLoad(router)
     expect(router.replace).not.toHaveBeenCalledWith("/chat")
   })
 
-  it("ignores a saved Chat start mode while Chat is off", async () => {
+  it("opens in Studio while Chat is off, and leaves the Chat session alone", async () => {
     host.listSettings.mockResolvedValue({
-      first_run_complete: "1",
-      start_mode: "chat",
+      ...done,
+      start_in: "chat",
+      ui_last_mode: "chat",
+      ui_chat_session_v1: JSON.stringify({
+        v: 1,
+        threadId: "t1",
+        drafts: { t1: { text: "hi", pictures: [] } },
+      }),
     })
     await runStartupLoad(router)
     expect(router.replace).not.toHaveBeenCalledWith("/chat")
+    const s = useStudioStore.getState()
+    expect(s.chatSessionLoaded).toBe(false)
+    expect(s.chatDrafts).toEqual({})
+    expect(s.activeChatThreadId).toBeNull()
+  })
+
+  it("puts the Chat session back while Chat is on", async () => {
+    chatFlag.on = true
+    host.listSettings.mockResolvedValue({
+      ...done,
+      ui_last_mode: "chat",
+      ui_chat_session_v1: JSON.stringify({
+        v: 1,
+        threadId: "t1",
+        drafts: { t1: { text: "make it blue", pictures: [] } },
+      }),
+    })
+    await runStartupLoad(router)
+    await vi.waitFor(() =>
+      expect(useStudioStore.getState().chatThreadView?.thread.id).toBe("t1")
+    )
+    const s = useStudioStore.getState()
+    expect(s.chatSessionLoaded).toBe(true)
+    expect(s.activeChatThreadId).toBe("t1")
+    expect(s.chatDrafts.t1?.text).toBe("make it blue")
   })
 })

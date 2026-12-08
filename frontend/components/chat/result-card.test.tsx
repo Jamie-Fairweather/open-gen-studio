@@ -23,7 +23,10 @@ vi.mock(
   }
 )
 
-import { EDIT_PICTURE_TEXT } from "@/components/studio/slices/chat"
+import {
+  EDIT_PICTURE_TEXT,
+  selectChatContinueFrom,
+} from "@/components/studio/slices/chat"
 import { useStudioStore } from "@/components/studio/store"
 import { CHANGE_LIME } from "@/lib/chat/change-overlay"
 import { pictureHandles } from "@/lib/chat/picture-handles"
@@ -221,7 +224,7 @@ describe("result card", () => {
         name: "Continue from here",
       })
     )
-    expect(useStudioStore.getState().chatContinueFrom).toEqual({
+    expect(selectChatContinueFrom(useStudioStore.getState())).toEqual({
       messageId: "m1",
       idx: 0,
     })
@@ -230,7 +233,7 @@ describe("result card", () => {
     })
     expect(item).toHaveAttribute("aria-checked", "true")
     await userEvent.click(item)
-    expect(useStudioStore.getState().chatContinueFrom).toBeNull()
+    expect(selectChatContinueFrom(useStudioStore.getState())).toBeNull()
   })
 
   it("toggles the outline of what changed, drawn from the saved mask", async () => {
@@ -362,7 +365,7 @@ describe("Edit pill", () => {
     renderMessage(editReply(null))
     await userEvent.click(screen.getByRole("button", { name: "Edit" }))
     const s = useStudioStore.getState()
-    expect(s.chatContinueFrom).toEqual({ messageId: "m1", idx: 0 })
+    expect(selectChatContinueFrom(s)).toEqual({ messageId: "m1", idx: 0 })
     expect(s.chatComposerFill?.text).toBe(EDIT_PICTURE_TEXT)
   })
 })

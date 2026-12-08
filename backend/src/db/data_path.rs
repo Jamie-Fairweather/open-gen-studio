@@ -99,9 +99,63 @@ impl DataRoot {
     }
 }
 
-/// `json` with the string at each of `fields` passed through `f`; a field holding a list
-/// (Image to Prompt's `imagePaths`) has each string in it passed through. The text comes
-/// back as it was when nothing changed, or when it isn't JSON.
+/// The values at `pointer` in `value`: a JSON pointer in which a `*` segment stands for
+/// every item of a list or every value of an object (Chat's drafts, one per thread, each
+/// with its pictures: `/drafts/*/pictures/*/path`). A pointer without `*` names at most one
+/// value, as [`Value::pointer_mut`] does.
+pub(crate) fn pointed_mut<'a>(value: &'a mut Value, pointer: &str) -> Vec<&'a mut Value> {
+    let Some(rest) = pointer.strip_prefix('/') else {
+        return if pointer.is_empty() {
+            vec![value]
+        } else {
+            Vec::new()
+        };
+    };
+    let segments: Vec<String> = rest
+        .split('/')
+        .map(|s| s.replace("~1", "/").replace("~0", "~"))
+        .collect();
+    let mut out = Vec::new();
+    collect_pointed(value, &segments, &mut out);
+    out
+}
+
+/// [`pointed_mut`]'s walk: each value `segments` lead to from `value`, into `out`.
+fn collect_pointed<'a>(value: &'a mut Value, segments: &[String], out: &mut Vec<&'a mut Value>) {
+    let Some((first, rest)) = segments.split_first() else {
+        out.push(value);
+        return;
+    };
+    if first == "*" {
+        let items: Vec<&'a mut Value> = match value {
+            Value::Array(items) => items.iter_mut().collect(),
+            Value::Object(map) => map.values_mut().collect(),
+            _ => Vec::new(),
+        };
+        for item in items {
+            collect_pointed(item, rest, out);
+        }
+        return;
+    }
+    match value {
+        Value::Object(map) => {
+            if let Some(next) = map.get_mut(first) {
+                collect_pointed(next, rest, out);
+            }
+        }
+        Value::Array(items) => {
+            if let Some(next) = first.parse::<usize>().ok().and_then(|i| items.get_mut(i)) {
+                collect_pointed(next, rest, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `json` with the string at each of `fields` (JSON pointers, `*` allowed: see
+/// [`pointed_mut`]) passed through `f`; a field holding a list (Image to Prompt's
+/// `imagePaths`) has each string in it passed through. The text comes back as it was when
+/// nothing changed, or when it isn't JSON.
 fn map_json_paths(json: &str, fields: &[&str], f: impl Fn(&str) -> String) -> String {
     // Most rows hold none of the fields: skip parsing them.
     let mentioned = fields.iter().any(|field| {
@@ -123,16 +177,18 @@ fn map_json_paths(json: &str, fields: &[&str], f: impl Fn(&str) -> String) -> St
         }
     };
     for field in fields {
-        match value.pointer_mut(field) {
-            Some(Value::String(path)) => map(path),
-            Some(Value::Array(items)) => {
-                for item in items {
-                    if let Value::String(path) = item {
-                        map(path);
+        for target in pointed_mut(&mut value, field) {
+            match target {
+                Value::String(path) => map(path),
+                Value::Array(items) => {
+                    for item in items {
+                        if let Value::String(path) = item {
+                            map(path);
+                        }
                     }
                 }
+                _ => {}
             }
-            _ => {}
         }
     }
     if changed {
@@ -385,6 +441,81 @@ pub(crate) mod tests {
         // Nothing inside the library: the text comes back as it was.
         let outside = r#"{ "imagePaths": ["D:\\x.png"] }"#;
         assert_eq!(lib.store_json(outside, &fields), outside);
+    }
+
+    #[test]
+    fn a_star_in_a_field_reaches_every_item_of_a_list_or_object() {
+        let lib = root_at(r"C:\Lib");
+        let fields = ["/drafts/*/pictures/*/path"];
+        let raw = serde_json::json!({
+            "drafts": {
+                "t1": { "pictures": [
+                    { "path": r"C:\Lib\prompt-tools\upload_a.png" },
+                    { "path": r"D:\Photos\b.png" },
+                    { "id": "g1" },
+                ] },
+                "new": { "pictures": [{ "path": r"c:\lib\gallery\c.png" }] },
+                "t2": { "pictures": "not a list" },
+            },
+            "path": r"C:\Lib\untouched.png",
+        })
+        .to_string();
+        let stored: Value = serde_json::from_str(&lib.store_json(&raw, &fields)).unwrap();
+        assert_eq!(
+            stored["drafts"]["t1"]["pictures"],
+            serde_json::json!([
+                { "path": "prompt-tools/upload_a.png" },
+                { "path": r"D:\Photos\b.png" },
+                { "id": "g1" },
+            ])
+        );
+        assert_eq!(
+            stored["drafts"]["new"]["pictures"][0]["path"],
+            "gallery/c.png"
+        );
+        assert_eq!(
+            stored["path"], r"C:\Lib\untouched.png",
+            "only the named fields"
+        );
+
+        let moved = root_at(r"E:\Lib2");
+        let back: Value =
+            serde_json::from_str(&moved.resolve_json(&stored.to_string(), &fields)).unwrap();
+        assert_eq!(
+            back["drafts"]["t1"]["pictures"][0]["path"],
+            r"E:\Lib2\prompt-tools\upload_a.png"
+        );
+        assert_eq!(
+            back["drafts"]["new"]["pictures"][0]["path"],
+            r"E:\Lib2\gallery\c.png"
+        );
+    }
+
+    #[test]
+    fn a_pointer_without_a_star_names_what_pointer_mut_names() {
+        let mut value = serde_json::json!({ "a": [{ "b~/c": 1 }, 2], "d": null });
+        for pointer in [
+            "",
+            "/a",
+            "/a/0",
+            "/a/1",
+            "/a/0/b~0~1c",
+            "/d",
+            "/x",
+            "/a/9",
+            "a",
+        ] {
+            let ours: Vec<Value> = pointed_mut(&mut value.clone(), pointer)
+                .into_iter()
+                .map(|v| v.clone())
+                .collect();
+            let theirs: Vec<Value> = value
+                .pointer_mut(pointer)
+                .into_iter()
+                .map(|v| v.clone())
+                .collect();
+            assert_eq!(ours, theirs, "{pointer}");
+        }
     }
 
     #[test]

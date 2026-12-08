@@ -13,6 +13,9 @@ const host = vi.hoisted(() => ({
 const persist = vi.hoisted(() => ({
   flushPendingSessionWrites: vi.fn(async () => {}),
 }))
+const chatPersist = vi.hoisted(() => ({
+  flushPendingChatSessionWrite: vi.fn(async () => {}),
+}))
 const undo = vi.hoisted(() => ({
   commitPendingDeletes: vi.fn(async () => {}),
 }))
@@ -22,6 +25,7 @@ vi.mock("@tauri-apps/api/window", () => ({
 }))
 vi.mock("@/lib/host", () => host)
 vi.mock("@/components/studio/slices/session-persist", () => persist)
+vi.mock("@/components/studio/slices/chat-session-persist", () => chatPersist)
 vi.mock("@/lib/undo-delete", () => undo)
 
 import { beginDataDirMove, endDataDirMove } from "@/lib/data-dir-move"
@@ -44,6 +48,7 @@ beforeEach(() => {
   })
   host.isDataDirMoving.mockResolvedValue(false)
   persist.flushPendingSessionWrites.mockResolvedValue(undefined)
+  chatPersist.flushPendingChatSessionWrite.mockResolvedValue(undefined)
   undo.commitPendingDeletes.mockResolvedValue(undefined)
 })
 
@@ -59,6 +64,8 @@ describe("registerCloseFlush", () => {
     const event = closeEvent()
     await win.handler!(event)
     expect(persist.flushPendingSessionWrites).toHaveBeenCalledTimes(1)
+    // Chat's draft typed just before closing too.
+    expect(chatPersist.flushPendingChatSessionWrite).toHaveBeenCalledTimes(1)
     expect(event.preventDefault).not.toHaveBeenCalled()
 
     stop()

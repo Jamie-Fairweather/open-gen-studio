@@ -43,6 +43,22 @@
 //! 2.1 at its top end) is slow to make natively, so it is a choice, not a silent pick
 //! ([`SizeChoice::needs_a_choice`]): `generate_image` asks the user first, unless the call
 //! says `native` (made at full size) or `upscale` (made smaller, then upscaled).
+//!
+//! # Made smaller, then upscaled (#472)
+//!
+//! With `upscale`, the size is the finished picture's ([`choose_upscaled_size`]): "2K then
+//! upscaled to 4K" passes 4K and ends at exactly 4K, whichever upscaler is installed.
+//!
+//! - The finished size is picked as above, but the Blueprint's caps reach as far as the
+//!   upscaler takes them (its largest side and its largest area times the upscaler's
+//!   scale, no side over [`UPSCALED_SIDE_MAX`]): 4K on Krea 2 RAW (longest side 1024) with
+//!   a 4× upscaler is 3840 × 2160. "Largest" stays the largest the Blueprint makes.
+//! - The picture is made at half the finished size on each side ([`upscale_base`]), as
+//!   the question offers (2K for 4K), but no bigger than [`ASK_PIXELS`] when the upscaler
+//!   reaches the finished size from less, and never smaller than the upscaler needs.
+//! - The upscaler then enlarges it (2× or 4×), and the job scales the result to exactly the
+//!   finished size (the upscale's `target`): 4K made at 1920 × 1088 with a 4× upscaler is
+//!   7680 × 4352, brought down to 3840 × 2160.
 
 use super::aspect::{Aspect, SizeLimits, WIDE};
 use super::host::BlueprintSize;
@@ -57,6 +73,10 @@ pub(crate) const SIDE_LENGTH_MIN: u32 = 256;
 /// slow to make, so the user picks native or a smaller one upscaled. Just above 2048 ×
 /// 2048, so a Blueprint's native 2K never asks.
 pub(crate) const ASK_PIXELS: u64 = 4_200_000;
+
+/// The longest side a picture made smaller, then upscaled, may finish at: 8K's long side
+/// and a bit, so an upscale past a Blueprint's own caps stays a size a screen can show.
+pub(crate) const UPSCALED_SIDE_MAX: u32 = 8192;
 
 /// The smallest number an exact size's sides may have: two smaller numbers are a ratio
 /// (16x9), which belongs in `aspect`.
@@ -279,9 +299,10 @@ pub(crate) struct SizeChoice {
     pub(crate) capped: bool,
     /// The call's aspect ratio, when an exact size of another shape won over it.
     pub(crate) overrode: Option<Aspect>,
-    /// The picture is made at this size, then upscaled (`generate_image`'s `upscale`), so
-    /// the finished picture is bigger than [`Self::width`] × [`Self::height`].
-    pub(crate) upscaled: bool,
+    /// The finished size when the picture is made at [`Self::width`] × [`Self::height`],
+    /// then upscaled and scaled to exactly this (`generate_image`'s `upscale`; see
+    /// [`choose_upscaled_size`]). `None` when it is made at its finished size.
+    pub(crate) upscaled_to: Option<(u32, u32)>,
 }
 
 impl SizeChoice {
@@ -291,18 +312,17 @@ impl SizeChoice {
         u64::from(self.width) * u64::from(self.height) > ASK_PIXELS
     }
 
+    /// The size the finished picture is planned to have: the upscale's when it is made
+    /// smaller, then upscaled, else the size it is made at.
+    pub(crate) fn finished(&self) -> (u32, u32) {
+        self.upscaled_to.unwrap_or((self.width, self.height))
+    }
+
     /// What the tool result tells the model about the size, given the finished picture's
-    /// real `size` (`None` when it is unknown: the planned size stands in). `None` when there
-    /// is nothing to say: the picture has the size asked for.
+    /// real `size` (`None` when it is unknown: the planned finished size stands in). `None`
+    /// when there is nothing to say: the picture has the size asked for.
     pub(crate) fn note(&self, size: Option<(u32, u32)>) -> Option<String> {
-        let finished = size.unwrap_or((self.width, self.height));
-        // An upscaled picture is checked against the size it was made at; the note then
-        // says what the upscale made of it.
-        let (width, height) = if self.upscaled {
-            (self.width, self.height)
-        } else {
-            finished
-        };
+        let (width, height) = size.unwrap_or(self.finished());
         let made = format!("{width}x{height}");
         let asked = self.asked;
         let mut notes = Vec::new();
@@ -312,7 +332,13 @@ impl SizeChoice {
                  user the picture is {made}, not {aspect}."
             ));
         }
-        if self.capped {
+        if self.capped && self.upscaled_to.is_some() {
+            notes.push(format!(
+                "It was asked for {asked}, which is more than this Blueprint makes even with \
+                 an upscale, so it is {made}, the largest it makes that way at that shape. \
+                 Tell the user in one sentence that it is {made}."
+            ));
+        } else if self.capped {
             notes.push(format!(
                 "It was asked for {asked}, which is more than this Blueprint makes, so it is \
                  {made}, the largest it makes at that shape. Tell the user in one sentence \
@@ -341,19 +367,92 @@ impl SizeChoice {
                 ));
             }
         }
-        if self.upscaled {
-            // Without the finished picture's size, claim none: the planned size is the one
-            // it was made at, not the upscaled one.
-            notes.push(match size {
-                Some((w, h)) => format!(
-                    "It was made at {made}, then upscaled to {w}x{h}. Tell the user it is \
-                     {w}x{h}."
-                ),
-                None => format!("It was made at {made}, then upscaled."),
-            });
+        if self.upscaled_to.is_some() {
+            // The job scales the upscaled picture to the finished size, so the planned size
+            // is the real one even before the picture is read.
+            let (base_w, base_h) = (self.width, self.height);
+            notes.push(format!(
+                "It was made at {base_w}x{base_h}, then upscaled to {made}. Tell the user it \
+                 is {made}."
+            ));
         }
         (!notes.is_empty()).then(|| notes.join(" "))
     }
+}
+
+/// The plan for `asked`, with the call's `aspect`, made smaller on a Blueprint whose default
+/// is `size`, then upscaled by a `scale`× upscaler and scaled to exactly the finished size
+/// (#472; see the module docs). The choice's width and height are the size it is made at;
+/// [`SizeChoice::upscaled_to`] is the finished size, which the notes are about.
+pub(crate) fn choose_upscaled_size(
+    asked: SizeRequest,
+    aspect: Option<Aspect>,
+    size: BlueprintSize,
+    scale: u32,
+) -> SizeChoice {
+    // "Largest" is the largest the Blueprint makes, only made quicker.
+    let reach = if asked == SizeRequest::Largest {
+        size
+    } else {
+        upscaled_reach(size, scale)
+    };
+    let finished = choose_size(asked, aspect, reach);
+    let target = (finished.width, finished.height);
+    let (width, height) = upscale_base(target, scale, size);
+    SizeChoice {
+        width,
+        height,
+        upscaled_to: Some(target),
+        ..finished
+    }
+}
+
+/// The Blueprint `size` with its largest sides and area as far as a `scale`× upscaler takes
+/// them, no side over [`UPSCALED_SIDE_MAX`], on a 1 px grid: the job scales the upscaled
+/// picture to any size, so 1080p finishes at 1920 × 1080, not the grid's 1920 × 1088. Its
+/// smallest sizes stay.
+fn upscaled_reach(size: BlueprintSize, scale: u32) -> BlueprintSize {
+    let scale = scale.max(1);
+    let side = |max: u32| max.saturating_mul(scale).min(UPSCALED_SIDE_MAX);
+    let side_max = side(size.caps.max_side);
+    BlueprintSize {
+        limits: SizeLimits {
+            max_width: size.limits.max_width.map(side),
+            max_height: size.limits.max_height.map(side),
+            ..size.limits
+        },
+        caps: SizeCaps {
+            max_megapixels: size.caps.max_megapixels * f64::from(scale * scale),
+            max_side: side_max,
+            step: 1,
+        },
+        ..size
+    }
+}
+
+/// The size a picture finishing at `target` after a `scale`× upscaler is made at, on the
+/// Blueprint `size`: half of `target` on each side (2K for 4K), the quality the question
+/// offers. A 4× upscaler starts smaller only when half would be over [`ASK_PIXELS`] (slow
+/// to make), and never smaller than it needs to reach `target`. Each side rounds up to the
+/// Blueprint's grid, so the upscale never falls short of `target`, then the Blueprint's
+/// limits and caps apply ([`choose_size`]).
+pub(crate) fn upscale_base(target: (u32, u32), scale: u32, size: BlueprintSize) -> (u32, u32) {
+    let (tw, th) = (f64::from(target.0), f64::from(target.1));
+    let scale = f64::from(scale.max(1));
+    let quick = (tw * th / ASK_PIXELS as f64).sqrt();
+    // How many times smaller than the target: 2, or up to the upscaler's scale.
+    let by = quick.max(2.0).min(scale);
+    let step = f64::from(size.caps.step.max(1));
+    let up = |side: f64| ((side / by / step - 1e-9).ceil().max(1.0) * step) as u32;
+    let base = choose_size(
+        SizeRequest::Exact {
+            width: up(tw),
+            height: up(th),
+        },
+        None,
+        size,
+    );
+    (base.width, base.height)
 }
 
 /// The width and height for `asked`, with the call's `aspect`, on a Blueprint whose default
@@ -418,7 +517,7 @@ pub(crate) fn choose_size(
         aspect: aspect.filter(|a| overrode.is_none() && a.matches(width, height)),
         capped,
         overrode,
-        upscaled: false,
+        upscaled_to: None,
     }
 }
 
@@ -958,17 +1057,125 @@ mod tests {
 
     #[test]
     fn an_upscaled_picture_says_both_sizes() {
-        let mut choice = choose_size(exact(2048, 2048), None, on(RecipeArch::Flux3));
-        choice.upscaled = true;
+        let flux3 = on(RecipeArch::Flux3);
+        let choice = choose_upscaled_size(named(2160, "4K"), None, flux3, 4);
         assert_eq!(
-            choice.note(Some((8192, 8192))).unwrap(),
-            "It was made at 2048x2048, then upscaled to 8192x8192. Tell the user it is \
-             8192x8192."
+            choice.note(Some((3840, 2160))).unwrap(),
+            "It was made at 1920x1088, then upscaled to 3840x2160. Tell the user it is \
+             3840x2160."
         );
-        // The finished size not known: no upscaled size is claimed.
+        // The job scales it to the finished size, so that size stands before it is read.
+        assert_eq!(choice.note(None), choice.note(Some((3840, 2160))));
+    }
+
+    #[test]
+    fn made_smaller_then_upscaled_lands_on_the_size_asked_for() {
+        let flux3 = on(RecipeArch::Flux3);
+        // "2K then upscaled to 4K", with a 2x and with a 4x upscaler: made at half the
+        // size, finished at exactly 4K.
+        for scale in [2, 4] {
+            for (asked, aspect, base, finished) in [
+                (named(2160, "4K"), None, (1920, 1088), (3840, 2160)),
+                (exact(3840, 2160), None, (1920, 1088), (3840, 2160)),
+                (exact(4096, 4096), Some(SQUARE), (2048, 2048), (4096, 4096)),
+                (SizeRequest::Largest, None, (2048, 2048), (4096, 4096)),
+            ] {
+                let choice = choose_upscaled_size(asked, aspect, flux3, scale);
+                let label = format!("{asked} {aspect:?} {scale}x");
+                assert_eq!((choice.width, choice.height), base, "{label}");
+                assert_eq!(choice.upscaled_to, Some(finished), "{label}");
+                assert_eq!(choice.finished(), finished, "{label}");
+                assert!(!choice.capped, "{label}");
+                // The upscaler never falls short of the finished size.
+                assert!(base.0 * scale >= finished.0 && base.1 * scale >= finished.1);
+                // The same size as the question's native choice.
+                let native = choose_size(asked, aspect, flux3);
+                assert_eq!((native.width, native.height), finished, "{label}");
+            }
+        }
+        // Off the Blueprint's grid, the finished picture still has the exact pixels asked
+        // for: only the size it is made at goes on the grid.
+        let choice = choose_upscaled_size(exact(3000, 2000), None, flux3, 4);
+        assert_eq!((choice.width, choice.height), (1504, 1008));
+        assert_eq!(choice.upscaled_to, Some((3000, 2000)));
+        let choice = choose_upscaled_size(named(1080, "1080p"), None, flux3, 4);
+        assert_eq!(choice.upscaled_to, Some((1920, 1080)));
+        assert_eq!((choice.width, choice.height), (960, 544));
         assert_eq!(
             choice.note(None).unwrap(),
-            "It was made at 2048x2048, then upscaled."
+            "It was made at 960x544, then upscaled to 1920x1080. Tell the user it is \
+             1920x1080."
         );
+    }
+
+    #[test]
+    fn a_4x_upscaler_starts_smaller_only_past_the_quick_size() {
+        let flux3 = on(RecipeArch::Flux3);
+        // 8K: half is 3840 x 2160, slow to make. A 4x upscaler starts at about 2K instead;
+        // a 2x upscaler needs the full half.
+        let choice = choose_upscaled_size(named(4320, "8K"), None, flux3, 4);
+        assert_eq!(choice.upscaled_to, Some((7680, 4320)));
+        assert_eq!((choice.width, choice.height), (2736, 1552));
+        assert!(choice.width * 4 >= 7680 && choice.height * 4 >= 4320);
+        let choice = choose_upscaled_size(named(4320, "8K"), None, flux3, 2);
+        assert_eq!(choice.upscaled_to, Some((7680, 4320)));
+        assert_eq!((choice.width, choice.height), (3840, 2160));
+    }
+
+    #[test]
+    fn an_upscale_reaches_past_the_blueprints_own_caps() {
+        // Krea 2 RAW makes no side over 1024: 4K natively is 1024 x 576, but a 4x upscaler
+        // takes it to 4K, and a 2x one as far as twice its largest.
+        let krea = on(RecipeArch::Krea2);
+        let choice = choose_upscaled_size(named(2160, "4K"), None, krea, 4);
+        assert_eq!(choice.upscaled_to, Some((3840, 2160)));
+        assert_eq!((choice.width, choice.height), (1024, 576));
+        assert!(!choice.capped);
+        assert_eq!(
+            choice.note(None).unwrap(),
+            "It was made at 1024x576, then upscaled to 3840x2160. Tell the user it is \
+             3840x2160."
+        );
+        let choice = choose_upscaled_size(named(2160, "4K"), None, krea, 2);
+        assert_eq!(choice.upscaled_to, Some((2048, 1152)));
+        assert_eq!((choice.width, choice.height), (1024, 576));
+        assert!(choice.capped);
+        assert_eq!(
+            choice.note(None).unwrap(),
+            "It was asked for 4K, which is more than this Blueprint makes even with an \
+             upscale, so it is 2048x1152, the largest it makes that way at that shape. Tell \
+             the user in one sentence that it is 2048x1152. It was made at 1024x576, then \
+             upscaled to 2048x1152. Tell the user it is 2048x1152."
+        );
+        // Never past 8K's long side, even where the upscaler would go further.
+        let choice = choose_upscaled_size(exact(16000, 9000), None, on(RecipeArch::Flux3), 4);
+        let (w, h) = choice.finished();
+        assert!(w.max(h) <= UPSCALED_SIDE_MAX, "{w}x{h}");
+        assert!(choice.capped);
+    }
+
+    #[test]
+    fn every_family_makes_its_upscale_base_within_its_limits() {
+        for (family, side, caps) in families() {
+            let size = BlueprintSize {
+                width: side,
+                height: side,
+                limits: SizeLimits::default(),
+                caps,
+            };
+            for asked in [named(2160, "4K"), exact(3840, 2160), SizeRequest::Largest] {
+                for scale in [2, 4] {
+                    let choice = choose_upscaled_size(asked, None, size, scale);
+                    let (w, h) = (choice.width, choice.height);
+                    let label = format!("{family} {asked} {scale}x: {w}x{h}");
+                    assert_eq!((w % caps.step, h % caps.step), (0, 0), "{label}");
+                    assert!(caps.fits(w, h), "{label}: over {caps:?}");
+                    let (fw, fh) = choice.finished();
+                    assert!(fw.max(fh) <= UPSCALED_SIDE_MAX, "{label}");
+                    // Made smaller than it finishes, never bigger.
+                    assert!(w <= fw && h <= fh, "{label}: finishes at {fw}x{fh}");
+                }
+            }
+        }
     }
 }

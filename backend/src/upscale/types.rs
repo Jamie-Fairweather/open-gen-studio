@@ -113,6 +113,22 @@ pub struct UpscaleRequest {
     /// ([`crate::recipe::ArchDefaults`]).
     #[serde(default)]
     pub usdu_denoise: Option<f64>,
+    /// The exact size the finished picture ends at: after the upscaler (and Ultimate SD
+    /// Upscale), it is scaled to this width × height with lanczos, centre-cropped to its
+    /// shape. Chat sets it when a picture is made smaller, then upscaled (#472), so a 4×
+    /// upscaler still lands on the size asked for. Missing keeps the size the upscaler makes.
+    #[serde(default)]
+    pub target: Option<UpscaleTarget>,
+}
+
+/// The exact width × height an upscaled picture is scaled to ([`UpscaleRequest::target`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UpscaleTarget {
+    /// The finished width, in pixels.
+    pub width: u32,
+    /// The finished height, in pixels.
+    pub height: u32,
 }
 
 /// The resolved `values.upscale` the compiler builds the upscale tail from.
@@ -138,4 +154,6 @@ pub struct UpscaleCompileOpts {
     /// An Upscale job's input: the image (a file in ComfyUI's `input` folder) the tail
     /// enlarges instead of a freshly sampled one. `None` on a generate.
     pub source_image: Option<String>,
+    /// The exact size the finished picture is scaled to ([`UpscaleRequest::target`]).
+    pub target: Option<UpscaleTarget>,
 }

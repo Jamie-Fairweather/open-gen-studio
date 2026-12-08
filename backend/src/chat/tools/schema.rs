@@ -13,7 +13,7 @@
 //! keeps the picture's shape. It also takes an optional `size` (#463), so it can make the
 //! resolution the user asks for ([`super::size`]); without one, the Blueprint's usual size.
 //! Its optional `native` and `upscale` flags (#468) carry the user's choice for a very large
-//! size: made at full size, or made at `size` and then upscaled.
+//! size: made at full size, or made smaller and then upscaled to exactly `size` (#472).
 
 use super::aspect::ASPECTS;
 use crate::chat::agent::conversation::ToolSchema;
@@ -142,8 +142,8 @@ const GENERATE_IMAGE_PARAMS: &[Param] = &[
     Param::optional(
         "upscale",
         ParamKind::Bool,
-        "true to make the picture at size, then upscale it, when the user chose that, such \
-         as 2K and upscale. False by default.",
+        "true to make the picture smaller, then upscale it to exactly size, when the user \
+         chose that, such as 2K then upscaled to 4K (size 4K). False by default.",
     ),
 ];
 

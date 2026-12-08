@@ -444,6 +444,83 @@ fn compiles_krea2_with_sr_upscale() {
 }
 
 #[test]
+fn an_upscale_with_a_target_ends_at_exactly_that_size() {
+    // "2K then upscaled to 4K" (#472): made at 1920 x 1088, enlarged 2x or 4x, then scaled to
+    // exactly 3840 x 2160, whichever upscaler runs.
+    let m = krea2_manifest();
+    for upscale in [
+        json!({ "modelId": "realesrgan-x2plus", "filename": "x2.pth", "scale": 2, "kind": "sr" }),
+        json!({ "modelId": "4x-nomos2-hq-dat2", "filename": "x4.pth", "scale": 4, "kind": "sr" }),
+        json!({
+            "modelId": "seedvr2-3b",
+            "filename": "seedvr2_3b_int8_convrot.safetensors",
+            "scale": 2,
+            "kind": "seedvr2",
+            "companionFilename": "seedvr2_ema_vae_fp16.safetensors"
+        }),
+    ] {
+        let mut upscale = upscale;
+        upscale["target"] = json!({ "width": 3840, "height": 2160 });
+        let values = HashMap::from([
+            ("prompt".to_string(), json!("a fox")),
+            ("width".to_string(), json!(1920)),
+            ("height".to_string(), json!(1088)),
+            ("upscale".to_string(), upscale.clone()),
+        ]);
+        let g = compile(&m, &values).unwrap();
+        let problems = crate::recipe::graph_check::graph_problems(&g);
+        assert!(problems.is_empty(), "{upscale}: {problems:?}");
+        let (scaled, scale) = only_node(&g, "ImageScale");
+        assert_eq!(g["9"]["inputs"]["images"], json!([scaled, 0]), "{upscale}");
+        assert_eq!(scale["inputs"]["width"], 3840, "{upscale}");
+        assert_eq!(scale["inputs"]["height"], 2160, "{upscale}");
+        assert_eq!(scale["inputs"]["upscale_method"], "lanczos");
+        assert_eq!(scale["inputs"]["crop"], "center");
+        // It reads what the upscaler made, not the decoded image.
+        let from = scale["inputs"]["image"][0].as_str().unwrap();
+        assert_ne!(from, "8", "{upscale}");
+        let made_by = g[from]["class_type"].as_str().unwrap();
+        assert!(
+            ["ImageUpscaleWithModel", "SeedVR2PostProcessing"].contains(&made_by),
+            "{upscale}: {made_by}"
+        );
+    }
+    // Without a target, the upscaler's own size is the finished one.
+    let values = HashMap::from([(
+        "upscale".to_string(),
+        json!({ "filename": "x4.pth", "scale": 4, "kind": "sr" }),
+    )]);
+    let g = compile(&m, &values).unwrap();
+    assert!(!has_class(&g, "ImageScale"));
+    let (upscaled, _) = only_node(&g, "ImageUpscaleWithModel");
+    assert_eq!(g["9"]["inputs"]["images"], json!([upscaled, 0]));
+}
+
+#[test]
+fn an_upscale_jobs_target_ends_its_graph_too() {
+    let values = HashMap::from([(
+        "upscale".to_string(),
+        json!({
+            "filename": "x4.pth",
+            "scale": 4,
+            "kind": "sr",
+            "sourceImage": "in.png",
+            "target": { "width": 2000, "height": 1000 }
+        }),
+    )]);
+    let opts = crate::upscale::parse_upscale_opts(&values).unwrap();
+    let g = crate::recipe::upscale_tail::compile_image_upscale(&values, &opts).unwrap();
+    let problems = crate::recipe::graph_check::graph_problems(&g);
+    assert!(problems.is_empty(), "{problems:?}");
+    let (scaled, scale) = only_node(&g, "ImageScale");
+    assert_eq!(g["2"]["inputs"]["images"], json!([scaled, 0]));
+    assert_eq!(
+        (&scale["inputs"]["width"], &scale["inputs"]["height"]),
+        (&json!(2000), &json!(1000))
+    );
+}
+
+#[test]
 fn compiles_sdxl_with_usdu() {
     let m = manifest_from(json!({
         "id": "sdxl-test",

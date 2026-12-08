@@ -298,7 +298,7 @@ fn generate_image_makes_the_size_asked_for_and_keeps_what_it_chose() {
             aspect: None,
             capped: false,
             overrode: Some(super::aspect::SQUARE),
-            upscaled: false,
+            upscaled_to: None,
         })
     );
     // Above the maximum: the largest size at that shape.
@@ -442,11 +442,35 @@ fn a_very_large_size_asks_native_or_upscaled_first() {
             "Nothing was made yet. 3840x2160 is a very large picture, slow to make at full \
              size. Ask the user one short question with two choices, and make nothing until \
              they answer: native 3840x2160, made at full size by the model, with the most \
-             detail but slow; or 1920x1088 then upscaled 4x with {DEFAULT_UPSCALE_ID} to \
-             7680x4352, which is quicker. When they answer, call generate_image again with the \
-             same prompt: for native, size 3840x2160 and native true; for the quicker one, \
-             size 1920x1088 and upscale true."
+             detail but slow; or made at 1920x1088, then upscaled with {DEFAULT_UPSCALE_ID} \
+             to 3840x2160, which is quicker. Both end at 3840x2160. When they answer, call \
+             generate_image again with the same prompt and size 3840x2160: for native, native \
+             true; for the quicker one, upscale true."
         )
+    );
+    // A 2x upscaler offers the same: half the size, finished at 4K, not 8K.
+    let x2 = FakeHost {
+        upscalers: vec![UpscaleModelInfo {
+            scale: 2,
+            ..upscaler("realesrgan-x2plus", UpscaleKind::Sr, true)
+        }],
+        ..host_on(RecipeArch::Flux3)
+    };
+    let msg = asks(
+        thread
+            .plan(
+                &x2,
+                "generate_image",
+                &[("prompt", "a fox"), ("size", "4K")],
+            )
+            .unwrap(),
+    );
+    assert!(
+        msg.contains(
+            "or made at 1920x1088, then upscaled with realesrgan-x2plus to 3840x2160, which is \
+             quicker."
+        ),
+        "{msg}"
     );
     // With no upscaler, the quicker way says it shows the Install button first.
     let bare = FakeHost {
@@ -518,44 +542,78 @@ fn the_native_answer_makes_it_at_full_size() {
 fn the_upscale_answer_makes_it_smaller_then_upscales_it_in_the_same_job() {
     let host = host_on(RecipeArch::Flux3);
     let thread = Thread::on(Some("z-image-turbo"));
-    // The answer to the question, and the user who already said "2K and upscale".
-    for (size, width, height) in [("1920x1088", 1920, 1088), ("2K", 2560, 1440)] {
-        let step = thread
-            .plan(
-                &host,
-                "generate_image",
-                &[("prompt", "a fox"), ("size", size), ("upscale", "true")],
-            )
-            .unwrap();
-        let spec = generate_spec(&step);
-        assert_eq!(spec.values.0["width"], width, "{size}");
-        assert_eq!(spec.values.0["height"], height, "{size}");
-        assert_eq!(
-            spec.values.0["upscale"]["modelId"],
-            json!(DEFAULT_UPSCALE_ID),
-            "{size}"
-        );
-        assert_eq!(spec.values.0["upscale"]["usdu"], json!(false));
-        let choice = spec.size.as_deref().unwrap();
-        assert!(choice.upscaled);
-        let (w, h) = (width * 4, height * 4);
-        assert_eq!(
-            choice.note(Some((w, h))).unwrap(),
-            format!(
-                "It was made at {width}x{height}, then upscaled to {w}x{h}. Tell the user it \
-                 is {w}x{h}."
-            )
-        );
+    let x2 = FakeHost {
+        upscalers: vec![UpscaleModelInfo {
+            scale: 2,
+            ..upscaler("realesrgan-x2plus", UpscaleKind::Sr, true)
+        }],
+        ..host_on(RecipeArch::Flux3)
+    };
+    // "2K then upscaled to 4K": the answer to the question (its exact size), and the user who
+    // already said so (4K), with a 4x and with a 2x upscaler. Made at half the size, then
+    // upscaled and scaled to exactly 4K, never 8K.
+    for (host, model) in [(&host, DEFAULT_UPSCALE_ID), (&x2, "realesrgan-x2plus")] {
+        for size in ["3840x2160", "4K"] {
+            let step = thread
+                .plan(
+                    host,
+                    "generate_image",
+                    &[("prompt", "a fox"), ("size", size), ("upscale", "true")],
+                )
+                .unwrap();
+            let spec = generate_spec(&step);
+            let values = &spec.values.0;
+            assert_eq!(values["width"], 1920, "{model} {size}");
+            assert_eq!(values["height"], 1088, "{model} {size}");
+            assert_eq!(values["upscale"]["modelId"], json!(model), "{size}");
+            assert_eq!(values["upscale"]["usdu"], json!(false));
+            assert_eq!(
+                values["upscale"]["target"],
+                json!({ "width": 3840, "height": 2160 }),
+                "{model} {size}"
+            );
+            let choice = spec.size.as_deref().unwrap();
+            assert_eq!(choice.upscaled_to, Some((3840, 2160)));
+            // The reply states the size asked for, read back or not.
+            let note = "It was made at 1920x1088, then upscaled to 3840x2160. Tell the user \
+                        it is 3840x2160.";
+            assert_eq!(choice.note(Some((3840, 2160))).as_deref(), Some(note));
+            assert_eq!(choice.note(None).as_deref(), Some(note));
+        }
     }
-    // Even a size that would ask is made as told once the user picked upscaling.
+    // A square 4K on FLUX 3 Image Klein: made at 2048 x 2048, finished at 4096 x 4096.
     let step = thread
         .plan(
             &host,
             "generate_image",
-            &[("prompt", "a fox"), ("size", "4K"), ("upscale", "true")],
+            &[
+                ("prompt", "a fox"),
+                ("size", "4096x4096"),
+                ("upscale", "true"),
+            ],
         )
         .unwrap();
-    assert!(generate_spec(&step).values.0.contains_key("upscale"));
+    let values = &generate_spec(&step).values.0;
+    assert_eq!(
+        (&values["width"], &values["height"]),
+        (&json!(2048), &json!(2048))
+    );
+    assert_eq!(
+        values["upscale"]["target"],
+        json!({ "width": 4096, "height": 4096 })
+    );
+    // Upscaled without a size: the Blueprint's size, upscaled as far as the upscaler goes.
+    let step = thread
+        .plan(
+            &host,
+            "generate_image",
+            &[("prompt", "a fox"), ("upscale", "true")],
+        )
+        .unwrap();
+    let spec = generate_spec(&step);
+    assert!(!spec.values.0.contains_key("width"));
+    assert_eq!(spec.values.0["upscale"].get("target"), Some(&Value::Null));
+    assert!(spec.size.is_none());
     // With no upscaler installed, the chat shows the Install button and nothing is queued.
     let bare = FakeHost {
         upscalers: Vec::new(),

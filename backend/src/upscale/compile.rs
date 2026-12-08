@@ -1,6 +1,8 @@
 use crate::model_assets::InstalledModels;
 use crate::upscale::catalog::{companion, CatalogEntry};
-use crate::upscale::types::{UpscaleCompileOpts, UpscaleKind, UpscaleRequest, DEFAULT_UPSCALE_ID};
+use crate::upscale::types::{
+    UpscaleCompileOpts, UpscaleKind, UpscaleRequest, UpscaleTarget, DEFAULT_UPSCALE_ID,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -95,8 +97,15 @@ fn resolved_upscale(request: &UpscaleRequest, entry: &CatalogEntry) -> Value {
     if let Some(v) = request.usdu_denoise {
         resolved["usduDenoise"] = json!(v);
     }
+    if let Some(target) = request.target {
+        resolved[TARGET_KEY] = json!(target);
+    }
     resolved
 }
+
+/// Key of the resolved `values.upscale` that holds the exact finished size
+/// ([`UpscaleRequest::target`]).
+const TARGET_KEY: &str = "target";
 
 /// Key of the resolved `values.upscale` that names an Upscale job's input image.
 const SOURCE_IMAGE_KEY: &str = "sourceImage";
@@ -159,6 +168,11 @@ pub fn parse_upscale_opts(values: &HashMap<String, Value>) -> Option<UpscaleComp
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
+    // A zero side would make ComfyUI keep that side's ratio instead of the size asked for.
+    let target = obj
+        .get(TARGET_KEY)
+        .and_then(|v| UpscaleTarget::deserialize(v).ok())
+        .filter(|t| t.width > 0 && t.height > 0);
     Some(UpscaleCompileOpts {
         filename,
         scale,
@@ -169,6 +183,7 @@ pub fn parse_upscale_opts(values: &HashMap<String, Value>) -> Option<UpscaleComp
         usdu_steps,
         usdu_denoise,
         source_image,
+        target,
     })
 }
 
@@ -221,6 +236,35 @@ mod tests {
         assert_eq!(opts.filename, "4x.pth");
         // Nothing resolved to point at.
         assert!(set_source_image(&mut HashMap::new(), "a.png").is_err());
+    }
+
+    #[test]
+    fn the_finished_size_reaches_the_compile_options() {
+        let entry = super::super::catalog::catalog_entry(DEFAULT_UPSCALE_ID).unwrap();
+        let target = UpscaleTarget {
+            width: 3840,
+            height: 2160,
+        };
+        let request = UpscaleRequest {
+            target: Some(target),
+            ..UpscaleRequest::default()
+        };
+        let resolved = resolved_upscale(&request, entry);
+        assert_eq!(resolved["target"], json!({ "width": 3840, "height": 2160 }));
+        let values = HashMap::from([("upscale".to_string(), resolved)]);
+        assert_eq!(parse_upscale_opts(&values).unwrap().target, Some(target));
+        // Without one, the upscaler's own size stands.
+        let values = HashMap::from([(
+            "upscale".to_string(),
+            resolved_upscale(&UpscaleRequest::default(), entry),
+        )]);
+        assert_eq!(parse_upscale_opts(&values).unwrap().target, None);
+        // A zero side is no size.
+        let values = HashMap::from([(
+            "upscale".to_string(),
+            json!({ "filename": "4x.pth", "target": { "width": 0, "height": 2160 } }),
+        )]);
+        assert_eq!(parse_upscale_opts(&values).unwrap().target, None);
     }
 
     #[test]

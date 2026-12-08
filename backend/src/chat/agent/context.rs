@@ -817,7 +817,7 @@ none, leave size out. A size bigger than the Blueprint makes is made at its larg
             "A very large size, such as 4K, is the user's choice: made natively it is slow. When \
 generate_image says so, ask the user its one short question and make nothing yet. When the user \
 already said how, skip the question: for native 4K or 4K without upscaling, pass native true; for \
-2K and upscale, pass size 2K and upscale true."
+2K then upscaled to 4K, pass size 4K and upscale true: size is always the finished size."
                 .to_string(),
         );
     }
@@ -1347,7 +1347,8 @@ something is missing, say what the user can install, and never offer to do it yo
             "- A very large size, such as 4K, is the user's choice: made natively it is slow. \
 When generate_image says so, ask the user its one short question and make nothing yet. When the \
 user already said how, skip the question: for native 4K or 4K without upscaling, pass native \
-true; for 2K and upscale, pass size 2K and upscale true.",
+true; for 2K then upscaled to 4K, pass size 4K and upscale true: size is always the finished \
+size.",
         ] {
             assert!(system.contains(rule), "missing rule: {rule}\n{system}");
         }

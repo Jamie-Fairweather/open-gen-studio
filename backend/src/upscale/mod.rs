@@ -21,8 +21,8 @@ pub(crate) use nodes::{
 };
 pub use nodes::{ensure_pinned_node, managed_node_at_pin, managed_nodes_pin_status, usdu_at_pin};
 pub use types::{
-    UpscaleCompileOpts, UpscaleKind, UpscaleModelInfo, UpscaleRequest, DEFAULT_UPSCALE_ID,
-    SEEDVR2_VAE_FILENAME, SUPIR_SDXL_FILENAME,
+    UpscaleCompileOpts, UpscaleKind, UpscaleModelInfo, UpscaleRequest, UpscaleTarget,
+    DEFAULT_UPSCALE_ID, SEEDVR2_VAE_FILENAME, SUPIR_SDXL_FILENAME,
 };
 pub(crate) use uninstall::{installed_models, USDU_NODE_ID};
 pub use uninstall::{uninstall_model, uninstall_usdu};

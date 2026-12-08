@@ -3657,6 +3657,21 @@ export type UpscaleRequest = {
    *  ([`crate::recipe::ArchDefaults`]).
    */
   usduDenoise?: number | null
+  /**
+   *  The exact size the finished picture ends at: after the upscaler (and Ultimate SD
+   *  Upscale), it is scaled to this width × height with lanczos, centre-cropped to its
+   *  shape. Chat sets it when a picture is made smaller, then upscaled (#472), so a 4×
+   *  upscaler still lands on the size asked for. Missing keeps the size the upscaler makes.
+   */
+  target?: UpscaleTarget | null
+}
+
+/**  The exact width × height an upscaled picture is scaled to ([`UpscaleRequest::target`]). */
+export type UpscaleTarget = {
+  /**  The finished width, in pixels. */
+  width: number
+  /**  The finished height, in pixels. */
+  height: number
 }
 
 /**

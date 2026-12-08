@@ -1,5 +1,5 @@
 use crate::blueprints::ManifestFile;
-use crate::upscale::{self, UpscaleCompileOpts};
+use crate::upscale::{self, UpscaleCompileOpts, UpscaleTarget};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
@@ -146,7 +146,49 @@ fn load_image_node(filename: &str) -> Value {
 /// Insert the upscale nodes that read `image_link` and return the key of the node whose
 /// output 0 is the finished image. `recipe` is the Blueprint and its wiring, which only
 /// Ultimate SD Upscale needs.
+///
+/// With a target size ([`UpscaleCompileOpts::target`]), the upscaled image is then scaled
+/// to exactly that size (#472): a 2× or 4× model enlarges past it, and core's `ImageScale`
+/// brings it down with lanczos, which keeps the detail the model added.
 fn insert_tail(
+    obj: &mut Map<String, Value>,
+    values: &HashMap<String, Value>,
+    opts: &UpscaleCompileOpts,
+    image_link: Value,
+    recipe: Option<(&ManifestFile, &RecipeWiring)>,
+) -> Result<String, String> {
+    let upscaled = insert_upscaler(obj, values, opts, image_link, recipe)?;
+    let Some(target) = opts.target else {
+        return Ok(upscaled);
+    };
+    let key = next_node_id(obj, 200).to_string();
+    obj.insert(
+        key.clone(),
+        scale_to_size_node(json!([upscaled, 0]), target),
+    );
+    Ok(key)
+}
+
+/// `ImageScale` taking `image_link` to exactly `target` with lanczos. A picture a little
+/// off the target's shape (a base rounded to the Blueprint's grid, such as 1920 × 1088 for
+/// 3840 × 2160) is centre-cropped to it, not stretched.
+fn scale_to_size_node(image_link: Value, target: UpscaleTarget) -> Value {
+    json!({
+        "class_type": "ImageScale",
+        "inputs": {
+            "image": image_link,
+            "upscale_method": "lanczos",
+            "width": target.width,
+            "height": target.height,
+            "crop": "center"
+        }
+    })
+}
+
+/// Insert the upscaler itself (an upscale model, with or without Ultimate SD Upscale,
+/// SeedVR2 or SUPIR) reading `image_link`; returns the key of the node whose output 0 is
+/// the upscaled image.
+fn insert_upscaler(
     obj: &mut Map<String, Value>,
     values: &HashMap<String, Value>,
     opts: &UpscaleCompileOpts,

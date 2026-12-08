@@ -31,19 +31,22 @@
 //! question:
 //!
 //! - `native`: made at full size, as asked.
-//! - `upscale`: made at `size`, then upscaled in the same job by the upscaler
-//!   [`choose_upscaler`] picks, as Image mode's Refine does (`values.upscale`). With none
-//!   installed, the result is [`ToolResult::NeedsUpscaler`] and the chat shows the Install
-//!   button (#466).
+//! - `upscale`: `size` is the finished size (#472). The picture is made smaller (half of
+//!   it, [`choose_upscaled_size`]), then upscaled in the same job by the upscaler
+//!   [`choose_upscaler`] picks, as Image mode's Refine does (`values.upscale`), and scaled
+//!   to exactly `size` (the upscale's `target`), so a 4× upscaler lands on 4K, not 8K.
+//!   With none installed, the result is [`ToolResult::NeedsUpscaler`] and the chat shows the
+//!   Install button (#466). Without a `size`, it is made at the Blueprint's size and
+//!   upscaled as far as the upscaler goes.
 
 use super::aspect::{size_for_aspect, Aspect};
 use super::host::BlueprintSize;
-use super::size::{choose_size, SizeChoice, SizeRequest};
+use super::size::{choose_size, choose_upscaled_size, upscale_base, SizeChoice, SizeRequest};
 use super::{
     thread_blueprint, GenerateSpec, JobSpec, Stop, ToolContext, ToolHost, ToolResult, ToolStep,
 };
 use crate::chat::choice::upscaler::choose_upscaler;
-use crate::upscale::{UpscaleModelInfo, UpscaleRequest};
+use crate::upscale::{UpscaleModelInfo, UpscaleRequest, UpscaleTarget};
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -98,14 +101,20 @@ pub(crate) fn plan(
         let upscalers = host.upscalers().map_err(Stop::message)?;
         let model_id = choose_upscaler(&upscalers, false)
             .map_err(|needs| Stop::Result(ToolResult::NeedsUpscaler(needs)))?;
+        // The size asked for is the finished one: made smaller, upscaled, then scaled to it.
+        if let Some(asked) = wish.size {
+            let scale = upscaler_scale(&upscalers, &model_id);
+            chosen = Some(choose_upscaled_size(asked, wish.aspect, default()?, scale));
+        }
+        let target = chosen
+            .and_then(|choice| choice.upscaled_to)
+            .map(|(width, height)| UpscaleTarget { width, height });
         let request = UpscaleRequest {
             model_id,
+            target,
             ..UpscaleRequest::default()
         };
         values.insert("upscale".into(), json!(request));
-        if let Some(choice) = &mut chosen {
-            choice.upscaled = true;
-        }
     }
     let picked = match (chosen, wish.aspect) {
         (Some(choice), _) => Some((choice.width, choice.height)),
@@ -125,38 +134,44 @@ pub(crate) fn plan(
     })]))
 }
 
+/// How many times larger catalog upscaler `id` makes a picture, from `upscalers`; 2 when it
+/// isn't listed (the smallest any upscaler enlarges by, so the base is never too small).
+fn upscaler_scale(upscalers: &[UpscaleModelInfo], id: &str) -> u32 {
+    upscalers
+        .iter()
+        .find(|m| m.id == id)
+        .map_or(2, |m| m.scale.max(1))
+}
+
 /// What the model hears when `choice` is very large ([`SizeChoice::needs_a_choice`]) on a
 /// Blueprint whose default is `size`, and the call didn't say how to make it: make nothing
 /// yet, ask the user one short question with the two ways, and how to call again for each.
-/// The quicker way is half the size on each side, then upscaled by the upscaler
-/// [`choose_upscaler`] picks from `upscalers`, or, with none installed, after the Install
-/// button the call then shows.
+/// Both end at the same size. The quicker way is made at half the size on each side
+/// ([`upscale_base`]), then upscaled by the upscaler [`choose_upscaler`] picks from
+/// `upscalers` (or, with none installed, after the Install button the call then shows) and
+/// scaled to exactly that size (#472).
 pub(crate) fn ask_native_or_upscaled(
     choice: &SizeChoice,
     size: BlueprintSize,
     upscalers: &[UpscaleModelInfo],
 ) -> String {
     let (width, height) = (choice.width, choice.height);
-    let half = SizeRequest::Exact {
-        width: width / 2,
-        height: height / 2,
+    let (id, installed) = match choose_upscaler(upscalers, false) {
+        Ok(id) => (id, None),
+        Err(needs) => (needs.model_id.clone(), Some(needs)),
     };
-    let quick = choose_size(half, None, size);
-    let (qw, qh) = (quick.width, quick.height);
-    let upscaled = match choose_upscaler(upscalers, false) {
-        Ok(id) => {
-            let model = upscalers.iter().find(|m| m.id == id);
-            let name = model.map_or(id.as_str(), |m| m.name.as_str());
-            let scale = model.map_or(2, |m| m.scale.max(1));
-            format!(
-                "then upscaled {scale}x with {name} to {}x{}",
-                qw * scale,
-                qh * scale
-            )
+    let (qw, qh) = upscale_base((width, height), upscaler_scale(upscalers, &id), size);
+    let quicker = match installed {
+        None => {
+            let name = upscalers
+                .iter()
+                .find(|m| m.id == id)
+                .map_or(id.as_str(), |m| m.name.as_str());
+            format!("made at {qw}x{qh}, then upscaled with {name} to {width}x{height}")
         }
-        Err(needs) => format!(
-            "then upscaled. No upscaler is installed yet, so this choice first shows them \
-             an Install button for {}",
+        Some(needs) => format!(
+            "made at {qw}x{qh}, then upscaled to {width}x{height}. No upscaler is installed \
+             yet, so this choice first shows them an Install button for {}",
             needs.name
         ),
     };
@@ -164,8 +179,8 @@ pub(crate) fn ask_native_or_upscaled(
         "Nothing was made yet. {width}x{height} is a very large picture, slow to make at full \
          size. Ask the user one short question with two choices, and make nothing until they \
          answer: native {width}x{height}, made at full size by the model, with the most \
-         detail but slow; or {qw}x{qh} {upscaled}, which is quicker. When they answer, call \
-         generate_image again with the same prompt: for native, size {width}x{height} and \
-         native true; for the quicker one, size {qw}x{qh} and upscale true."
+         detail but slow; or {quicker}, which is quicker. Both end at {width}x{height}. When \
+         they answer, call generate_image again with the same prompt and size \
+         {width}x{height}: for native, native true; for the quicker one, upscale true."
     )
 }

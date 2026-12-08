@@ -16,8 +16,9 @@ import { ThreadRail, threadTitle } from "./thread-rail"
 /**
  * The Chat page: the thread rail on the left and the open thread's conversation and the
  * composer in the centre. There is no Gallery rail: the rail's Gallery button (or
- * Ctrl+Shift+G) opens the full-screen image gallery over the page. A picture clicked in
- * the conversation opens large in the viewer over all of it.
+ * Ctrl+Shift+G) opens the full-screen image gallery over the page, where a picture
+ * clicked opens large in the gallery's own viewer. A picture clicked in the
+ * conversation opens large in the viewer over all of it.
  */
 export function ChatWorkspace() {
   const threads = useStudioStore((s) => s.chatThreads)

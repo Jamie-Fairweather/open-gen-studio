@@ -7,13 +7,17 @@ import { Button } from "@/components/ui/button"
 import { Slider } from "@/components/ui/slider"
 import { WithTooltip } from "@/components/ui/tooltip"
 import { closeAfterHandOff } from "@/lib/gallery-hand-off"
+import type { GalleryItem } from "@/lib/host"
+import type { ImageInfo } from "@/lib/image-info"
 import {
   FULLSCREEN_GALLERY_KEYS,
   GalleryBrowser,
   RevealInExplorerButton,
   galleryCount,
+  galleryTile,
   type GalleryViewProps,
 } from "./gallery-panel"
+import { GalleryViewer, useGalleryViewer } from "./gallery-viewer"
 
 /** Smallest tile edge the size slider allows, in px. */
 export const FULLSCREEN_TILE_MIN = 96
@@ -26,12 +30,17 @@ const TILE_STEP = 8
 /** Space between tiles, in px. */
 const TILE_GAP = 12
 
-type FullscreenGalleryProps = GalleryViewProps & {
+type FullscreenGalleryProps = Omit<GalleryViewProps, "onOpenViewer"> & {
   open: boolean
   onOpenChange: (open: boolean) => void
   /** Smallest tile edge in px: the grid fits as many columns as the window holds. */
   tileSize: number
   onTileSizeChange: (size: number) => void
+  /**
+   * What made a picture, for the viewer's info panel. Omit to leave the panel out
+   * (Chat keeps to the picture; how it was made is Image mode's).
+   */
+  viewerInfo?: (item: GalleryItem) => ImageInfo | null
 }
 
 /**
@@ -39,9 +48,12 @@ type FullscreenGalleryProps = GalleryViewProps & {
  * rail's search, filters, Select mode and tile menu, with a tile size slider and a
  * responsive grid that pages back to the very first image. It takes the rail's store
  * bindings, so filters and the image on stage match. Actions that hand the image to
- * the studio (Vary, Edit, Inpaint, reuse…) close it; the rest keep it open. The image
- * viewer opens on top of it, and closing the viewer comes back here where it was.
- * Focus stays inside while it is open and goes back where it was on close (Esc).
+ * the studio (Vary, Edit, Inpaint, reuse…) close it; the rest keep it open.
+ * A click on a picture (or Enter) selects it and opens it large in the image viewer on
+ * top, which steps through this grid's pictures (Left and Right) and offers the tile's
+ * actions. Esc closes the viewer and comes back to the grid on that picture's tile;
+ * Esc again closes the gallery. Focus stays inside while it is open and goes back
+ * where it was on close.
  */
 export function FullscreenGallery({
   open,
@@ -49,11 +61,29 @@ export function FullscreenGallery({
   tileSize,
   onTileSizeChange,
   total,
+  viewerInfo,
   ...props
 }: FullscreenGalleryProps) {
-  const { title = "Gallery", items, hasMore = false, onReveal } = props
+  const {
+    title = "Gallery",
+    items,
+    hasMore = false,
+    onLoadMore,
+    onReveal,
+    selectedId,
+    onSelect,
+  } = props
   const popupRef = useRef<HTMLDivElement>(null)
   const actions = closeAfterHandOff(props, () => onOpenChange(false))
+  const viewer = useGalleryViewer({
+    available: open,
+    items,
+    hasMore,
+    onLoadMore,
+    selectedId,
+    onSelect,
+  })
+  const viewed = viewer.item
 
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
@@ -74,8 +104,9 @@ export function FullscreenGallery({
               {`${title} • ${galleryCount(total, hasMore, items.length)}`}
             </DialogPrimitive.Title>
             <DialogPrimitive.Description className="sr-only">
-              Every image in this gallery. Use the slider to make the tiles
-              smaller or larger. Escape closes it.
+              Every image in this gallery. Click one or press Enter to open it
+              large. Use the slider to make the tiles smaller or larger. Escape
+              closes it.
             </DialogPrimitive.Description>
             <div className="flex items-center gap-2 text-muted-foreground">
               <ImageIcon aria-hidden className="size-3" />
@@ -117,7 +148,26 @@ export function FullscreenGallery({
             gap={TILE_GAP}
             toolbarLayout="inline"
             contentClassName="px-4 pb-6 sm:px-6"
+            onOpen={viewer.show}
+            revealId={viewer.open ? (viewed?.id ?? null) : null}
           />
+          {viewed ? (
+            <GalleryViewer
+              item={viewed}
+              open={viewer.open}
+              onOpenChange={(next) => {
+                if (!next) viewer.close()
+              }}
+              onPrevious={viewer.previous}
+              onNext={viewer.next}
+              actions={actions}
+              info={viewerInfo?.(viewed) ?? null}
+              // Back to the grid on the picture last shown (the grid keeps it in view).
+              finalFocus={() =>
+                galleryTile(popupRef.current, viewed.id) ?? true
+              }
+            />
+          ) : null}
         </DialogPrimitive.Popup>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

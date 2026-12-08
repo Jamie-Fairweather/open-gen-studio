@@ -28,7 +28,8 @@ import {
   FullscreenGallery,
 } from "./fullscreen-gallery"
 import { SEARCH_DEBOUNCE_MS } from "./gallery-toolbar"
-import { ImageLightbox } from "./image-lightbox"
+import { parseGalleryRecipe } from "@/lib/host"
+import { imageInfo, type ImageInfo } from "@/lib/image-info"
 
 /** jsdom measures no width, so the grid lays out for a 1280 px window. */
 const FALLBACK_WIDTH = 1280
@@ -80,12 +81,16 @@ type HarnessProps = {
   onFilterChange?: (filter: GalleryView) => void
   onLoadMore?: () => Promise<boolean>
   hasMore?: boolean
+  /** Older rows on the "host": the next page, which `onLoadMore` appends. */
+  olderPage?: GalleryItem[]
+  viewerInfo?: (item: GalleryItem) => ImageInfo | null
   startOpen?: boolean
 }
 
 /**
  * The full-screen gallery wired the way the studio wires it: an opener button, the
- * shared selection, and the image viewer over it, stepping through the same list.
+ * shared selection (the "stage"), and a list that Delete hides at once, as the store's
+ * delete does.
  */
 function Harness({
   items,
@@ -94,21 +99,23 @@ function Harness({
   onFilterChange,
   onLoadMore,
   hasMore = false,
+  olderPage,
+  viewerInfo,
   startOpen = false,
 }: HarnessProps) {
   const [open, setOpen] = useState(startOpen)
+  const [list, setList] = useState(items)
+  const [older, setOlder] = useState(olderPage ?? null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [viewer, setViewer] = useState(false)
   const [tileSize, setTileSize] = useState(FULLSCREEN_TILE_DEFAULT)
   const [filter, setFilter] = useState<GalleryView>(NO_GALLERY_FILTER)
-  const at = items.findIndex((item) => item.id === selectedId)
+  const more = hasMore || older !== null
   return (
     <>
       <button type="button" onClick={() => setOpen(true)}>
         Open gallery
       </button>
       <p data-testid="stage">{selectedId ?? "nothing"}</p>
-      <p data-testid="viewer">{viewer ? "open" : "closed"}</p>
       <FullscreenGallery
         open={open}
         onOpenChange={(next) => {
@@ -116,13 +123,22 @@ function Harness({
           setOpen(next)
         }}
         title="Image Gallery"
-        items={items}
-        total={hasMore ? undefined : items.length}
-        hasMore={hasMore}
-        onLoadMore={onLoadMore}
+        items={list}
+        total={more ? undefined : list.length}
+        hasMore={more}
+        onLoadMore={
+          olderPage
+            ? async () => {
+                await onLoadMore?.()
+                if (!older) return false
+                setList((rows) => [...rows, ...older])
+                setOlder(null)
+                return true
+              }
+            : onLoadMore
+        }
         selectedId={selectedId}
         onSelect={setSelectedId}
-        onOpenViewer={() => setViewer(true)}
         filter={filter}
         onFilterChange={(next) => {
           onFilterChange?.(next)
@@ -130,19 +146,12 @@ function Harness({
         }}
         tileSize={tileSize}
         onTileSizeChange={setTileSize}
+        viewerInfo={viewerInfo}
         {...actions}
-      />
-      <ImageLightbox
-        open={viewer}
-        onOpenChange={setViewer}
-        src={selectedId ? `asset://${selectedId}.png` : null}
-        viewKey={selectedId}
-        onPrevious={at > 0 ? () => setSelectedId(items[at - 1]!.id) : undefined}
-        onNext={
-          at >= 0 && at < items.length - 1
-            ? () => setSelectedId(items[at + 1]!.id)
-            : undefined
-        }
+        onDelete={(id) => {
+          actions.onDelete(id)
+          setList((rows) => rows.filter((row) => row.id !== id))
+        }}
       />
     </>
   )
@@ -445,41 +454,242 @@ describe("FullscreenGallery actions", () => {
   })
 })
 
-describe("FullscreenGallery and the image viewer", () => {
-  it("opens the viewer on top, steps through this view's list, and comes back where it was", async () => {
-    render(<Harness items={rows(400)} startOpen />)
-    const cols = columnsFor(FULLSCREEN_TILE_DEFAULT)
-    scrollToRow(30)
-    const first = 30 * cols
-    const tile = tiles().find(
-      (t) => t.getAttribute("aria-label") === `Image: p${first}`
-    )!
-    tile.focus()
-    await userEvent.dblClick(tile)
-    const viewer = await screen.findByRole("dialog", { name: "Image viewer" })
-    expect(screen.getByTestId("viewer")).toHaveTextContent("open")
-    expect(screen.getByTestId("stage")).toHaveTextContent(`g${first}`)
-
-    // Next and back walk the gallery's own order.
-    fireEvent.keyDown(viewer, { key: "ArrowRight" })
-    expect(screen.getByTestId("stage")).toHaveTextContent(`g${first + 1}`)
-    fireEvent.keyDown(viewer, { key: "ArrowRight" })
-    fireEvent.keyDown(viewer, { key: "ArrowLeft" })
-    expect(screen.getByTestId("stage")).toHaveTextContent(`g${first + 1}`)
-
-    // Esc closes only the viewer: the gallery is still there, scrolled as it was,
-    // and shows the image the viewer stopped on.
-    // (From the viewer itself: on its Close button, the first Esc shuts the tooltip.)
-    act(() => viewer.focus())
-    await userEvent.keyboard("{Escape}")
-    await waitFor(() =>
-      expect(screen.getByTestId("viewer")).toHaveTextContent("closed")
+describe("FullscreenGallery viewer", () => {
+  /** The viewer over the gallery, once it is open. */
+  const viewer = () => screen.findByRole("dialog", { name: "Image viewer" })
+  /** The viewer, if it is open. */
+  const queryViewer = () =>
+    screen.queryByRole("dialog", { name: "Image viewer" })
+  /** The picture the viewer shows: its name is the image's prompt. */
+  const shown = (prompt: string) =>
+    within(screen.getByRole("dialog", { name: "Image viewer" })).getByRole(
+      "img",
+      { name: prompt }
     )
+  /** The tile of image `prompt`, while its row is rendered. */
+  const tileFor = (prompt: string) =>
+    tiles().find((t) => t.getAttribute("aria-label") === `Image: ${prompt}`)!
+
+  it("a click opens the picture large over the gallery, and selects it", async () => {
+    render(<Harness items={rows(6)} startOpen />)
+    await userEvent.click(tiles()[2]!)
+    await viewer()
+    expect(shown("p2")).toHaveAttribute("src", "asset://g2.png?v=g2")
+    // In Image mode the stage shows it too, so it is there when the gallery closes.
+    expect(screen.getByTestId("stage")).toHaveTextContent("g2")
     expect(gallery()).toBeInTheDocument()
-    expect(viewport().scrollTop).toBe(30 * (FULLSCREEN_TILE_DEFAULT + GAP))
-    const shown = tiles().find(
-      (t) => t.getAttribute("aria-label") === `Image: p${first + 1}`
-    )!
-    expect(shown).toHaveAttribute("aria-current", "true")
+  })
+
+  it("Enter on a focused tile opens it", async () => {
+    render(<Harness items={rows(6)} startOpen />)
+    await waitFor(() => expect(tiles()[0]).toHaveFocus())
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}{ArrowRight}")
+    expect(queryViewer()).toBeNull()
+    await userEvent.keyboard("{Enter}")
+    await viewer()
+    expect(shown("p3")).toBeInTheDocument()
+  })
+
+  it("picks instead of opening while images are being selected", async () => {
+    render(<Harness items={rows(6)} startOpen />)
+    await userEvent.click(
+      within(gallery()).getByRole("button", { name: "Select images" })
+    )
+    await userEvent.click(tiles()[1]!)
+    expect(queryViewer()).toBeNull()
+    expect(within(gallery()).getByText("1 selected")).toBeInTheDocument()
+  })
+
+  it("is a labelled dialog with focus inside it", async () => {
+    render(<Harness items={rows(6)} startOpen />)
+    await userEvent.click(tiles()[1]!)
+    const dialog = await viewer()
+    await waitFor(() =>
+      expect(dialog.contains(document.activeElement)).toBe(true)
+    )
+    await expectNoAxeViolations()
+  })
+
+  it("Left and Right step in the grid's order, and Esc comes back to the grid on that picture", async () => {
+    render(<Harness items={rows(6)} startOpen />)
+    await userEvent.click(tiles()[1]!)
+    const dialog = await viewer()
+    fireEvent.keyDown(dialog, { key: "ArrowRight" })
+    fireEvent.keyDown(dialog, { key: "ArrowRight" })
+    expect(shown("p3")).toBeInTheDocument()
+    expect(screen.getByTestId("stage")).toHaveTextContent("g3")
+    fireEvent.keyDown(dialog, { key: "ArrowLeft" })
+    expect(shown("p2")).toBeInTheDocument()
+    expect(screen.getByTestId("stage")).toHaveTextContent("g2")
+    // The on-screen arrows do the same.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next image" }))
+    expect(shown("p3")).toBeInTheDocument()
+
+    // Esc closes only the viewer, and focus lands on the tile it was showing.
+    act(() => dialog.focus())
+    await userEvent.keyboard("{Escape}")
+    await waitFor(() => expect(queryViewer()).toBeNull())
+    expect(gallery()).toBeInTheDocument()
+    await waitFor(() => expect(tileFor("p3")).toHaveFocus())
+    expect(tileFor("p3")).toHaveAttribute("aria-current", "true")
+
+    // A second Esc closes the gallery, as before.
+    await userEvent.keyboard("{Escape}")
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  })
+
+  it("offers Previous and Next only where there is a picture to go to", async () => {
+    render(<Harness items={rows(3)} startOpen />)
+    await userEvent.click(tiles()[0]!)
+    const dialog = await viewer()
+    expect(
+      within(dialog).queryByRole("button", { name: "Previous image" })
+    ).toBeNull()
+    fireEvent.keyDown(dialog, { key: "ArrowRight" })
+    fireEvent.keyDown(dialog, { key: "ArrowRight" })
+    expect(shown("p2")).toBeInTheDocument()
+    expect(
+      within(dialog).queryByRole("button", { name: "Next image" })
+    ).toBeNull()
+    // Right at the very end stays put.
+    fireEvent.keyDown(dialog, { key: "ArrowRight" })
+    expect(shown("p2")).toBeInTheDocument()
+  })
+
+  it("loads the next page when Right passes the last picture loaded", async () => {
+    const all = rows(66)
+    const onLoadMore = vi.fn(async () => true)
+    render(
+      <Harness
+        items={all.slice(0, 60)}
+        olderPage={all.slice(60)}
+        onLoadMore={onLoadMore}
+        startOpen
+      />
+    )
+    // The grid's end is not in view, so nothing has asked for it yet.
+    expect(onLoadMore).not.toHaveBeenCalled()
+    await userEvent.click(tileFor("p53"))
+    const dialog = await viewer()
+    for (let i = 0; i < 6; i++) fireEvent.keyDown(dialog, { key: "ArrowRight" })
+    expect(shown("p59")).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next image" }))
+    await waitFor(() => expect(shown("p60")).toBeInTheDocument())
+    expect(onLoadMore).toHaveBeenCalled()
+    expect(screen.getByTestId("stage")).toHaveTextContent("g60")
+  })
+
+  it("keeps the picture it shows in view in the grid behind it", async () => {
+    render(<Harness items={rows(60)} startOpen />)
+    // jsdom has no layout: a 400 px tall viewport, and a grid that moves as it scrolls.
+    Object.defineProperty(viewport(), "clientHeight", {
+      configurable: true,
+      value: 400,
+    })
+    Object.defineProperty(viewport(), "scrollTop", {
+      configurable: true,
+      writable: true,
+      value: 0,
+    })
+    gallery().querySelector<HTMLElement>(
+      '[data-slot="gallery-grid"]'
+    )!.getBoundingClientRect = () => ({ top: -viewport().scrollTop }) as DOMRect
+    const cols = columnsFor(FULLSCREEN_TILE_DEFAULT)
+    const stride = FULLSCREEN_TILE_DEFAULT + GAP
+
+    await userEvent.click(tiles()[0]!)
+    const dialog = await viewer()
+    for (let i = 0; i < 3 * cols; i++) {
+      fireEvent.keyDown(dialog, { key: "ArrowRight" })
+    }
+    expect(shown(`p${3 * cols}`)).toBeInTheDocument()
+    // Row 3's bottom edge sits at the viewport's bottom edge.
+    expect(viewport().scrollTop).toBe(
+      3 * stride + FULLSCREEN_TILE_DEFAULT - 400
+    )
+
+    act(() => dialog.focus())
+    await userEvent.keyboard("{Escape}")
+    await waitFor(() => expect(tileFor(`p${3 * cols}`)).toHaveFocus())
+  })
+
+  it("Delete moves to the next picture, or the one before at the end, and closes when none is left", async () => {
+    const actions = menuActions()
+    render(<Harness items={rows(3)} actions={actions} startOpen />)
+    await userEvent.click(tiles()[1]!)
+    const dialog = await viewer()
+    fireEvent.keyDown(dialog, { key: "Delete" })
+    expect(actions.onDelete).toHaveBeenLastCalledWith("g1")
+    expect(shown("p2")).toBeInTheDocument()
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Delete image" })
+    )
+    expect(actions.onDelete).toHaveBeenLastCalledWith("g2")
+    expect(shown("p0")).toBeInTheDocument()
+    fireEvent.keyDown(dialog, { key: "Delete" })
+    expect(actions.onDelete).toHaveBeenLastCalledWith("g0")
+    await waitFor(() => expect(queryViewer()).toBeNull())
+    // The gallery stays, empty now.
+    expect(
+      within(gallery()).getByText(/Generate something/)
+    ).toBeInTheDocument()
+  })
+
+  it.each([
+    ["Vary", "onVary"],
+    ["Edit", "onEdit"],
+    ["Inpaint or outpaint", "onInpaint"],
+    ["Use as control image", "onUseAsControl"],
+    ["Reuse prompt", "onReusePrompt"],
+    ["Reuse all settings", "onReuseSettings"],
+    ["Image to Prompt", "onImageToPrompt"],
+  ] as const)(
+    "%s hands the picture to the studio and closes the viewer and the gallery",
+    async (name, handler) => {
+      const items = rows(3)
+      const actions = menuActions()
+      render(<Harness items={items} actions={actions} startOpen />)
+      await userEvent.click(tiles()[1]!)
+      const dialog = await viewer()
+      fireEvent.click(within(dialog).getByRole("button", { name }))
+      // Edit passes the Blueprint to switch to as well (none here).
+      expect(actions[handler].mock.calls[0]?.[0]).toBe(items[1])
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    }
+  )
+
+  it.each([
+    ["Copy to clipboard", "onCopy", "g1"],
+    ["Save as", "onSaveAs", "g1"],
+    ["Show in Explorer", "onReveal", "g1"],
+  ] as const)("%s keeps the viewer open", async (name, handler, arg) => {
+    const actions = menuActions()
+    render(<Harness items={rows(3)} actions={actions} startOpen />)
+    await userEvent.click(tiles()[1]!)
+    const dialog = await viewer()
+    fireEvent.click(within(dialog).getByRole("button", { name }))
+    expect(actions[handler]).toHaveBeenCalledWith(arg)
+    expect(queryViewer()).toBeInTheDocument()
+  })
+
+  it("shows what made the picture only when the page gives it", async () => {
+    const { unmount } = render(
+      <Harness
+        items={rows(3)}
+        viewerInfo={(item) => imageInfo(parseGalleryRecipe(item)!, [])}
+        startOpen
+      />
+    )
+    await userEvent.click(tiles()[0]!)
+    expect(
+      within(await viewer()).getByRole("button", { name: "Image info" })
+    ).toBeInTheDocument()
+    unmount()
+
+    render(<Harness items={rows(3)} startOpen />)
+    await userEvent.click(tiles()[0]!)
+    expect(
+      within(await viewer()).queryByRole("button", { name: "Image info" })
+    ).toBeNull()
   })
 })

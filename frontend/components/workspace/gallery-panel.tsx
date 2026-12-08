@@ -123,6 +123,13 @@ export type GalleryBrowserProps = Omit<GalleryViewProps, "total"> & {
   toolbarLayout?: "stacked" | "inline"
   /** Padding around the grid inside its scroll area. */
   contentClassName?: string
+  /**
+   * Open image `id` large (the full-screen gallery's viewer) on a plain click or Enter.
+   * The tile is selected first, as any click selects it.
+   */
+  onOpen?: (id: string) => void
+  /** Keep this image's tile scrolled into view (the one a viewer over the grid shows). */
+  revealId?: string | null
 }
 
 type GalleryTileProps = {
@@ -209,6 +216,15 @@ function focusCell(grid: HTMLElement | null, index: number) {
   grid?.querySelector<HTMLElement>(`[data-cell-index="${index}"]`)?.focus()
 }
 
+/** The main button of image `id`'s tile under `root`, while its row is rendered. */
+export function galleryTile(
+  root: ParentNode | null,
+  id: string
+): HTMLElement | null {
+  const tiles = root?.querySelectorAll<HTMLElement>("[data-gallery-id]") ?? []
+  return Array.from(tiles).find((tile) => tile.dataset.galleryId === id) ?? null
+}
+
 /**
  * A tile's name: its prompt (cut at a word), else a plain fallback. A chat picture says so
  * at the end, as its "From chat" tag does.
@@ -274,6 +290,7 @@ const GalleryTile = memo(function GalleryTile({
       <button
         type="button"
         data-cell-index={index}
+        data-gallery-id={item.id}
         tabIndex={tabbable ? 0 : -1}
         // Selecting again keeps it on stage; a second click used to empty the stage.
         onClick={(e) => onClick(item.id, clickKind(e))}
@@ -646,9 +663,9 @@ export function GalleryPanel({
  * filters, select, favourite, delete, and an optional Live follow tile. A tile shows only
  * Favourite, Delete and ⋯ on hover; ⋯ and right-click open one grouped menu with every
  * other action (Vary, Edit, Inpaint, reuse, copy, save as…). A double-click opens the
- * viewer. Tiles drag out to Explorer and other apps as files. Several images can be
- * picked (the Select button, Ctrl/Cmd or Shift click, Ctrl+A) for a bulk favourite,
- * export, drag-out or delete.
+ * viewer, or with `onOpen` a plain click (or Enter) does. Tiles drag out to Explorer
+ * and other apps as files. Several images can be picked (the Select button, Ctrl/Cmd
+ * or Shift click, Ctrl+A) for a bulk favourite, export, drag-out or delete.
  * Only the rows near the viewport mount, and older pages load as the end comes into view.
  * The grid is one Tab stop (roving focus): arrows move through it, Delete deletes.
  * Render it inside a flex column with a bounded height: the grid scrolls on its own.
@@ -677,6 +694,8 @@ export function GalleryBrowser({
   gap = GRID_GAP_PX,
   toolbarLayout = "stacked",
   contentClassName,
+  onOpen,
+  revealId = null,
   ...menuActions
 }: GalleryBrowserProps) {
   const { onDelete } = menuActions
@@ -691,6 +710,7 @@ export function GalleryBrowser({
     offsetTop,
     height,
     nearEnd,
+    scrollToCell,
   } = useVirtualGrid({
     count: cellCount,
     columns: tileSize === undefined ? RAIL_COLUMNS : undefined,
@@ -725,6 +745,12 @@ export function GalleryBrowser({
   }
   const pickAll = () => setPicks(new Set(items.map((item) => item.id)))
 
+  // Read from a ref, so a new opener each render doesn't re-render every tile.
+  const openRef = useRef(onOpen)
+  useEffect(() => {
+    openRef.current = onOpen
+  }, [onOpen])
+
   // One stable handler for every tile (memoised tiles skip re-rendering). It changes
   // only when picking starts or stops, or the list itself changes.
   const onTileClick = useCallback(
@@ -732,6 +758,7 @@ export function GalleryBrowser({
       if (how === "select" && !picking) {
         anchor.current = id
         onSelect(id)
+        openRef.current?.(id)
         return
       }
       if (!canPick) return
@@ -810,6 +837,10 @@ export function GalleryBrowser({
     return at < 0 ? -1 : at + live
   }
   const rendered = (index: number) => index >= start && index < end
+  const revealAt = revealId === null ? -1 : cellIndex(revealId)
+  useEffect(() => {
+    if (revealAt >= 0) scrollToCell(revealAt)
+  }, [revealAt, scrollToCell])
   const rovingAt = cellIndex(rovingId)
   const stageAt = cellIndex(liveOnStage ? LIVE_CELL : selectedId)
   const tabStop = rendered(rovingAt)
@@ -990,8 +1021,9 @@ export function GalleryBrowser({
               // Room for the focus ring of the first and last rows.
               <div className="py-1">
                 <p id={hintId} className="sr-only">
-                  Arrow keys move between images. Delete deletes one. Shift+F10
-                  or the Menu key opens its menu.
+                  Arrow keys move between images.
+                  {onOpen ? " Enter opens one large." : ""} Delete deletes one.
+                  Shift+F10 or the Menu key opens its menu.
                   {canPick
                     ? " Ctrl+A selects them all; Escape clears the selection."
                     : ""}

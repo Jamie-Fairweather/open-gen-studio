@@ -125,7 +125,7 @@ describe("StudioBootstrap", () => {
       sessionLoaded: true,
       setDetailLoad: vi.fn(),
       setDesktop: vi.fn(),
-      setStudioTab: vi.fn(),
+      followRoute: vi.fn(),
       setSelectedGalleryId: vi.fn(),
       setStartupHydrated: vi.fn(),
       refreshProviderTokenStatus: vi.fn(async () => {}),
@@ -150,6 +150,8 @@ describe("StudioBootstrap", () => {
       (() => typeof state) | undefined
     expect(getStore?.()).toBe(state)
     expect(runStartupLoadSafe).toHaveBeenCalled()
+    // The route sets the tab, and with it the titlebar's mode.
+    expect(state.followRoute).toHaveBeenCalledWith("image", "/image")
     expect(applyLoadedBlueprintDetail).toHaveBeenCalled()
     expect(state.setSelectedGalleryId).toHaveBeenCalledWith(null)
 

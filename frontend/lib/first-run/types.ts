@@ -25,8 +25,9 @@ export type PlanFirstRunInstallInput = {
   blueprintJobQueued: boolean
   blueprintStarted: boolean
   /**
-   * Chat mode is on: setup also installs the chat model picked on the Chat model step,
-   * and isn't done until it is installed too.
+   * Chat mode is on and the user starts in Chat (`chatModelRequired`): setup also
+   * installs the chat model picked on the Chat model step, and isn't done until it is
+   * installed too.
    */
   chatModelRequired: boolean
   /** The picked chat model, or null before a pick. */
@@ -60,7 +61,10 @@ export type ResumeFirstRunInput = {
   storageChosen: boolean
   specs: SystemSpecs | null
   catalog: readonly FirstRunCatalogRow[]
-  /** Chat mode is on, so setup asks for a chat model. Off when left out. */
+  /**
+   * Chat mode is on, so setup asks how to start, and for a chat model when starting in
+   * Chat. Off when left out.
+   */
   chatEnabled?: boolean
 }
 

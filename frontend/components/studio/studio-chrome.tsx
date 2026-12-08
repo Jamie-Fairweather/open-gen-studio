@@ -6,17 +6,15 @@ import { useRouter } from "next/navigation"
 import { useState, useSyncExternalStore, type ReactNode } from "react"
 import { BrandMark } from "@/components/brand/brand-mark"
 import { JobQueueRail } from "@/components/jobs/job-queue-rail"
+import { ModeToggle } from "@/components/studio/mode-toggle"
 import { RuntimeStartBanner } from "@/components/studio/runtime-start-banner"
 import { StudioDialogs } from "@/components/studio/studio-dialogs"
 import { useStudioStore } from "@/components/studio/store"
-import {
-  SETTINGS_TAB,
-  UTILITY_TABS,
-  navTabs,
-} from "@/components/studio/studio-tabs"
+import { SETTINGS_TAB, titlebarTabs } from "@/components/studio/studio-tabs"
 import { DiscardChangesDialog, Titlebar } from "@/components/shell"
 import { Button } from "@/components/ui/button"
 import { WithTooltip } from "@/components/ui/tooltip"
+import { CHAT_PATH, type AppMode } from "@/lib/app-mode"
 import { chatEnabled } from "@/lib/chat/flag"
 import { hasUnfinishedDownloads } from "@/lib/download-snapshot"
 import { cn } from "@/lib/utils"
@@ -25,12 +23,16 @@ const subscribeNoop = () => () => {}
 
 /**
  * Desktop shell: titlebar tabs, job-queue rail, and store-wired dialogs. Browser visitors
- * get a desktop-only notice. While a page has unsaved edits, the tabs ask before leaving.
- * The Chat tab leads the nav only while Chat is on (`chatEnabled`).
+ * get a desktop-only notice. While a page has unsaved edits, the tabs (and the mode
+ * toggle) ask before leaving. While Chat is on (`chatEnabled`), a Chat | Studio toggle
+ * sits after the app name: Studio shows the nav as it always was, Chat only the icons
+ * both modes share. With Chat off there is no toggle and the nav is Studio's.
  */
 export function StudioChrome({ children }: { children: ReactNode }) {
   const desktop = useStudioStore((s) => s.desktop)
   const studioTab = useStudioStore((s) => s.studioTab)
+  const appMode = useStudioStore((s) => s.appMode)
+  const lastStudioPath = useStudioStore((s) => s.lastStudioPath)
   // Off while prerendering (no localStorage there), so the static page hydrates cleanly.
   const chatOn = useSyncExternalStore(subscribeNoop, chatEnabled, () => false)
   // Only the yes/no the dot shows: the snapshot itself changes every progress tick.
@@ -42,6 +44,10 @@ export function StudioChrome({ children }: { children: ReactNode }) {
   const router = useRouter()
   const [pendingHref, setPendingHref] = useState<string | null>(null)
 
+  // Chat off: no toggle, and the nav is Studio's whatever the store says.
+  const mode: AppMode = chatOn ? appMode : "studio"
+  const { media, utility } = titlebarTabs(mode)
+
   /** Hold a tab switch until the user agrees to drop unsaved edits. */
   function guardNavigate(href: string) {
     return (e: { preventDefault: () => void }) => {
@@ -50,6 +56,17 @@ export function StudioChrome({ children }: { children: ReactNode }) {
       e.preventDefault()
       setPendingHref(href)
     }
+  }
+
+  /**
+   * The toggle's switch: Chat opens the Chat page (it keeps the thread that was open),
+   * Studio the last Studio page used. Unsaved edits ask first, like a tab.
+   */
+  function switchMode(next: AppMode) {
+    const href = next === "chat" ? CHAT_PATH : lastStudioPath
+    let held = false
+    guardNavigate(href)({ preventDefault: () => (held = true) })
+    if (!held) router.push(href)
   }
 
   if (!desktop) {
@@ -73,11 +90,12 @@ export function StudioChrome({ children }: { children: ReactNode }) {
           <div className="flex items-center gap-2 text-sm font-medium">
             <BrandMark className="size-4" />
             <span className="hidden sm:inline">Open Gen Studio</span>
+            {chatOn ? <ModeToggle mode={mode} onSwitch={switchMode} /> : null}
           </div>
         }
       >
         <nav className="flex min-w-0 [scrollbar-width:none] items-center gap-0.5 overflow-x-auto text-sm [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
-          {navTabs(chatOn).map((tab) => {
+          {media.map((tab) => {
             const active = studioTab === tab.id
             return (
               <Link
@@ -102,9 +120,11 @@ export function StudioChrome({ children }: { children: ReactNode }) {
               </Link>
             )
           })}
-          <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-border" />
+          {media.length > 0 ? (
+            <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-border" />
+          ) : null}
           <div className="flex shrink-0 items-center gap-0.5">
-            {UTILITY_TABS.map((tab) => {
+            {utility.map((tab) => {
               const active = studioTab === tab.id
               const showDot = tab.id === "downloads" && downloading
               const Icon = tab.icon

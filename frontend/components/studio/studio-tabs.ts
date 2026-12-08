@@ -5,6 +5,7 @@ import {
   WrenchIcon,
   type LucideIcon,
 } from "lucide-react"
+import { modeOfTab, type AppMode } from "@/lib/app-mode"
 import { chatEnabled } from "@/lib/chat/flag"
 import type { MediaCategory, StudioTab } from "@/lib/host"
 
@@ -18,8 +19,8 @@ export const MEDIA_TABS: { id: MediaCategory; label: string }[] = [
 ]
 
 /**
- * Chat mode's tab. It leads the titlebar nav, before Image, but only while Chat is on
- * (`chatEnabled`): see `navTabs` and `tabFromPath`.
+ * Chat mode's page. It has no tab in the nav: the titlebar's Chat | Studio toggle opens
+ * it, and only while Chat is on (`chatEnabled`, see `tabFromPath`).
  */
 export const CHAT_TAB: { id: StudioTab; label: string } = {
   id: "chat",
@@ -46,7 +47,8 @@ export const SETTINGS_TAB: {
 
 /**
  * Every tab the studio has, Chat included whatever its flag says: for looking up a tab's
- * label. What the nav shows and where a path lands go through `navTabs` and `tabFromPath`.
+ * label. What the nav shows and where a path lands go through `titlebarTabs` and
+ * `tabFromPath`.
  */
 export const STUDIO_TABS: { id: StudioTab; label: string }[] = [
   CHAT_TAB,
@@ -56,13 +58,19 @@ export const STUDIO_TABS: { id: StudioTab; label: string }[] = [
 ]
 
 /**
- * The text tabs that lead the titlebar nav: Chat first while `chat` is on, then the media
- * tabs. `chat` defaults to the flag; a component passes the value it rendered with.
+ * What the titlebar nav shows in `mode`. Studio has the media tabs and every icon (Tools,
+ * Creator, Downloads); Chat has only the icons both modes share (Downloads). Settings,
+ * the gear at the end, shows in both.
  */
-export function navTabs(
-  chat: boolean = chatEnabled()
-): { id: StudioTab; label: string }[] {
-  return chat ? [CHAT_TAB, ...MEDIA_TABS] : MEDIA_TABS
+export function titlebarTabs(mode: AppMode): {
+  media: typeof MEDIA_TABS
+  utility: typeof UTILITY_TABS
+} {
+  if (mode === "studio") return { media: MEDIA_TABS, utility: UTILITY_TABS }
+  return {
+    media: [],
+    utility: UTILITY_TABS.filter((tab) => modeOfTab(tab.id) === null),
+  }
 }
 
 /**

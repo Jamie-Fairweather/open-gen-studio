@@ -84,9 +84,17 @@ _Avoid_: Edit blueprint (that is the Creator screen), instruct, Kontext (as the 
 The user's generated outputs with their settings, in the studio's gallery pane and the full-screen gallery.
 _Avoid_: library (for outputs), Projects
 
-**Chat**:
-The studio mode where the user asks the **Agent** in words to make and change pictures, one **Thread** at a time. First in the titlebar nav; it works with the Image tab's Blueprints and the image Gallery. Every picture it makes is an ordinary Gallery item with a "From chat" tag. A studio tab, not a kind of output.
-_Avoid_: assistant mode, AI chat, copilot, Chat as a media category
+**Chat mode** (Chat):
+One of the app's two modes, picked with the **Chat | Studio** toggle in the titlebar: the user asks the **Agent** in words to make and change pictures, one **Thread** at a time. It works with the Image tab's Blueprints and the image Gallery. Every picture it makes is an ordinary Gallery item with a "From chat" tag. While Chat is the mode, the titlebar shows only the icons both modes share (Downloads, Settings). A mode, not a tab and not a kind of output.
+_Avoid_: assistant mode, AI chat, copilot, Chat as a media category, the Chat tab
+
+**Studio mode** (Studio):
+The app's other mode: everything that isn't Chat, with full control by hand — the Image tab (and later Video and Audio), Tools and Creator. Its titlebar nav is the one the app always had. Switching to Studio goes back to the last Studio page used.
+_Avoid_: advanced mode, pro mode
+
+**Start mode**:
+The mode the app opens in, saved as `start_mode`. Setup asks for it ("How do you want to start?") while Chat mode is switched on; starting in Chat makes setup ask for the chat model too, starting in Studio skips that. Settings → Start in changes it. Installs from before Chat have none, so they open in Studio.
+_Avoid_: default tab, home page
 
 **Thread**:
 One conversation in Chat: the user's messages, the Agent's replies and the pictures they made. Editing or retrying a message adds a branch beside the old one and loses nothing; the thread shows one branch at a time. Buttons and the thread rail call it a chat ("New chat", "Delete chat"). Deleting it keeps its Gallery pictures.

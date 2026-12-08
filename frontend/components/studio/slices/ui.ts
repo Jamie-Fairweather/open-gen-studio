@@ -12,6 +12,7 @@ import {
   SETTING_FIRST_RUN_COMPLETE,
   SETTING_FIRST_RUN_STATE,
 } from "@/lib/first-run"
+import { DEFAULT_STUDIO_PATH, modeOfTab, type AppMode } from "@/lib/app-mode"
 import type { StudioStore } from "../studio-store-types"
 import { pushStudioPath } from "../studio-router"
 import {
@@ -40,6 +41,13 @@ let freshChipTimer: ReturnType<typeof setTimeout> | null = null
 export type UiSlice = {
   desktop: boolean
   studioTab: StudioTab
+  /**
+   * The mode the titlebar toggle shows, following the route (`followRoute`). Downloads
+   * and Settings belong to both modes, so on them it stays what it was.
+   */
+  appMode: AppMode
+  /** The last Studio page open (`/image`, `/tools/…`): where switching to Studio goes. */
+  lastStudioPath: string
   pickerOpen: boolean
   editBlueprintId: string | null
   /**
@@ -102,6 +110,12 @@ export type UiSlice = {
   acknowledgeQueuedJob: (jobId: string) => void
   setDesktop: Dispatch<SetStateAction<boolean>>
   setStudioTab: Dispatch<SetStateAction<StudioTab>>
+  /**
+   * The route changed to `path` (tab `tab`): set the tab, and the mode and last Studio
+   * page from it. Every page change goes through here, hand-offs included, so the toggle
+   * always matches the page.
+   */
+  followRoute: (tab: StudioTab, path: string) => void
   setPickerOpen: Dispatch<SetStateAction<boolean>>
   setEditBlueprintId: Dispatch<SetStateAction<string | null>>
   setUnsavedEdits: Dispatch<SetStateAction<boolean>>
@@ -142,6 +156,8 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
   // bootstrap flips this after hydrate when running outside Tauri.
   desktop: true,
   studioTab: "image",
+  appMode: "studio",
+  lastStudioPath: DEFAULT_STUDIO_PATH,
   pickerOpen: false,
   editBlueprintId: null,
   unsavedEdits: false,
@@ -183,6 +199,16 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
   setDesktop: (next) => set((s) => ({ desktop: applySet(s.desktop, next) })),
   setStudioTab: (next) =>
     set((s) => ({ studioTab: applySet(s.studioTab, next) })),
+  followRoute: (tab, path) => {
+    const mode = modeOfTab(tab)
+    if (mode === "studio") {
+      set({ studioTab: tab, appMode: mode, lastStudioPath: path })
+    } else if (mode === "chat") {
+      set({ studioTab: tab, appMode: mode })
+    } else {
+      set({ studioTab: tab })
+    }
+  },
   setPickerOpen: (next) =>
     set((s) => ({ pickerOpen: applySet(s.pickerOpen, next) })),
   setEditBlueprintId: (next) =>

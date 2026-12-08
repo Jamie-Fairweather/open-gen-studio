@@ -1,6 +1,8 @@
+import type { AppMode } from "@/lib/app-mode"
 import type { GpuInfo, PromptToolsModelId, SystemSpecs } from "@/lib/host"
 import {
   belowHardwareFloor,
+  chatModelRequired,
   stepAfterStorage as resumeStepAfterStorage,
   type FirstRunState,
   type FirstRunStep,
@@ -13,8 +15,9 @@ export type FirstRunWizardContext = {
   /** A data folder was saved before, so Specs can skip straight past Storage. */
   storageChosen: boolean
   /**
-   * Chat mode is on (`chatEnabled()`), so the Chat model step sits between Blueprint and
-   * Install. Off when left out: the step is skipped.
+   * Chat mode is on (`chatEnabled()`), so setup asks how to start (Chat or Studio) after
+   * Specs, and starting in Chat puts the Chat model step between Blueprint and Install.
+   * Off when left out: both steps are skipped.
    */
   chatEnabled?: boolean
 }
@@ -22,12 +25,13 @@ export type FirstRunWizardContext = {
 /**
  * Something the user did on the current step. `continue` means the step's main action
  * already finished (folder saved, GPU saved, …). `back` on Install is "Change Blueprint"
- * (or "Change chat model" with Chat on): the caller cancels the setup downloads first.
- * There is no skip: the Chat model step only goes on with a pick.
+ * (or "Change chat model" when starting in Chat): the caller cancels the setup downloads
+ * first. There is no skip: the start-mode and Chat model steps only go on with a pick.
  */
 export type FirstRunWizardEvent =
   | { type: "continue" }
   | { type: "back" }
+  | { type: "select-start-mode"; startMode: AppMode }
   | { type: "select-blueprint"; blueprintId: string | null }
   | { type: "select-chat-model"; chatModelId: PromptToolsModelId | null }
 
@@ -44,20 +48,34 @@ function stepAfterStorage(ctx: FirstRunWizardContext): FirstRunStep {
   return resumeStepAfterStorage(ctx.gpu, null)
 }
 
+/** After the start mode (or Specs, with Chat off): Storage unless a folder is saved. */
+function stepAfterMode(ctx: FirstRunWizardContext): FirstRunStep {
+  return ctx.storageChosen ? stepAfterStorage(ctx) : "storage"
+}
+
+/** The Specs step is where Back ends up, on a PC below the hardware floor. */
+function specsIsBehind(ctx: FirstRunWizardContext): boolean {
+  return ctx.specs != null && belowHardwareFloor(ctx.specs, ctx.gpu)
+}
+
 function continueStep(
   state: FirstRunState,
   ctx: FirstRunWizardContext
 ): FirstRunStep | null {
   switch (state.step) {
     case "specs":
-      return ctx.storageChosen ? stepAfterStorage(ctx) : "storage"
+      return ctx.chatEnabled ? "mode" : stepAfterMode(ctx)
+    case "mode":
+      return state.startMode ? stepAfterMode(ctx) : null
     case "storage":
       return stepAfterStorage(ctx)
     case "gpu":
       return "blueprint"
     case "blueprint":
       if (!state.blueprintId) return null
-      return ctx.chatEnabled ? "chat-model" : "install"
+      return chatModelRequired(ctx.chatEnabled, state.startMode)
+        ? "chat-model"
+        : "install"
     case "chat-model":
       return state.chatModelId ? "install" : null
     case "install":
@@ -66,20 +84,22 @@ function continueStep(
 }
 
 /**
- * Where Back goes from `step`, or null when the step has no Back. Storage only goes back
- * to Specs on a PC below the hardware floor (otherwise Specs was never shown). Install goes
- * back to the Chat model step with Chat on, else to Blueprint, so the user can change a
- * pick while ComfyUI keeps installing.
+ * Where Back goes from `state`'s step, or null when the step has no Back. The start-mode
+ * step (and Storage, with Chat off) only goes back to Specs on a PC below the hardware
+ * floor (otherwise Specs was never shown). With Chat on, Storage goes back to the start
+ * mode. Install goes back to the Chat model step when starting in Chat, else to
+ * Blueprint, so the user can change a pick while ComfyUI keeps installing.
  */
 export function firstRunBackStep(
-  step: FirstRunStep,
+  state: Pick<FirstRunState, "step" | "startMode">,
   ctx: FirstRunWizardContext
 ): FirstRunStep | null {
-  switch (step) {
+  switch (state.step) {
+    case "mode":
+      return specsIsBehind(ctx) ? "specs" : null
     case "storage":
-      return ctx.specs != null && belowHardwareFloor(ctx.specs, ctx.gpu)
-        ? "specs"
-        : null
+      if (ctx.chatEnabled) return "mode"
+      return specsIsBehind(ctx) ? "specs" : null
     case "gpu":
       return "storage"
     case "blueprint":
@@ -87,7 +107,9 @@ export function firstRunBackStep(
     case "chat-model":
       return "blueprint"
     case "install":
-      return ctx.chatEnabled ? "chat-model" : "blueprint"
+      return chatModelRequired(ctx.chatEnabled, state.startMode)
+        ? "chat-model"
+        : "blueprint"
     case "specs":
       return null
   }
@@ -104,6 +126,10 @@ export function firstRunWizardTransition(
   ctx: FirstRunWizardContext
 ): FirstRunState {
   switch (event.type) {
+    case "select-start-mode":
+      return state.startMode === event.startMode
+        ? state
+        : { ...state, startMode: event.startMode }
     case "select-blueprint":
       return state.blueprintId === event.blueprintId
         ? state
@@ -113,7 +139,7 @@ export function firstRunWizardTransition(
         ? state
         : { ...state, chatModelId: event.chatModelId }
     case "back": {
-      const step = firstRunBackStep(state.step, ctx)
+      const step = firstRunBackStep(state, ctx)
       if (!step) return state
       return {
         ...state,

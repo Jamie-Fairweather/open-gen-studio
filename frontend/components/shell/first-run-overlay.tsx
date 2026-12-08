@@ -7,6 +7,7 @@ import { ChatModelStep } from "@/components/shell/first-run/chat-model-step"
 import { GpuStep } from "@/components/shell/first-run/gpu-step"
 import { InstallStep } from "@/components/shell/first-run/install-step"
 import { SpecsStep } from "@/components/shell/first-run/specs-step"
+import { StartModeStep } from "@/components/shell/first-run/start-mode-step"
 import { FirstRunStageProvider } from "@/components/shell/first-run/step-frame"
 import { StorageStep } from "@/components/shell/first-run/storage-step"
 import { useFirstRunInstall } from "@/components/shell/first-run/use-first-run-install"
@@ -20,9 +21,11 @@ import { InstallGateDialogs } from "@/components/studio/install-gate-dialogs"
 import { useStudioStore } from "@/components/studio/store"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import { useModalLayer } from "@/hooks/use-modal-layer"
+import { SETTING_START_MODE, type AppMode } from "@/lib/app-mode"
 import { chatEnabled } from "@/lib/chat/flag"
 import {
   bytesToGb,
+  chatModelRequired,
   firstRunBackStep,
   firstRunWizardTransition,
   gpuUnsupportedReason,
@@ -59,6 +62,7 @@ const INITIAL_WIZARD: FirstRunState = {
   blueprintId: null,
   specsBypassed: false,
   chatModelId: null,
+  startMode: null,
 }
 
 function errorText(e: unknown): string {
@@ -67,7 +71,7 @@ function errorText(e: unknown): string {
 
 /**
  * First-run wizard: a modal cover over the studio until ComfyUI and the first Blueprint
- * (and, with Chat mode on, the chat model) are installed, then it saves
+ * (and, when starting in Chat, the chat model) are installed, then it saves
  * `first_run_complete` and never shows again. It loads and saves progress, runs
  * `firstRunWizardTransition` for every step move, and renders one step component at a
  * time (`./first-run/*`).
@@ -90,7 +94,8 @@ export function FirstRunOverlay() {
   const setPromptToolsModels = useStudioStore((s) => s.setPromptToolsModels)
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)")
   const coverRef = useRef<HTMLDivElement>(null)
-  // Chat mode on: setup asks for the chat model and installs it with the Blueprint.
+  // Chat mode on: setup asks how to start; starting in Chat, it also asks for the chat
+  // model and installs it with the Blueprint.
   const chatOn = chatEnabled()
 
   const [wizard, setWizard] = useState<FirstRunState>(INITIAL_WIZARD)
@@ -127,11 +132,13 @@ export function FirstRunOverlay() {
   const showing = phase !== "hidden" && cover.readyToShow
   useModalLayer(coverRef, showing)
 
+  const needsChatModel = chatModelRequired(chatOn, wizard.startMode)
   const install = useFirstRunInstall({
     step: wizard.step,
     blueprintId: wizard.blueprintId,
-    chatModelRequired: chatOn,
+    chatModelRequired: needsChatModel,
     chatModelId: wizard.chatModelId,
+    landInChat: chatOn && wizard.startMode === "chat",
     hidden: phase === "hidden",
   })
   const stage = useStageHandoff({ step: wizard.step, reducedMotion })
@@ -262,6 +269,20 @@ export function FirstRunOverlay() {
     await send({ type: "continue" })
   }
 
+  /**
+   * Start-mode step's Continue: record the mode shown as picked, save it as the mode the
+   * app opens in, and move on.
+   */
+  async function continueFromStartMode(mode: AppMode) {
+    await send(
+      { type: "select-start-mode", startMode: mode },
+      { type: "continue" }
+    )
+    await setSetting(SETTING_START_MODE, mode).catch((e: unknown) =>
+      notifyHostError(e, "Couldn't save how you want to start")
+    )
+  }
+
   /** Load the chat model list again, after it failed (the Chat model step's Retry). */
   async function retryChatModels() {
     try {
@@ -273,7 +294,11 @@ export function FirstRunOverlay() {
   }
 
   const goBack = () => void send({ type: "back" })
-  const hasBack = firstRunBackStep(stage.stageStep, wizardContext) != null
+  const hasBack =
+    firstRunBackStep(
+      { step: stage.stageStep, startMode: wizard.startMode },
+      wizardContext
+    ) != null
 
   async function retryCatalog() {
     if (!(await reloadBlueprints())) return
@@ -304,6 +329,17 @@ export function FirstRunOverlay() {
             systemSpecs={systemSpecs}
             gpuProblem={gpuUnsupportedReason(gpu)}
             onContinue={() => void send({ type: "continue" })}
+          />
+        )
+      case "mode":
+        return (
+          <StartModeStep
+            selected={wizard.startMode}
+            onSelect={(mode) =>
+              void send({ type: "select-start-mode", startMode: mode })
+            }
+            onContinue={(mode) => void continueFromStartMode(mode)}
+            onBack={hasBack ? goBack : undefined}
           />
         )
       case "storage":
@@ -379,8 +415,10 @@ export function FirstRunOverlay() {
           <InstallStep
             title={install.status.title}
             blueprintId={wizard.blueprintId}
-            chatModelId={chatOn ? wizard.chatModelId : null}
-            backLabel={chatOn ? "Change chat model" : "Change Blueprint"}
+            chatModelId={needsChatModel ? wizard.chatModelId : null}
+            backLabel={
+              needsChatModel ? "Change chat model" : "Change Blueprint"
+            }
             comfyReady={install.status.runtimeReady}
             error={install.error}
             onRetry={install.retry}

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { HostFns } from "@/test/mocks/host"
 import { blueprintSession } from "@/lib/blueprint-session/state"
 
@@ -65,6 +65,10 @@ vi.mock("@/lib/notify", async () => {
   const { createNotifyMock } = await import("@/test/mocks/notify")
   return createNotifyMock()
 })
+
+// Chat mode's flag: off unless a test turns it on.
+const chatFlag = vi.hoisted(() => ({ on: false }))
+vi.mock("@/lib/chat/flag", () => ({ chatEnabled: () => chatFlag.on }))
 
 vi.mock("@/components/studio/store", async () => {
   const { createTestStudioStore } = await import("@/test/create-test-store")
@@ -1397,5 +1401,75 @@ describe("startup-hydrate: failures in the background tiers show", () => {
         })
       )
     )
+  })
+})
+
+describe("startup landing mode", () => {
+  const session = (toolsPath: string | null) =>
+    JSON.stringify({ v: 1, blueprintId: "bp1", prompt: "p", toolsPath })
+
+  beforeEach(() => {
+    chatFlag.on = false
+    host.listBlueprints.mockResolvedValue([
+      makeBlueprint({ id: "bp1", category: "image" }),
+    ])
+    host.listGallery.mockResolvedValue({ items: [], next: null, total: 0 })
+    host.listLoras.mockResolvedValue([])
+    host.listUpscalers.mockResolvedValue([])
+    host.listRuntimes.mockResolvedValue([])
+    host.comfyuiStatus.mockResolvedValue(comfyDown)
+    useStudioStore.setState({ lastStudioPath: "/image" })
+  })
+
+  afterEach(() => {
+    chatFlag.on = false
+  })
+
+  it("opens in Chat when that is the saved start mode", async () => {
+    chatFlag.on = true
+    host.listSettings.mockResolvedValue({
+      first_run_complete: "1",
+      start_mode: "chat",
+      [SETTING_STUDIO_SESSION]: session("/tools/prompt-enhancer"),
+    })
+    await runStartupLoad(router)
+    expect(router.replace).toHaveBeenCalledWith("/chat")
+    expect(router.replace).not.toHaveBeenCalledWith("/tools/prompt-enhancer")
+    // Switching to Studio still goes back to the Tools page the session had open.
+    expect(useStudioStore.getState().lastStudioPath).toBe(
+      "/tools/prompt-enhancer"
+    )
+  })
+
+  it("opens in Studio as before for a Studio start mode, or none (an install from before Chat)", async () => {
+    chatFlag.on = true
+    const saved: Record<string, string>[] = [{ start_mode: "studio" }, {}]
+    for (const startMode of saved) {
+      router.replace.mockClear()
+      host.listSettings.mockResolvedValue({
+        first_run_complete: "1",
+        ...startMode,
+        [SETTING_STUDIO_SESSION]: session("/tools/image-to-prompt"),
+      })
+      await runStartupLoad(router)
+      expect(router.replace).not.toHaveBeenCalledWith("/chat")
+      expect(router.replace).toHaveBeenCalledWith("/tools/image-to-prompt")
+    }
+  })
+
+  it("leaves landing to setup until it is done", async () => {
+    chatFlag.on = true
+    host.listSettings.mockResolvedValue({ start_mode: "chat" })
+    await runStartupLoad(router)
+    expect(router.replace).not.toHaveBeenCalledWith("/chat")
+  })
+
+  it("ignores a saved Chat start mode while Chat is off", async () => {
+    host.listSettings.mockResolvedValue({
+      first_run_complete: "1",
+      start_mode: "chat",
+    })
+    await runStartupLoad(router)
+    expect(router.replace).not.toHaveBeenCalledWith("/chat")
   })
 })

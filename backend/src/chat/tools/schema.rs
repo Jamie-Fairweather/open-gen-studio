@@ -12,6 +12,8 @@
 //! [`ASPECTS`] (#450), so the model never thinks it can't make 16:9; `edit_image` says it
 //! keeps the picture's shape. It also takes an optional `size` (#463), so it can make the
 //! resolution the user asks for ([`super::size`]); without one, the Blueprint's usual size.
+//! Its optional `native` and `upscale` flags (#468) carry the user's choice for a very large
+//! size: made at full size, or made at `size` and then upscaled.
 
 use super::aspect::ASPECTS;
 use crate::chat::agent::conversation::ToolSchema;
@@ -130,6 +132,18 @@ const GENERATE_IMAGE_PARAMS: &[Param] = &[
         "count",
         ParamKind::Count,
         "How many pictures to make: 1 unless the user asks for more.",
+    ),
+    Param::optional(
+        "native",
+        ParamKind::Bool,
+        "true only when the user chose to make a very large size, such as 4K, at full size \
+         without upscaling. False by default.",
+    ),
+    Param::optional(
+        "upscale",
+        ParamKind::Bool,
+        "true to make the picture at size, then upscale it, when the user chose that, such \
+         as 2K and upscale. False by default.",
     ),
 ];
 
@@ -359,8 +373,8 @@ mod tests {
             )
         };
         let (all, required) = keys(Tool::GenerateImage);
-        assert_eq!(all.len(), 4);
-        assert!(["prompt", "aspect", "size", "count"]
+        assert_eq!(all.len(), 6);
+        assert!(["prompt", "aspect", "size", "count", "native", "upscale"]
             .iter()
             .all(|k| all.contains(&k.to_string())));
         assert_eq!(required, ["prompt"]);
@@ -418,6 +432,10 @@ mod tests {
             schema(Tool::Upscale)["properties"]["refine"]["type"],
             "boolean"
         );
+        // How to make a very large size is the user's choice, passed as a flag.
+        for flag in ["native", "upscale"] {
+            assert_eq!(generate["properties"][flag]["type"], "boolean", "{flag}");
+        }
     }
 
     #[test]

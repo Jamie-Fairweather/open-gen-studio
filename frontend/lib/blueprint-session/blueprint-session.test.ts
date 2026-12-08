@@ -10,6 +10,7 @@ vi.mock("@/lib/host", async () => {
 })
 
 import { SETTING_SELECTED_BLUEPRINT } from "@/lib/setting-keys"
+import { OPEN_SIZE_CAPS } from "@/test/fixtures"
 import {
   defaultsFromBlueprintDetail,
   overlayControlValues,
@@ -272,6 +273,7 @@ describe("defaultsFromBlueprintDetail", () => {
         modelCount: 1,
         modelsReady: 1,
         arch: "flux",
+        sizeCaps: OPEN_SIZE_CAPS,
         defaults: { steps: 8, cfg: 1, extra: 9 },
         controls: [
           {

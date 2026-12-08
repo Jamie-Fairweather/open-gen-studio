@@ -4,7 +4,7 @@
 //! The model sends every value as text: a count arrives as `"2"`. [`check`] converts each
 //! one by its kind ([`super::schema::ParamKind`]):
 //! - `count`: a whole number from 1 to [`COUNT_MAX`];
-//! - `refine`: `true` or `false`;
+//! - `refine`, `native` and `upscale`: `true` or `false` (false when left out);
 //! - `aspect`: a ratio of [`ASPECTS`] (`16:9`, …) in any usual spelling, or a word for one
 //!   (`landscape`, `widescreen`, `phone wallpaper`; see [`Aspect::from_text`]);
 //! - `size`: pixels (`1920x1080`), a named size (`1080p`, `4K`), a long side (`2048`) or a
@@ -55,6 +55,11 @@ pub(crate) enum ToolArgs {
         size: Option<SizeRequest>,
         /// How many pictures, 1 to [`COUNT_MAX`]; 1 when the call gave none.
         count: u32,
+        /// The user chose to make a very large size at full size; false when the call gave
+        /// none.
+        native: bool,
+        /// Upscale the picture once it is made; false when the call gave none.
+        upscale: bool,
     },
     /// `edit_image`.
     Edit {
@@ -114,6 +119,8 @@ pub(crate) fn check(call: &ToolCall) -> Result<ToolArgs, String> {
                 aspect,
                 size,
                 count: args.optional("count", parse_count)?.unwrap_or(1),
+                native: args.flag("native")?,
+                upscale: args.flag("upscale")?,
             }
         }
         Tool::EditImage => {
@@ -138,7 +145,7 @@ pub(crate) fn check(call: &ToolCall) -> Result<ToolArgs, String> {
         },
         Tool::Upscale => ToolArgs::Upscale {
             image: args.text("image")?,
-            refine: args.optional("refine", parse_bool)?.unwrap_or(false),
+            refine: args.flag("refine")?,
         },
     })
 }
@@ -224,6 +231,14 @@ impl Reader<'_> {
     ) -> Result<Option<T>, String> {
         self.value(name).map(parse).transpose()
     }
+
+    /// Optional `true` / `false` argument `name`; false when it is missing or blank.
+    fn flag(&self, name: &str) -> Result<bool, String> {
+        self.value(name)
+            .map(|value| parse_flag(name, value))
+            .transpose()
+            .map(|flag| flag.unwrap_or(false))
+    }
 }
 
 /// `value` as a picture count: a whole number from 1 to [`COUNT_MAX`].
@@ -245,15 +260,15 @@ pub(crate) fn parse_count(value: &str) -> Result<u32, String> {
         })
 }
 
-/// `value` as `true` or `false`, in any case.
+/// `value` of argument `name` as `true` or `false`, in any case.
 ///
 /// # Errors
-/// A message for the model when it is neither.
-pub(crate) fn parse_bool(value: &str) -> Result<bool, String> {
+/// A message for the model, naming `name`, when it is neither.
+fn parse_flag(name: &str, value: &str) -> Result<bool, String> {
     match value.trim().to_ascii_lowercase().as_str() {
         "true" => Ok(true),
         "false" => Ok(false),
-        _ => Err(bad_value("refine", value, "true or false")),
+        _ => Err(bad_value(name, value, "true or false")),
     }
 }
 
@@ -372,7 +387,33 @@ mod tests {
                 aspect: None,
                 size: None,
                 count: 2,
+                native: false,
+                upscale: false,
             }
+        );
+    }
+
+    #[test]
+    fn native_and_upscale_are_true_or_false() {
+        let read = |args: &[(&str, &str)]| match check(&call("generate_image", args)) {
+            Ok(ToolArgs::Generate {
+                native, upscale, ..
+            }) => Ok((native, upscale)),
+            Ok(other) => panic!("{other:?}"),
+            Err(e) => Err(e),
+        };
+        assert_eq!(read(&[("prompt", "a fox")]), Ok((false, false)));
+        assert_eq!(
+            read(&[("prompt", "a fox"), ("size", "4K"), ("native", "true")]),
+            Ok((true, false))
+        );
+        assert_eq!(
+            read(&[("prompt", "a fox"), ("size", "2K"), ("upscale", " TRUE ")]),
+            Ok((false, true))
+        );
+        assert_eq!(
+            read(&[("prompt", "a fox"), ("native", "yes")]),
+            Err("native must be true or false, not \"yes\".".to_string())
         );
     }
 
@@ -400,11 +441,11 @@ mod tests {
 
     #[test]
     fn refine_converts_true_and_false_only() {
-        assert_eq!(parse_bool("true"), Ok(true));
-        assert_eq!(parse_bool(" False\n"), Ok(false));
+        assert_eq!(parse_flag("refine", "true"), Ok(true));
+        assert_eq!(parse_flag("refine", " False\n"), Ok(false));
         for bad in ["yes", "1", "on", "maybe"] {
             assert_eq!(
-                parse_bool(bad),
+                parse_flag("refine", bad),
                 Err(format!("refine must be true or false, not \"{bad}\"."))
             );
         }

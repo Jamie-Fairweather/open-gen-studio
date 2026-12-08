@@ -19,6 +19,7 @@
     "negative": false,
     "loras": true
   },
+  "size": { "maxMegapixels": 4.2, "maxSide": 2048, "step": 16 },
   "defaults": {
     "width": 1024,
     "height": 1024,

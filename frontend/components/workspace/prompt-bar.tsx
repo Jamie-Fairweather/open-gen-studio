@@ -41,11 +41,12 @@ import { Slider } from "@/components/ui/slider"
 import { WithTooltip } from "@/components/ui/tooltip"
 import {
   ASPECT_RATIOS,
-  SIDE_LENGTH_MAX,
   SIDE_LENGTH_MIN,
-  SIDE_LENGTH_PRESETS,
-  SIDE_LENGTH_STEP,
+  maxSideLength,
+  sideLengthPresets,
+  sideLengthStep,
   type AspectRatio,
+  type MaybeSizeCaps,
 } from "@/lib/image-size"
 import { GENERATE_BATCH_MAX, type GenerateLaneView } from "@/lib/generate-lane"
 import { gallerySrc, type PromptEntry } from "@/lib/host"
@@ -95,6 +96,12 @@ type PromptBarProps = {
   sideLength: number
   sizeLabel: string
   onApplySize: (aspectId: string, sideLength: number) => void
+  /**
+   * The picked Blueprint's size caps: the slider stops at its largest size,
+   * moves in its grid, and hides quick picks above it. Omitted: 256–4096 in
+   * 64 px steps.
+   */
+  sizeCaps?: MaybeSizeCaps
   /** Images one Generate queues, each with its own seed. */
   batchCount?: number
   /** Omitted: no batch picker, and Generate queues one image. */
@@ -185,6 +192,7 @@ export function PromptBar({
   sideLength,
   sizeLabel,
   onApplySize,
+  sizeCaps = null,
   batchCount = 1,
   onBatchCountChange,
   onGenerate,
@@ -525,7 +533,7 @@ export function PromptBar({
                       </span>
                     </div>
                     <div className="flex flex-wrap gap-1">
-                      {SIDE_LENGTH_PRESETS.map((preset) => {
+                      {sideLengthPresets(sizeCaps).map((preset) => {
                         const selected = sideLength === preset
                         return (
                           <button
@@ -548,9 +556,9 @@ export function PromptBar({
                     <Slider
                       aria-label="Size"
                       min={SIDE_LENGTH_MIN}
-                      max={SIDE_LENGTH_MAX}
-                      step={SIDE_LENGTH_STEP}
-                      value={[sideLength]}
+                      max={maxSideLength(sizeCaps)}
+                      step={sideLengthStep(sizeCaps)}
+                      value={[Math.min(sideLength, maxSideLength(sizeCaps))]}
                       onValueChange={(value) => {
                         const next = Array.isArray(value) ? value[0] : value
                         if (typeof next === "number") {
@@ -865,6 +873,7 @@ export function StudioPromptBar() {
       aspectId: s.aspectId,
       sideLength: s.sideLength,
       applySize: s.applySize,
+      sizeCaps: s.detail?.sizeCaps ?? null,
       batchCount: s.batchCount,
       setBatchCount: s.setBatchCount,
       handleGenerate: s.handleGenerate,
@@ -920,6 +929,7 @@ export function StudioPromptBar() {
       sideLength={prompt.sideLength}
       sizeLabel={sizeLabel}
       onApplySize={prompt.applySize}
+      sizeCaps={prompt.sizeCaps}
       batchCount={prompt.batchCount}
       onBatchCountChange={prompt.setBatchCount}
       onGenerate={() => prompt.handleGenerate()}

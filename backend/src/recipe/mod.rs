@@ -39,9 +39,10 @@ pub use controlnet::{
 };
 pub(crate) use controls::{check_values, SEED_MAX};
 pub use controls::{synthetic_controls, typescript_saved_default_ranges_const, SavedDefaultRange};
+pub(crate) use defaults::manifest_size_caps;
 #[cfg(test)]
-pub(crate) use defaults::arch_defaults;
-pub use defaults::{typescript_defaults_consts, ArchDefaults};
+pub(crate) use defaults::{arch_defaults, FALLBACK_SIZE_CAPS};
+pub use defaults::{typescript_defaults_consts, ArchDefaults, SizeCaps, SIZE_CAP_STEPS};
 pub(crate) use edit::edit_method;
 pub use edit::EditMethod;
 pub use img2img::{

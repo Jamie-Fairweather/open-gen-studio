@@ -5,12 +5,12 @@ import type { StudioStore } from "../studio-store-types"
 import { selectPreviewItem } from "./select-catalog"
 import { selectShowAdvancedRail, selectShowGalleryRail } from "./select-tabs"
 
-/** Pixel size from the current aspect + side-length pair. */
+/** Pixel size from the current aspect + side-length pair, within the loaded Blueprint's caps. */
 export function selectResolvedSize(s: StudioStore): {
   width: number
   height: number
 } {
-  return sizeFromAspectAndSide(s.aspectId, s.sideLength)
+  return sizeFromAspectAndSide(s.aspectId, s.sideLength, s.detail?.sizeCaps)
 }
 
 /**

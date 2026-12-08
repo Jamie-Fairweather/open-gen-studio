@@ -799,9 +799,9 @@ a new picture in that shape.",
 }
 
 /// The rules about picture sizes (#463), naming only tools the model has (`tools`):
-/// `generate_image` makes the Blueprint's usual size unless it is given a `size`, and a
-/// bigger existing picture comes from `upscale`, or a larger new one when no upscaler is
-/// installed.
+/// `generate_image` makes the Blueprint's usual size unless it is given a `size`, a very
+/// large one is the user's choice of native or upscaled (#468), and a bigger existing
+/// picture comes from `upscale`, or a larger new one when no upscaler is installed.
 fn size_rules(tools: &HashSet<&str>) -> Vec<String> {
     let has = |name: &str| tools.contains(name);
     let mut rules = Vec::new();
@@ -811,6 +811,13 @@ fn size_rules(tools: &HashSet<&str>) -> Vec<String> {
 asks for a resolution, pass it as size: pixels such as 1920x1080, a named size such as 1080p or \
 4K, a long side such as 2048, or largest for higher resolution, larger or max. When they ask for \
 none, leave size out. A size bigger than the Blueprint makes is made at its largest."
+                .to_string(),
+        );
+        rules.push(
+            "A very large size, such as 4K, is the user's choice: made natively it is slow. When \
+generate_image says so, ask the user its one short question and make nothing yet. When the user \
+already said how, skip the question: for native 4K or 4K without upscaling, pass native true; for \
+2K and upscale, pass size 2K and upscale true."
                 .to_string(),
         );
     }
@@ -1337,6 +1344,10 @@ upscaler is installed, the chat shows the user an Install button for one. Offer 
 picture again at a larger size with generate_image and size, and say that makes a new picture.",
             "- You can't install, download or remove anything, or change settings. When \
 something is missing, say what the user can install, and never offer to do it yourself.",
+            "- A very large size, such as 4K, is the user's choice: made natively it is slow. \
+When generate_image says so, ask the user its one short question and make nothing yet. When the \
+user already said how, skip the question: for native 4K or 4K without upscaling, pass native \
+true; for 2K and upscale, pass size 2K and upscale true.",
         ] {
             assert!(system.contains(rule), "missing rule: {rule}\n{system}");
         }
@@ -1350,7 +1361,7 @@ something is missing, say what the user can install, and never offer to do it yo
 upscaler is installed, the chat shows the user an Install button for one."
             ]
         );
-        assert_eq!(size_rules(&HashSet::from(["generate_image"])).len(), 1);
+        assert_eq!(size_rules(&HashSet::from(["generate_image"])).len(), 2);
         assert!(size_rules(&HashSet::new()).is_empty());
     }
 

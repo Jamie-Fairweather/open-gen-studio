@@ -291,6 +291,74 @@ fn every_shipped_blueprint_states_its_license() {
 }
 
 #[test]
+fn every_shipped_blueprint_sets_size_caps_its_default_fits() {
+    use super::{manifest_size_caps, SIZE_CAP_STEPS};
+    use crate::blueprints::ManifestSize;
+    for id in shipped_ids() {
+        let manifest = load(&id);
+        // All three keys, each one the app reads as written (none falls back to the arch).
+        let Some(ManifestSize {
+            max_megapixels: Some(mp),
+            max_side: Some(side),
+            step: Some(step),
+        }) = manifest.size
+        else {
+            panic!("{id}: \"size\" needs maxMegapixels, maxSide and step");
+        };
+        let caps = manifest_size_caps(&manifest);
+        assert_eq!(
+            (
+                caps.max_megapixels,
+                i64::from(caps.max_side),
+                i64::from(caps.step)
+            ),
+            (mp, side, step),
+            "{id}: a size key is out of range"
+        );
+        assert!(SIZE_CAP_STEPS.contains(&caps.step), "{id}");
+        assert_eq!(caps.max_side % caps.step, 0, "{id}: maxSide off its grid");
+        // The size it opens at is one it makes well.
+        let (width, height) = super::defaults::size_val(&manifest, &HashMap::new());
+        let (width, height) = (width as u32, height as u32);
+        assert!(
+            caps.fits(width, height),
+            "{id}: its default {width}x{height} is over its caps {caps:?}"
+        );
+        assert_eq!((width % caps.step, height % caps.step), (0, 0), "{id}");
+    }
+}
+
+#[test]
+fn the_makers_largest_size_fits_each_official_blueprint() {
+    // The guard against rounding a cap down too far: the largest size each maker lists
+    // must still fit.
+    for (id, width, height) in [
+        ("ideogram4", 2048, 2048),
+        ("krea2-turbo", 2048, 2048),
+        ("z-image-base", 2048, 2048),
+        ("qwen-image-2-1", 2400, 1792),
+        ("qwen-image", 1664, 928),
+        ("qwen-image-2512-fast", 1664, 928),
+        ("qwen-image", 1328, 1328),
+        ("animagine-xl-4", 1536, 640),
+        ("flux3-image-klein", 4096, 4096),
+        ("flux-dev", 1440, 1376),
+        ("krea2-raw", 1024, 1024),
+    ] {
+        let caps = super::manifest_size_caps(&load(id));
+        assert!(
+            caps.fits(width, height),
+            "{id}: {width}x{height} over {caps:?}"
+        );
+    }
+    // And the small models stop well short of 4096.
+    for id in ["animagine-xl-4", "sdxl-base", "pony-v6", "krea2-raw"] {
+        let caps = super::manifest_size_caps(&load(id));
+        assert!(!caps.fits(1536, 1536), "{id}: {caps:?}");
+    }
+}
+
+#[test]
 fn sdxl_base_is_realvisxl_with_its_built_in_vae_and_card_settings() {
     // T07: the id stays `sdxl-base` so saved settings and images keep working.
     let manifest = load("sdxl-base");

@@ -8,7 +8,8 @@ import type {
 import { blueprintSession } from "@/lib/blueprint-session/state"
 import type { DetailLoad } from "@/components/studio/slices/catalog"
 import type { StudioSessionV1 } from "@/components/studio/slices/session-persist"
-import { makeBlueprint, makeLoraPack } from "@/test/fixtures"
+import { RECIPE_ARCH_DEFAULTS } from "@/lib/generated/bindings"
+import { makeBlueprint, makeLoraPack, OPEN_SIZE_CAPS } from "@/test/fixtures"
 
 // The size setters write through, as the store's do: the size fallbacks read it back.
 const setAspectId = vi.fn((next: string) => {
@@ -118,6 +119,7 @@ function detail(partial: Partial<BlueprintDetail> = {}): BlueprintDetail {
     modelCount: 1,
     modelsReady: 1,
     arch: "flux",
+    sizeCaps: OPEN_SIZE_CAPS,
     controls: [
       {
         id: "width",
@@ -806,7 +808,96 @@ describe("switching Blueprint keeps the user's size", () => {
       expect.objectContaining({ width: 832, height: 1216, seed: 42 })
     )
     expect(setAspectId).toHaveBeenLastCalledWith("2:3")
+    // √(832 × 1216) on the Blueprint's 16 px grid.
+    expect(setSideLength).toHaveBeenLastCalledWith(1008)
+    expect(notifyInfo).not.toHaveBeenCalled()
+  })
+
+  /** Animagine XL 4.0: about a megapixel on SDXL's 64 px buckets. */
+  function animagine() {
+    return detail({
+      id: "animagine-xl-4",
+      name: "Animagine XL 4.0",
+      arch: "sdxl",
+      sizeCaps: RECIPE_ARCH_DEFAULTS.sdxl.sizeCaps,
+      controls: [
+        {
+          id: "width",
+          type: "number",
+          nodeId: "1",
+          input: "width",
+          min: 64,
+          max: 16384,
+        },
+        {
+          id: "height",
+          type: "number",
+          nodeId: "1",
+          input: "height",
+          min: 64,
+          max: 16384,
+        },
+      ],
+    })
+  }
+
+  it("switching from Ideogram 4 at 2048 to Animagine shrinks the size to its largest, and says so", () => {
+    state.sizeChosen = true
+    state.aspectId = "1:1"
+    state.sideLength = 2048
+    state.detail = detail({
+      id: "ideogram4",
+      arch: "ideogram4",
+      sizeCaps: RECIPE_ARCH_DEFAULTS.ideogram4.sizeCaps,
+    })
+    state.controlValues = { width: 2048, height: 2048 }
+
+    applyLoadedBlueprintDetail(animagine())
+
+    expect(setControlValues).toHaveBeenLastCalledWith(
+      expect.objectContaining({ width: 1024, height: 1024 })
+    )
     expect(setSideLength).toHaveBeenLastCalledWith(1024)
+    expect(notifyInfo).toHaveBeenCalledWith(
+      "Size changed",
+      "Animagine XL 4.0 works up to about 1024 × 1024 pixels, so the size was set to 1024.",
+      "size-limit"
+    )
+  })
+
+  it("Reuse all settings on a picture bigger than the Blueprint makes shrinks it, and says so", () => {
+    blueprintSession.pendingRecipe = {
+      batch: null,
+      sourceId: null,
+      backgroundRemoved: false,
+      chat: null,
+      keepUntouchedApplied: false,
+      blueprintId: "animagine-xl-4",
+      blueprintName: "Animagine XL 4.0",
+      category: "image",
+      runtime: "comfy",
+      prompt: "a fox",
+      values: { seed: 42, width: 1824, height: 1024 },
+    }
+    // The store's setters, as the real store runs them.
+    setAspectId.mockImplementationOnce((id: string) => {
+      state.aspectId = id
+    })
+    setSideLength.mockImplementationOnce((side: number) => {
+      state.sideLength = side
+    })
+    applyLoadedBlueprintDetail(animagine())
+    // Its own 16:9, at SDXL's largest: the 1344 x 768 bucket.
+    expect(setAspectId).toHaveBeenLastCalledWith("16:9")
+    expect(setSideLength).toHaveBeenLastCalledWith(1024)
+    expect(setControlValues).toHaveBeenLastCalledWith(
+      expect.objectContaining({ width: 1344, height: 768, seed: 42 })
+    )
+    expect(notifyInfo).toHaveBeenCalledWith(
+      "Size changed",
+      expect.stringContaining("Animagine XL 4.0 works up to"),
+      "size-limit"
+    )
   })
 
   it("restoring the saved session keeps its size, on its Blueprint or another", () => {

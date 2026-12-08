@@ -78,6 +78,7 @@ pub fn get_detail(app: &AppHandle, blueprint_id: &str) -> Result<BlueprintDetail
         defaults: manifest.defaults.clone(),
         thumbnail_path: crate::thumbnails::find_in_dir(&dir).map(path_for_asset_protocol),
         license: manifest.license.clone(),
+        size_caps: crate::recipe::manifest_size_caps(&manifest),
     })
 }
 
@@ -689,6 +690,65 @@ mod tests {
         let found = locate_in(Some(&user), None, "pack").unwrap();
         assert_eq!(found.source, CatalogOrigin::Mine);
         assert!(found.manifest.models[0].alternatives.is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_hand_added_size_is_kept_on_a_mine_blueprint_and_through_a_creator_save() {
+        use crate::blueprints::ManifestSize;
+        use crate::recipe::{manifest_size_caps, SizeCaps};
+        let root = temp_root("bp-mine-size");
+        let user = root.join("user");
+        let dir = user.join("pack");
+        fs::create_dir_all(&dir).unwrap();
+        let manifest = serde_json::json!({
+            "id": "pack", "name": "Pack", "category": "image",
+            "runtime": "comfyui", "arch": "sdxl",
+            "size": { "maxMegapixels": 2.0, "maxSide": 2048 },
+        });
+        fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+        let own = SizeCaps {
+            max_megapixels: 2.0,
+            max_side: 2048,
+            // Left out: the arch's.
+            step: 64,
+        };
+        // Not Official-only: a Blueprint the user adds keeps it.
+        let found = locate_in(Some(&user), None, "pack").unwrap();
+        assert_eq!(found.source, CatalogOrigin::Mine);
+        assert_eq!(
+            found.manifest.size,
+            Some(ManifestSize {
+                max_megapixels: Some(2.0),
+                max_side: Some(2048),
+                step: None,
+            })
+        );
+        assert_eq!(manifest_size_caps(&found.manifest), own);
+
+        // A Creator save sends only the keys it knows; the hand-added size stays.
+        let creator = serde_json::json!({
+            "id": "pack", "name": "Pack renamed", "category": "image",
+            "runtime": "comfyui", "flowType": "txt2img", "arch": "sdxl",
+            "sampler": "", "scheduler": "", "capabilities": {}, "defaults": {}, "models": [],
+        });
+        user_packs::write_manifest("Blueprint", &dir, &creator, false).unwrap();
+        let saved = read_manifest(&dir, "pack").unwrap();
+        assert_eq!(saved.name, "Pack renamed");
+        assert_eq!(manifest_size_caps(&saved), own);
+
+        // Without one, a Mine Blueprint gets its arch's caps.
+        fs::write(
+            dir.join("manifest.json"),
+            serde_json::json!({
+                "id": "pack", "name": "Pack", "category": "image",
+                "runtime": "comfyui", "arch": "krea2",
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let bare = locate_in(Some(&user), None, "pack").unwrap().manifest;
+        assert_eq!(manifest_size_caps(&bare).max_side, 1024);
         let _ = fs::remove_dir_all(&root);
     }
 

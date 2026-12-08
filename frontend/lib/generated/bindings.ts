@@ -729,6 +729,11 @@ export type ArchDefaults = {
   usduSteps: number
   /**  Ultimate SD Upscale denoise. Turbo / distilled models redraw hard above ~0.2. */
   usduDenoise: number | null
+  /**
+   *  The largest new picture the arch's models make well: the caps a Blueprint without
+   *  its own `size` gets ([`manifest_size_caps`]).
+   */
+  sizeCaps: SizeCaps
 }
 
 /**
@@ -1027,6 +1032,11 @@ export type BlueprintDetail = {
   thumbnailPath?: string | null
   /**  The model's license. Official Blueprints only: a Mine Blueprint never has one. */
   license?: ModelLicense | null
+  /**
+   *  The largest new picture it makes well (#468): the manifest's `size`, filled from
+   *  its arch. Image mode's size slider stops there.
+   */
+  sizeCaps: SizeCaps
 }
 
 export type BlueprintModelInfo = {
@@ -3354,6 +3364,21 @@ export type SettingKey =
    */
   | "ui_chat_session_v1"
 
+/**
+ *  The largest new picture a Blueprint makes well (#468): Image mode's size slider and
+ *  Chat's `generate_image` stop at it. It is about the size of a new picture only: the
+ *  `width` / `height` controls keep ComfyUI's whole range, so Upscale, Inpaint, Vary and
+ *  Edit still work on a bigger picture.
+ */
+export type SizeCaps = {
+  /**  The largest width × height, in millions of pixels. */
+  maxMegapixels: number | null
+  /**  The longest width or height, at any shape. */
+  maxSide: number
+  /**  The grid each side snaps to: one of [`SIZE_CAP_STEPS`]. */
+  step: number
+}
+
 /**  Space one part of the library takes. */
 export type StorageCategory = {
   /**  Which part. */
@@ -3714,6 +3739,7 @@ export const RECIPE_ARCH_DEFAULTS = {
     scheduler: "simple",
     usduSteps: 8,
     usduDenoise: 0.15,
+    sizeCaps: { maxMegapixels: 2.36, maxSide: 2048, step: 16 },
   },
   krea2: {
     size: 1024,
@@ -3724,6 +3750,7 @@ export const RECIPE_ARCH_DEFAULTS = {
     scheduler: "simple",
     usduSteps: 8,
     usduDenoise: 0.15,
+    sizeCaps: { maxMegapixels: 1.05, maxSide: 1024, step: 16 },
   },
   flux: {
     size: 1024,
@@ -3734,6 +3761,7 @@ export const RECIPE_ARCH_DEFAULTS = {
     scheduler: "simple",
     usduSteps: 12,
     usduDenoise: 0.2,
+    sizeCaps: { maxMegapixels: 2.0, maxSide: 1440, step: 16 },
   },
   flux2: {
     size: 1024,
@@ -3744,6 +3772,7 @@ export const RECIPE_ARCH_DEFAULTS = {
     scheduler: "simple",
     usduSteps: 12,
     usduDenoise: 0.2,
+    sizeCaps: { maxMegapixels: 2.0, maxSide: 2048, step: 16 },
   },
   flux3: {
     size: 1024,
@@ -3754,6 +3783,7 @@ export const RECIPE_ARCH_DEFAULTS = {
     scheduler: "simple",
     usduSteps: 12,
     usduDenoise: 0.2,
+    sizeCaps: { maxMegapixels: 16.83, maxSide: 4096, step: 16 },
   },
   ideogram4: {
     size: 1024,
@@ -3764,6 +3794,7 @@ export const RECIPE_ARCH_DEFAULTS = {
     scheduler: "simple",
     usduSteps: 12,
     usduDenoise: 0.2,
+    sizeCaps: { maxMegapixels: 4.2, maxSide: 2048, step: 16 },
   },
   sdxl: {
     size: 1024,
@@ -3774,6 +3805,7 @@ export const RECIPE_ARCH_DEFAULTS = {
     scheduler: "normal",
     usduSteps: 12,
     usduDenoise: 0.25,
+    sizeCaps: { maxMegapixels: 1.05, maxSide: 1536, step: 64 },
   },
   sd15: {
     size: 512,
@@ -3784,6 +3816,7 @@ export const RECIPE_ARCH_DEFAULTS = {
     scheduler: "normal",
     usduSteps: 12,
     usduDenoise: 0.25,
+    sizeCaps: { maxMegapixels: 16.78, maxSide: 4096, step: 16 },
   },
   pony: {
     size: 1024,
@@ -3794,6 +3827,7 @@ export const RECIPE_ARCH_DEFAULTS = {
     scheduler: "karras",
     usduSteps: 12,
     usduDenoise: 0.25,
+    sizeCaps: { maxMegapixels: 1.05, maxSide: 1536, step: 64 },
   },
   "qwen-image": {
     size: 1024,
@@ -3804,6 +3838,7 @@ export const RECIPE_ARCH_DEFAULTS = {
     scheduler: "simple",
     usduSteps: 12,
     usduDenoise: 0.25,
+    sizeCaps: { maxMegapixels: 1.8, maxSide: 1664, step: 16 },
   },
   illustrious: {
     size: 1024,
@@ -3814,6 +3849,7 @@ export const RECIPE_ARCH_DEFAULTS = {
     scheduler: "normal",
     usduSteps: 12,
     usduDenoise: 0.25,
+    sizeCaps: { maxMegapixels: 1.05, maxSide: 1536, step: 64 },
   },
   "sd3.5": {
     size: 1024,
@@ -3824,6 +3860,7 @@ export const RECIPE_ARCH_DEFAULTS = {
     scheduler: "sgm_uniform",
     usduSteps: 12,
     usduDenoise: 0.25,
+    sizeCaps: { maxMegapixels: 16.78, maxSide: 4096, step: 16 },
   },
   chroma: {
     size: 1024,
@@ -3834,6 +3871,7 @@ export const RECIPE_ARCH_DEFAULTS = {
     scheduler: "beta",
     usduSteps: 12,
     usduDenoise: 0.25,
+    sizeCaps: { maxMegapixels: 1.5, maxSide: 1536, step: 16 },
   },
   "moss-image": {
     size: 1024,
@@ -3844,6 +3882,7 @@ export const RECIPE_ARCH_DEFAULTS = {
     scheduler: "simple",
     usduSteps: 12,
     usduDenoise: 0.25,
+    sizeCaps: { maxMegapixels: 2.0, maxSide: 2048, step: 16 },
   },
   "ernie-image": {
     size: 1024,
@@ -3854,6 +3893,7 @@ export const RECIPE_ARCH_DEFAULTS = {
     scheduler: "simple",
     usduSteps: 8,
     usduDenoise: 0.15,
+    sizeCaps: { maxMegapixels: 1.1, maxSide: 1376, step: 16 },
   },
   "qwen-image-2.1": {
     size: 1024,
@@ -3864,6 +3904,7 @@ export const RECIPE_ARCH_DEFAULTS = {
     scheduler: "simple",
     usduSteps: 12,
     usduDenoise: 0.25,
+    sizeCaps: { maxMegapixels: 4.31, maxSide: 2752, step: 32 },
   },
 } as const satisfies Record<RecipeArch, ArchDefaults>
 
@@ -3877,6 +3918,7 @@ export const FALLBACK_ARCH_DEFAULTS = {
   scheduler: "normal",
   usduSteps: 12,
   usduDenoise: 0.25,
+  sizeCaps: { maxMegapixels: 16.78, maxSide: 4096, step: 16 },
 } as const satisfies ArchDefaults
 
 /** Upscale model Refine picks first - generated from `upscale::DEFAULT_UPSCALE_ID`. */

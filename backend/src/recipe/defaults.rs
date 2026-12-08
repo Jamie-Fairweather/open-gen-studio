@@ -1,12 +1,19 @@
 //! Stock generate settings for each recipe arch: the one table the compilers, the
 //! synthetic Studio controls, the upscale tail and (through generated bindings) the
 //! frontend all read. Values follow the official ComfyUI workflow templates.
+//!
+//! Each arch also has [`SizeCaps`]: the largest new picture its models still make well
+//! (#468). A Blueprint's manifest may set its own (`size`, read by [`manifest_size_caps`]);
+//! every Official one does. Image mode's size slider and Chat's `generate_image` stop there,
+//! and anything bigger is Upscale's job. Where an arch has two Official Blueprints with
+//! different caps, the arch's are the safer (smaller) ones: too small only costs pixels,
+//! while too big gives broken pictures.
 
-use crate::blueprints::ManifestFile;
+use crate::blueprints::{ManifestFile, ManifestSize};
 use crate::recipe::profile::manifest_variant;
 use crate::recipe::values::{value_f64, value_i64};
 use crate::recipe::RecipeArch;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use specta::Type;
 use std::collections::HashMap;
@@ -34,6 +41,64 @@ pub struct ArchDefaults {
     pub usdu_steps: u32,
     /// Ultimate SD Upscale denoise. Turbo / distilled models redraw hard above ~0.2.
     pub usdu_denoise: f64,
+    /// The largest new picture the arch's models make well: the caps a Blueprint without
+    /// its own `size` gets ([`manifest_size_caps`]).
+    pub size_caps: SizeCaps,
+}
+
+/// The largest new picture a Blueprint makes well (#468): Image mode's size slider and
+/// Chat's `generate_image` stop at it. It is about the size of a new picture only: the
+/// `width` / `height` controls keep ComfyUI's whole range, so Upscale, Inpaint, Vary and
+/// Edit still work on a bigger picture.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SizeCaps {
+    /// The largest width × height, in millions of pixels.
+    pub max_megapixels: f64,
+    /// The longest width or height, at any shape.
+    pub max_side: u32,
+    /// The grid each side snaps to: one of [`SIZE_CAP_STEPS`].
+    pub step: u32,
+}
+
+impl SizeCaps {
+    /// The largest width × height, in pixels.
+    pub fn max_pixels(&self) -> u64 {
+        (self.max_megapixels * 1e6).round() as u64
+    }
+
+    /// True when a `width` × `height` picture is within the caps: no side over
+    /// [`Self::max_side`] and no more than [`Self::max_pixels`] pixels.
+    pub fn fits(&self, width: u32, height: u32) -> bool {
+        width.max(height) <= self.max_side
+            && u64::from(width) * u64::from(height) <= self.max_pixels()
+    }
+}
+
+/// The grids a Blueprint's `size.step` may name: 8 px (the SD family's latent), 16 (2 × 2
+/// patches: Flux, Qwen Image and most others), 32 (Qwen Image 2.1) or 64 (SDXL's training
+/// buckets).
+pub const SIZE_CAP_STEPS: [u32; 4] = [8, 16, 32, 64];
+
+/// The caps of an arch nobody has looked up yet (SD 1.5, SD 3.5, an unknown arch): Image
+/// mode's old slider range, 4096 × 4096 on a 16 px grid.
+pub const FALLBACK_SIZE_CAPS: SizeCaps = caps16(16.78, 4096);
+
+/// SDXL-based models (SDXL, Pony, Illustrious): trained at about 1024 × 1024 in 64 px
+/// buckets, with 1536 the edge of their recommended sizes.
+const SDXL_SIZE_CAPS: SizeCaps = SizeCaps {
+    max_megapixels: 1.05,
+    max_side: 1536,
+    step: 64,
+};
+
+/// Caps of `max_megapixels` and `max_side`, on the 16 px grid.
+const fn caps16(max_megapixels: f64, max_side: u32) -> SizeCaps {
+    SizeCaps {
+        max_megapixels,
+        max_side,
+        step: 16,
+    }
 }
 
 /// Settings for an arch the table does not know (unknown or missing `arch`).
@@ -46,14 +111,18 @@ pub const FALLBACK_ARCH_DEFAULTS: ArchDefaults = ArchDefaults {
     scheduler: "normal",
     usdu_steps: 12,
     usdu_denoise: 0.25,
+    size_caps: FALLBACK_SIZE_CAPS,
 };
 
 /// Stock settings for `arch`, from its official ComfyUI workflow template
 /// (`Comfy-Org/workflow_templates`: `image_chroma_text_to_image`, `sd3.5_simple_example`, …).
+/// Its size caps come from the makers' own pages (#468); SD 1.5 and SD 3.5 have no Official
+/// Blueprint and keep [`FALLBACK_SIZE_CAPS`] until they are looked up.
 pub const fn arch_defaults(arch: RecipeArch) -> ArchDefaults {
     let base = FALLBACK_ARCH_DEFAULTS;
     match arch {
-        // Turbo template; Z-Image Base overrides steps / CFG in its manifest.
+        // Turbo template; Z-Image Base overrides steps / CFG in its manifest. Caps: Turbo's
+        // (the maker's API recommends up to 1536²), the safer of the two.
         RecipeArch::ZImage => ArchDefaults {
             steps: 8,
             cfg: 1.0,
@@ -61,50 +130,64 @@ pub const fn arch_defaults(arch: RecipeArch) -> ArchDefaults {
             scheduler: "simple",
             usdu_steps: 8,
             usdu_denoise: 0.15,
+            size_caps: caps16(2.36, 2048),
             ..base
         },
-        // Turbo template; Krea 2 RAW overrides steps / CFG in its manifest.
+        // Turbo template; Krea 2 RAW overrides steps / CFG in its manifest. Caps: RAW's
+        // ("trained to generate upto 1k"), the safer of the two.
         RecipeArch::Krea2 => ArchDefaults {
             steps: 8,
             cfg: 1.0,
             scheduler: "simple",
             usdu_steps: 8,
             usdu_denoise: 0.15,
+            size_caps: caps16(1.05, 1024),
             ..base
         },
+        // Black Forest Labs: 0.1 to 2.0 megapixels, at most 1440 per side.
         RecipeArch::Flux => ArchDefaults {
             steps: 20,
             cfg: 1.0,
             guidance: Some(3.5),
             scheduler: "simple",
             usdu_denoise: 0.2,
+            size_caps: caps16(2.0, 1440),
             ..base
         },
+        // Black Forest Labs: "staying at or below 2MP for optimal quality".
         RecipeArch::Flux2 => ArchDefaults {
             steps: 20,
             cfg: 1.0,
             guidance: Some(4.0),
             scheduler: "simple",
             usdu_denoise: 0.2,
+            size_caps: caps16(2.0, 2048),
             ..base
         },
         // image_flux3_klein_distilled_t2i: KSampler 16 steps, CFG 1, euler / simple. FLUX 3
-        // Image Klein Base would override steps / CFG (50, 3.5) in its manifest.
+        // Image Klein Base would override steps / CFG (50, 3.5) in its manifest. Native 4K
+        // (the maker's API tops out at 16,822,272 px).
         RecipeArch::Flux3 => ArchDefaults {
             steps: 16,
             cfg: 1.0,
             scheduler: "simple",
             usdu_denoise: 0.2,
+            size_caps: caps16(16.83, 4096),
             ..base
         },
+        // Native 2K: "Supported range: 256-2048", multiples of 16.
         RecipeArch::Ideogram4 => ArchDefaults {
             steps: 20,
             cfg: 7.0,
             scheduler: "simple",
             usdu_denoise: 0.2,
+            size_caps: caps16(4.2, 2048),
             ..base
         },
-        RecipeArch::Sdxl => base,
+        RecipeArch::Sdxl => ArchDefaults {
+            size_caps: SDXL_SIZE_CAPS,
+            ..base
+        },
         RecipeArch::Sd15 => ArchDefaults {
             size: 512,
             steps: 20,
@@ -114,52 +197,100 @@ pub const fn arch_defaults(arch: RecipeArch) -> ArchDefaults {
             steps: 25,
             sampler: "euler_ancestral",
             scheduler: "karras",
+            size_caps: SDXL_SIZE_CAPS,
             ..base
         },
+        // Trained up to 1328²; the largest official bucket is 1664 × 928.
         RecipeArch::QwenImage => ArchDefaults {
             steps: 30,
             cfg: 2.5,
             scheduler: "simple",
+            size_caps: caps16(1.8, 1664),
             ..base
         },
-        RecipeArch::Illustrious => ArchDefaults { cfg: 5.0, ..base },
+        RecipeArch::Illustrious => ArchDefaults {
+            cfg: 5.0,
+            size_caps: SDXL_SIZE_CAPS,
+            ..base
+        },
         RecipeArch::Sd35 => ArchDefaults {
             steps: 20,
             cfg: 4.0,
             scheduler: "sgm_uniform",
             ..base
         },
+        // A 1024 fine-tune; the maker's workflow uses 1152².
         RecipeArch::Chroma => ArchDefaults {
             steps: 26,
             cfg: 3.5,
             scheduler: "beta",
+            size_caps: caps16(1.5, 1536),
             ..base
         },
-        // image_moss_image_t2i: KSampler 25 steps, CFG 2.5, er_sde / simple.
+        // image_moss_image_t2i: KSampler 25 steps, CFG 2.5, er_sde / simple. The maker
+        // recommends 1, 1.5 or 2 megapixels.
         RecipeArch::MossImage => ArchDefaults {
             steps: 25,
             cfg: 2.5,
             sampler: "er_sde",
             scheduler: "simple",
+            size_caps: caps16(2.0, 2048),
             ..base
         },
         // image_ernie_image_turbo: KSampler 8 steps, CFG 1, euler / simple. ERNIE-Image
-        // overrides steps / CFG (20, 4: image_ernie_image) in its manifest.
+        // overrides steps / CFG (20, 4: image_ernie_image) in its manifest. Trained up to
+        // 1024²; every recommended size is about 1.05 megapixels.
         RecipeArch::ErnieImage => ArchDefaults {
             steps: 8,
             cfg: 1.0,
             scheduler: "simple",
             usdu_steps: 8,
             usdu_denoise: 0.15,
+            size_caps: caps16(1.1, 1376),
             ..base
         },
-        // image_qwen_image_2_1_t2i: KSampler 25 steps, CFG 1, euler / simple.
+        // image_qwen_image_2_1_t2i: KSampler 25 steps, CFG 1, euler / simple. Native 2K on a
+        // 32 px grid; the largest bucket is 2400 × 1792.
         RecipeArch::QwenImage21 => ArchDefaults {
             steps: 25,
             cfg: 1.0,
             scheduler: "simple",
+            size_caps: SizeCaps {
+                max_megapixels: 4.31,
+                max_side: 2752,
+                step: 32,
+            },
             ..base
         },
+    }
+}
+
+/// The size caps of the Blueprint (#468): its manifest's `size`, each key it leaves out or
+/// gets wrong (zero, negative, a step not in [`SIZE_CAP_STEPS`]) filled from its arch's
+/// [`ArchDefaults::size_caps`], or [`FALLBACK_SIZE_CAPS`] for an arch this build doesn't
+/// know. A bad value never stops the Blueprint loading.
+pub(crate) fn manifest_size_caps(manifest: &ManifestFile) -> SizeCaps {
+    let stock = manifest_arch_defaults(manifest).size_caps;
+    let Some(ManifestSize {
+        max_megapixels,
+        max_side,
+        step,
+    }) = manifest.size
+    else {
+        return stock;
+    };
+    SizeCaps {
+        max_megapixels: max_megapixels
+            .filter(|mp| mp.is_finite() && *mp > 0.0)
+            .unwrap_or(stock.max_megapixels),
+        max_side: max_side
+            .and_then(|side| u32::try_from(side).ok())
+            .filter(|side| *side > 0)
+            .unwrap_or(stock.max_side),
+        step: step
+            .and_then(|step| u32::try_from(step).ok())
+            .filter(|step| SIZE_CAP_STEPS.contains(step))
+            .unwrap_or(stock.step),
     }
 }
 
@@ -403,6 +534,112 @@ mod tests {
         assert_eq!(steps_val(&manifest("flux", json!({})), &none), 20);
     }
 
+    /// A Blueprint of `arch` whose manifest's `size` is `size`.
+    fn sized(arch: &str, size: Value) -> ManifestFile {
+        serde_json::from_value(serde_json::json!({
+            "id": "t",
+            "name": "T",
+            "category": "image",
+            "runtime": "comfyui",
+            "arch": arch,
+            "size": size
+        }))
+        .expect("a bad size never stops the manifest loading")
+    }
+
+    #[test]
+    fn size_caps_come_from_the_manifest_then_the_arch() {
+        use serde_json::json;
+        let sdxl = arch_defaults(RecipeArch::Sdxl).size_caps;
+        assert_eq!(
+            sdxl,
+            SizeCaps {
+                max_megapixels: 1.05,
+                max_side: 1536,
+                step: 64
+            }
+        );
+        // No size: the arch's.
+        assert_eq!(manifest_size_caps(&manifest("sdxl", json!({}))), sdxl);
+        // Every key: the manifest's.
+        let own = sized(
+            "sdxl",
+            json!({ "maxMegapixels": 2.0, "maxSide": 2048, "step": 16 }),
+        );
+        assert_eq!(
+            manifest_size_caps(&own),
+            SizeCaps {
+                max_megapixels: 2.0,
+                max_side: 2048,
+                step: 16
+            }
+        );
+        // Some keys: the rest from the arch.
+        let some = sized("flux2", json!({ "maxSide": 1024 }));
+        assert_eq!(
+            manifest_size_caps(&some),
+            SizeCaps {
+                max_side: 1024,
+                ..arch_defaults(RecipeArch::Flux2).size_caps
+            }
+        );
+        // Bad values fall back key by key, and never stop the manifest loading.
+        for bad in [
+            json!({ "step": 10 }),
+            json!({ "step": 0 }),
+            json!({ "maxMegapixels": 0 }),
+            json!({ "maxMegapixels": -1.5 }),
+            json!({ "maxSide": -5 }),
+            json!({ "maxSide": "big", "step": "16" }),
+            json!("huge"),
+            json!(null),
+        ] {
+            assert_eq!(
+                manifest_size_caps(&sized("sdxl", bad.clone())),
+                sdxl,
+                "{bad}"
+            );
+        }
+        // An arch nobody has looked up keeps the old 4096 slider range.
+        let unknown = manifest_size_caps(&manifest("future-arch", json!({})));
+        assert_eq!(unknown, FALLBACK_SIZE_CAPS);
+        assert_eq!(
+            (unknown.max_side, unknown.step, unknown.max_megapixels),
+            (4096, 16, 16.78)
+        );
+        assert!(unknown.fits(4096, 4096));
+        for arch in [RecipeArch::Sd15, RecipeArch::Sd35] {
+            assert_eq!(arch_defaults(arch).size_caps, FALLBACK_SIZE_CAPS, "{arch}");
+        }
+    }
+
+    #[test]
+    fn every_archs_caps_hold_its_own_default_size() {
+        for arch in RecipeArch::ALL {
+            let d = arch_defaults(*arch);
+            let caps = d.size_caps;
+            assert!(SIZE_CAP_STEPS.contains(&caps.step), "{arch}");
+            assert!(
+                caps.fits(d.size, d.size),
+                "{arch}: {} over {caps:?}",
+                d.size
+            );
+            assert_eq!(
+                caps.max_side % caps.step,
+                0,
+                "{arch}: max side off its grid"
+            );
+        }
+        // Where two Official Blueprints share an arch, its caps are the safer one's.
+        assert_eq!(arch_defaults(RecipeArch::Krea2).size_caps.max_side, 1024);
+        assert_eq!(
+            arch_defaults(RecipeArch::ZImage).size_caps.max_megapixels,
+            2.36
+        );
+        assert_eq!(arch_defaults(RecipeArch::QwenImage21).size_caps.step, 32);
+        assert!(SDXL_SIZE_CAPS.fits(1344, 768) && !SDXL_SIZE_CAPS.fits(1360, 800));
+    }
+
     #[test]
     fn typescript_consts_cover_every_arch_with_float_cfg() {
         let ts = typescript_defaults_consts();
@@ -412,6 +649,10 @@ mod tests {
         assert!(ts.contains("\"cfg\":2.5"), "{ts}");
         assert!(ts.contains("\"cfg\":1.0"), "cfg stays a float: {ts}");
         assert!(ts.contains("\"guidance\":null"), "{ts}");
+        assert!(
+            ts.contains("\"sizeCaps\":{\"maxMegapixels\":1.05,\"maxSide\":1536,\"step\":64}"),
+            "{ts}"
+        );
         assert!(ts.contains("export const DEFAULT_UPSCALE_MODEL_ID = \"4x-nomos2-hq-dat2\""));
     }
 }

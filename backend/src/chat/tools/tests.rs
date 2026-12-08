@@ -7,6 +7,7 @@ use super::*;
 use crate::blueprints::{CommercialUse, ModelLicense};
 use crate::chat::agent::parse::parse_reply;
 use crate::chat::choice::test_blueprint;
+use crate::recipe::{arch_defaults, RecipeArch, FALLBACK_SIZE_CAPS};
 use crate::upscale::{UpscaleKind, UpscaleModelInfo, DEFAULT_UPSCALE_ID};
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -46,6 +47,7 @@ impl Default for FakeHost {
                 width: 1024,
                 height: 1024,
                 limits: SizeLimits::default(),
+                caps: FALLBACK_SIZE_CAPS,
             },
             vram_gb: Some(16.0),
             upscalers: vec![upscaler(DEFAULT_UPSCALE_ID, UpscaleKind::Sr, true)],
@@ -260,12 +262,20 @@ fn generate_image_makes_the_size_asked_for_and_keeps_what_it_chose() {
         (vec![("size", "1920x1080")], 1920, 1088),
         (vec![("size", "2048x1152")], 2048, 1152),
         (vec![("size", "1080p")], 1920, 1088),
-        (vec![("size", "4K")], 3840, 2160),
+        (vec![("size", "4K"), ("native", "true")], 3840, 2160),
         (vec![("size", "720p"), ("aspect", "1:1")], 720, 720),
         (vec![("size", "2048")], 2048, 2048),
         (vec![("size", "2048"), ("aspect", "9:16")], 1152, 2048),
-        (vec![("size", "higher resolution")], 4096, 4096),
-        (vec![("size", "max"), ("aspect", "16:9")], 5456, 3072),
+        (
+            vec![("size", "higher resolution"), ("native", "true")],
+            4096,
+            4096,
+        ),
+        (
+            vec![("size", "max"), ("aspect", "16:9"), ("native", "true")],
+            4096,
+            2304,
+        ),
         (vec![("aspect", "1920x1080")], 1920, 1088),
     ] {
         let spec = plan(&args);
@@ -288,17 +298,18 @@ fn generate_image_makes_the_size_asked_for_and_keeps_what_it_chose() {
             aspect: None,
             capped: false,
             overrode: Some(super::aspect::SQUARE),
+            upscaled: false,
         })
     );
     // Above the maximum: the largest size at that shape.
-    let spec = plan(&[("size", "8000x6000")]);
+    let spec = plan(&[("size", "8000x6000"), ("native", "true")]);
     assert!(spec.size.as_ref().unwrap().capped);
     assert_eq!(
         (
             spec.values.0["width"].clone(),
             spec.values.0["height"].clone()
         ),
-        (json!(4720), json!(3536))
+        (json!(4096), json!(3072))
     );
     // Without a size, nothing rides along.
     assert_eq!(plan(&[("aspect", "16:9")]).size, None);
@@ -315,6 +326,7 @@ fn generate_image_sizes_keep_the_blueprints_limits() {
                 max_height: Some(2048),
                 ..SizeLimits::default()
             },
+            caps: FALLBACK_SIZE_CAPS,
         },
         ..FakeHost::default()
     };
@@ -330,6 +342,234 @@ fn generate_image_sizes_keep_the_blueprints_limits() {
     assert_eq!(spec.values.0["width"], 2048);
     assert_eq!(spec.values.0["height"], 1152);
     assert!(spec.size.as_ref().unwrap().capped);
+}
+
+/// A host whose Blueprint makes 1024 × 1024 with `arch`'s caps and ComfyUI's control range.
+fn host_on(arch: RecipeArch) -> FakeHost {
+    FakeHost {
+        size: BlueprintSize {
+            width: 1024,
+            height: 1024,
+            limits: SizeLimits {
+                min_width: Some(64),
+                max_width: Some(16_384),
+                min_height: Some(64),
+                max_height: Some(16_384),
+            },
+            caps: arch_defaults(arch).size_caps,
+        },
+        ..FakeHost::default()
+    }
+}
+
+#[test]
+fn as_big_as_it_goes_on_a_small_model_is_its_own_largest_not_4096() {
+    let host = host_on(RecipeArch::Sdxl);
+    let thread = Thread::on(Some("z-image-turbo"));
+    let step = thread
+        .plan(
+            &host,
+            "generate_image",
+            &[("prompt", "a fox"), ("size", "as big as possible")],
+        )
+        .unwrap();
+    assert!(matches!(queue(step, &host), Queued::Jobs(ids) if ids.len() == 1));
+    let queued = host.queued.borrow();
+    let [JobSpec::Generate(spec)] = queued.as_slice() else {
+        panic!("{queued:?}");
+    };
+    assert_eq!(
+        (&spec.values.0["width"], &spec.values.0["height"]),
+        (&json!(1024), &json!(1024))
+    );
+    let choice = spec.size.as_deref().unwrap();
+    assert!(!choice.capped);
+    assert_eq!(
+        choice.note(Some((1024, 1024))).unwrap(),
+        "1024x1024 is the largest size this Blueprint makes. An upscale can make it bigger."
+    );
+    // 4K is more than it makes: made at its largest 16:9, and the result says so.
+    let step = thread
+        .plan(
+            &host,
+            "generate_image",
+            &[("prompt", "a fox"), ("size", "4K")],
+        )
+        .unwrap();
+    let choice = *generate_spec(&step).size.as_deref().unwrap();
+    assert!(choice.capped);
+    assert_eq!((choice.width, choice.height), (1344, 768));
+    assert!(choice
+        .note(None)
+        .unwrap()
+        .contains("an upscale can make it bigger"));
+}
+
+/// The text a step passes on as a plain message.
+fn asks(step: ToolStep) -> String {
+    let msg = message(step);
+    assert!(msg.starts_with("Nothing was made yet."), "{msg}");
+    msg
+}
+
+#[test]
+fn a_very_large_size_asks_native_or_upscaled_first() {
+    let host = host_on(RecipeArch::Flux3);
+    let thread = Thread::on(Some("z-image-turbo"));
+    for size in ["4K", "max", "largest", "3000x2000"] {
+        let step = thread
+            .plan(
+                &host,
+                "generate_image",
+                &[("prompt", "a fox"), ("size", size)],
+            )
+            .unwrap();
+        asks(step);
+        assert!(host.queued.borrow().is_empty(), "{size}: nothing is queued");
+    }
+    let msg = asks(
+        thread
+            .plan(
+                &host,
+                "generate_image",
+                &[("prompt", "a fox"), ("size", "4K")],
+            )
+            .unwrap(),
+    );
+    assert_eq!(
+        msg,
+        format!(
+            "Nothing was made yet. 3840x2160 is a very large picture, slow to make at full \
+             size. Ask the user one short question with two choices, and make nothing until \
+             they answer: native 3840x2160, made at full size by the model, with the most \
+             detail but slow; or 1920x1088 then upscaled 4x with {DEFAULT_UPSCALE_ID} to \
+             7680x4352, which is quicker. When they answer, call generate_image again with the \
+             same prompt: for native, size 3840x2160 and native true; for the quicker one, \
+             size 1920x1088 and upscale true."
+        )
+    );
+    // With no upscaler, the quicker way says it shows the Install button first.
+    let bare = FakeHost {
+        upscalers: vec![upscaler(DEFAULT_UPSCALE_ID, UpscaleKind::Sr, false)],
+        ..host_on(RecipeArch::Flux3)
+    };
+    let msg = asks(
+        thread
+            .plan(
+                &bare,
+                "generate_image",
+                &[("prompt", "a fox"), ("size", "4K")],
+            )
+            .unwrap(),
+    );
+    assert!(
+        msg.contains(
+            "No upscaler is installed yet, so this choice first shows them an Install \
+             button"
+        ),
+        "{msg}"
+    );
+    // A size of 2K or less never asks, even where the caps allow more.
+    for size in ["2048", "1440p", "2048x2048"] {
+        let step = thread
+            .plan(
+                &host,
+                "generate_image",
+                &[("prompt", "a fox"), ("size", size)],
+            )
+            .unwrap();
+        generate_spec(&step);
+    }
+}
+
+#[test]
+fn the_native_answer_makes_it_at_full_size() {
+    let host = host_on(RecipeArch::Flux3);
+    let thread = Thread::on(Some("z-image-turbo"));
+    // The answer to the question, and the user who already said "native 4K".
+    for args in [
+        [("size", "3840x2160"), ("native", "true")],
+        [("size", "4K"), ("native", "true")],
+    ] {
+        let mut all = vec![("prompt", "a fox")];
+        all.extend_from_slice(&args);
+        let step = thread.plan(&host, "generate_image", &all).unwrap();
+        let spec = generate_spec(&step);
+        assert_eq!(spec.values.0["width"], 3840, "{args:?}");
+        assert_eq!(spec.values.0["height"], 2160, "{args:?}");
+        assert!(!spec.values.0.contains_key("upscale"));
+    }
+    // "largest" on FLUX 3 Image Klein, natively: its full 4K.
+    let step = thread
+        .plan(
+            &host,
+            "generate_image",
+            &[("prompt", "a fox"), ("size", "largest"), ("native", "true")],
+        )
+        .unwrap();
+    let spec = generate_spec(&step);
+    assert_eq!(
+        (&spec.values.0["width"], &spec.values.0["height"]),
+        (&json!(4096), &json!(4096))
+    );
+}
+
+#[test]
+fn the_upscale_answer_makes_it_smaller_then_upscales_it_in_the_same_job() {
+    let host = host_on(RecipeArch::Flux3);
+    let thread = Thread::on(Some("z-image-turbo"));
+    // The answer to the question, and the user who already said "2K and upscale".
+    for (size, width, height) in [("1920x1088", 1920, 1088), ("2K", 2560, 1440)] {
+        let step = thread
+            .plan(
+                &host,
+                "generate_image",
+                &[("prompt", "a fox"), ("size", size), ("upscale", "true")],
+            )
+            .unwrap();
+        let spec = generate_spec(&step);
+        assert_eq!(spec.values.0["width"], width, "{size}");
+        assert_eq!(spec.values.0["height"], height, "{size}");
+        assert_eq!(
+            spec.values.0["upscale"]["modelId"],
+            json!(DEFAULT_UPSCALE_ID),
+            "{size}"
+        );
+        assert_eq!(spec.values.0["upscale"]["usdu"], json!(false));
+        let choice = spec.size.as_deref().unwrap();
+        assert!(choice.upscaled);
+        let (w, h) = (width * 4, height * 4);
+        assert_eq!(
+            choice.note(Some((w, h))).unwrap(),
+            format!(
+                "It was made at {width}x{height}, then upscaled to {w}x{h}. Tell the user it \
+                 is {w}x{h}."
+            )
+        );
+    }
+    // Even a size that would ask is made as told once the user picked upscaling.
+    let step = thread
+        .plan(
+            &host,
+            "generate_image",
+            &[("prompt", "a fox"), ("size", "4K"), ("upscale", "true")],
+        )
+        .unwrap();
+    assert!(generate_spec(&step).values.0.contains_key("upscale"));
+    // With no upscaler installed, the chat shows the Install button and nothing is queued.
+    let bare = FakeHost {
+        upscalers: Vec::new(),
+        ..host_on(RecipeArch::Flux3)
+    };
+    let step = thread
+        .plan(
+            &bare,
+            "generate_image",
+            &[("prompt", "a fox"), ("size", "2K"), ("upscale", "true")],
+        )
+        .unwrap();
+    assert_eq!(needs_upscaler(step).model_id, DEFAULT_UPSCALE_ID);
+    assert!(bare.queued.borrow().is_empty());
 }
 
 #[test]

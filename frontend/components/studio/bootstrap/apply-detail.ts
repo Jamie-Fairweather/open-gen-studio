@@ -7,11 +7,13 @@ import {
 import { normalizeControlValues } from "@/lib/control-values"
 import {
   SIDE_LENGTH_DEFAULT,
+  maxSideLength,
   nearestFittingSideLength,
   sizeFitsLimits,
   sizeFromAspectAndSide,
   sizeLimitsOf,
   syncSizeControls,
+  type MaybeSizeCaps,
   type SizeLimits,
 } from "@/lib/image-size"
 import { notifyHostError } from "@/lib/host-error"
@@ -30,15 +32,19 @@ import { useStudioStore } from "@/components/studio/store"
 
 type Store = ReturnType<typeof useStudioStore.getState>
 
-/** Parse width/height from control values and sync aspect/side length into the store. */
+/**
+ * Parse width/height from control values and sync aspect/side length into the
+ * store, on the slider of the Blueprint whose caps are `caps`.
+ */
 export function applySyncedSizeFromValues(
   store: Store,
-  values: Record<string, unknown>
+  values: Record<string, unknown>,
+  caps?: MaybeSizeCaps
 ): { width: number; height: number } | null {
   const width = Number(values.width)
   const height = Number(values.height)
   if (!Number.isFinite(width) || !Number.isFinite(height)) return null
-  const synced = syncSizeControls(width, height)
+  const synced = syncSizeControls(width, height, caps)
   store.setAspectId(synced.aspectId)
   store.setSideLength(synced.sideLength)
   return { width, height }
@@ -49,10 +55,17 @@ const SIZE_LIMIT_TOAST_ID = "size-limit"
 
 type Size = { width: number; height: number }
 
-/** The size the studio shows now, read live (not from a snapshot taken before a set). */
-function currentSize(): Size {
+/**
+ * The size the studio shows now, read live (not from a snapshot taken before
+ * a set), on the grid of the Blueprint whose caps are `caps`.
+ */
+function currentSize(caps: MaybeSizeCaps): Size {
   const { aspectId, sideLength } = useStudioStore.getState()
-  return sizeFromAspectAndSide(aspectId, sideLength || SIDE_LENGTH_DEFAULT)
+  return sizeFromAspectAndSide(
+    aspectId,
+    sideLength || SIDE_LENGTH_DEFAULT,
+    caps
+  )
 }
 
 /** A positive width×height from control values; null when either is missing. */
@@ -76,10 +89,15 @@ function sizeLimitNote(
   name: string,
   size: Size,
   limits: SizeLimits,
+  caps: MaybeSizeCaps,
   sideLength: number
 ): string {
-  const { minWidth, maxWidth, minHeight, maxHeight } = limits
+  const { minWidth, maxWidth, minHeight, maxHeight, maxPixels } = limits
   const after = `so the size was set to ${sideLength}.`
+  if (maxPixels != null && size.width * size.height > maxPixels) {
+    const side = maxSideLength(caps)
+    return `${name} works up to about ${side} × ${side} pixels, ${after}`
+  }
   if (maxWidth != null && size.width > maxWidth) {
     const label = limitLabel(maxWidth, "wide", maxWidth === maxHeight)
     return `${name} works up to ${label}, ${after}`
@@ -97,28 +115,29 @@ function sizeLimitNote(
 }
 
 /**
- * `size` when the Blueprint's size controls take it. Otherwise the nearest
- * side length that fits at the current aspect, set on the size picker and
- * said in a notice. With no side length that fits, `size` is left for the
- * per-control clamp.
+ * `size` when the Blueprint makes it: its size controls take it and it is
+ * within its caps (#468). Otherwise the nearest side length that fits at the
+ * current aspect, set on the size picker and said in a notice. With no side
+ * length that fits, `size` is left for the per-control clamp.
  */
 function fitSizeToBlueprint(
   store: Store,
   detail: BlueprintDetail,
   size: Size
 ): Size {
-  const limits = sizeLimitsOf(detail.controls)
+  const caps = detail.sizeCaps
+  const limits = sizeLimitsOf(detail.controls, caps)
   if (sizeFitsLimits(size, limits)) return size
   const { aspectId, sideLength } = useStudioStore.getState()
-  const fitted = nearestFittingSideLength(aspectId, sideLength, limits)
+  const fitted = nearestFittingSideLength(aspectId, sideLength, limits, caps)
   if (fitted === null) return size
   store.setSideLength(fitted)
   notifyInfo(
     "Size changed",
-    sizeLimitNote(detail.name, size, limits, fitted),
+    sizeLimitNote(detail.name, size, limits, caps, fitted),
     SIZE_LIMIT_TOAST_ID
   )
-  return sizeFromAspectAndSide(aspectId, fitted)
+  return sizeFromAspectAndSide(aspectId, fitted, caps)
 }
 
 /**
@@ -143,10 +162,13 @@ function resolveSizeControls(
   if (!hasW || !hasH) return values
 
   const { recipe, pending, prevControlValues } = opts
+  const caps = detail.sizeCaps
   if (recipe) {
-    // Reproducing an image: its own size, as it was made.
-    applySyncedSizeFromValues(store, values)
-    return values
+    // Reproducing an image: its own size, as it was made, unless it is over
+    // what this Blueprint makes well now (then shrunk, with the notice).
+    const made = applySyncedSizeFromValues(store, values, caps)
+    if (made === null) return values
+    return { ...values, ...fitSizeToBlueprint(store, detail, made) }
   }
   let kept: Size
   if (pending) {
@@ -156,16 +178,17 @@ function resolveSizeControls(
       sizeOf(pending.controlValues) ??
       sizeFromAspectAndSide(
         pending.aspectId,
-        pending.sideLength || SIDE_LENGTH_DEFAULT
+        pending.sideLength || SIDE_LENGTH_DEFAULT,
+        caps
       )
   } else if (useStudioStore.getState().sizeChosen) {
     // A switch (or a reload): the size the studio showed before it.
-    kept = sizeOf(prevControlValues) ?? currentSize()
+    kept = sizeOf(prevControlValues) ?? currentSize(caps)
   } else {
     // No size of the user's yet: the pack's own (SD 1.5 is 512x512), shown
     // on the size picker. A pack with no size defaults keeps the global one.
-    if (applySyncedSizeFromValues(store, values) !== null) return values
-    kept = currentSize()
+    if (applySyncedSizeFromValues(store, values, caps) !== null) return values
+    kept = currentSize(caps)
   }
   return { ...values, ...fitSizeToBlueprint(store, detail, kept) }
 }

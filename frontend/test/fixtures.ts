@@ -1,5 +1,6 @@
 import type { AppRouterInstance } from "next/dist/shared/lib/app-router-context.shared-runtime"
 import { vi } from "vitest"
+import { FALLBACK_ARCH_DEFAULTS } from "@/lib/generated/bindings"
 import type {
   Blueprint,
   BlueprintControl,
@@ -119,6 +120,12 @@ export function makeBlueprint(partial: Partial<Blueprint> = {}): Blueprint {
   }
 }
 
+/**
+ * Size caps that keep the old 256–4096 range (an arch nobody has looked up),
+ * for a test detail that doesn't care about its Blueprint's caps.
+ */
+export const OPEN_SIZE_CAPS = FALLBACK_ARCH_DEFAULTS.sizeCaps
+
 /** A complete `BlueprintDetail`; pass only the fields a test cares about. */
 export function makeBlueprintDetail(
   partial: Partial<BlueprintDetail> = {}
@@ -134,6 +141,7 @@ export function makeBlueprintDetail(
     modelCount: 0,
     modelsReady: 0,
     controls: [],
+    sizeCaps: OPEN_SIZE_CAPS,
     ...partial,
   }
 }

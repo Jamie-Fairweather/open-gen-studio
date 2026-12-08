@@ -303,7 +303,7 @@ Refined, restrained; primary is the bright exception.
 - Lives in the titlebar's center column (`frontend/components/studio/studio-chrome.tsx`); the brand mark (lime-tinted icon) + name sits at the titlebar's left end.
 - **Mode toggle** (`frontend/components/studio/mode-toggle.tsx`): a small `Chat | Studio` segmented control right after the name, built on coss Tabs (default variant). The track is the Muted well; the current mode sits on a raised Background/Input pill with Paper White text, the other stays Zinc Mute, so the pick reads by fill and weight, never colour alone. Arrow keys move between the two, Enter or Space switches. It shows the mode of the current page; Downloads and Settings belong to both modes and keep the one you came from. Only while Chat mode is switched on.
 - **Studio mode** nav: media tabs (Image, Video, Audio) are text links. Inactive: Zinc Mute; hover → Paper White; active: Paper White + a 2px Acid Lime underline bar. After a hairline divider, Tools, Creator, Downloads and Settings are ghost icon buttons with tooltips; the active one gets the Accent Wash fill. There is no Chat tab: the toggle is the way in.
-- **Chat mode** nav: only the icons both modes share (Downloads, Settings), no divider and no Studio tabs.
+- **Chat mode** nav: a Chat text link styled like Image (active on `/chat`, opens the last thread), a hairline divider, then only the icons both modes share (Downloads, Settings); no Studio tabs. It is the way back to the chat from Downloads or Settings, which keep Chat mode. Clicking the selected toggle segment on those pages goes back too (Studio to the last Studio page).
 - Live activity: Acid Lime status dot on the Downloads icon while a download runs.
 
 ### Chips / Status

@@ -14,7 +14,7 @@ import { SETTINGS_TAB, titlebarTabs } from "@/components/studio/studio-tabs"
 import { DiscardChangesDialog, Titlebar } from "@/components/shell"
 import { Button } from "@/components/ui/button"
 import { WithTooltip } from "@/components/ui/tooltip"
-import { CHAT_PATH, type AppMode } from "@/lib/app-mode"
+import { CHAT_PATH, modeOfTab, type AppMode } from "@/lib/app-mode"
 import { chatEnabled } from "@/lib/chat/flag"
 import { hasUnfinishedDownloads } from "@/lib/download-snapshot"
 import { cn } from "@/lib/utils"
@@ -25,8 +25,9 @@ const subscribeNoop = () => () => {}
  * Desktop shell: titlebar tabs, job-queue rail, and store-wired dialogs. Browser visitors
  * get a desktop-only notice. While a page has unsaved edits, the tabs (and the mode
  * toggle) ask before leaving. While Chat is on (`chatEnabled`), a Chat | Studio toggle
- * sits after the app name: Studio shows the nav as it always was, Chat only the icons
- * both modes share. With Chat off there is no toggle and the nav is Studio's.
+ * sits after the app name: Studio shows the nav as it always was, Chat a Chat item
+ * and the icons both modes share. With Chat off there is no toggle and the nav is
+ * Studio's.
  */
 export function StudioChrome({ children }: { children: ReactNode }) {
   const desktop = useStudioStore((s) => s.desktop)
@@ -46,7 +47,7 @@ export function StudioChrome({ children }: { children: ReactNode }) {
 
   // Chat off: no toggle, and the nav is Studio's whatever the store says.
   const mode: AppMode = chatOn ? appMode : "studio"
-  const { media, utility } = titlebarTabs(mode)
+  const { pages, utility } = titlebarTabs(mode)
 
   /** Hold a tab switch until the user agrees to drop unsaved edits. */
   function guardNavigate(href: string) {
@@ -60,9 +61,12 @@ export function StudioChrome({ children }: { children: ReactNode }) {
 
   /**
    * The toggle's switch: Chat opens the Chat page (it keeps the thread that was open),
-   * Studio the last Studio page used. Unsaved edits ask first, like a tab.
+   * Studio the last Studio page used. Clicking the mode already selected does the same
+   * from a page both modes share (Downloads, Settings), and nothing on that mode's own
+   * pages. Unsaved edits ask first, like a tab.
    */
   function switchMode(next: AppMode) {
+    if (modeOfTab(studioTab) === next) return
     const href = next === "chat" ? CHAT_PATH : lastStudioPath
     let held = false
     guardNavigate(href)({ preventDefault: () => (held = true) })
@@ -95,7 +99,7 @@ export function StudioChrome({ children }: { children: ReactNode }) {
         }
       >
         <nav className="flex min-w-0 [scrollbar-width:none] items-center gap-0.5 overflow-x-auto text-sm [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
-          {media.map((tab) => {
+          {pages.map((tab) => {
             const active = studioTab === tab.id
             return (
               <Link
@@ -120,7 +124,7 @@ export function StudioChrome({ children }: { children: ReactNode }) {
               </Link>
             )
           })}
-          {media.length > 0 ? (
+          {pages.length > 0 ? (
             <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-border" />
           ) : null}
           <div className="flex shrink-0 items-center gap-0.5">

@@ -19,8 +19,10 @@ export const MEDIA_TABS: { id: MediaCategory; label: string }[] = [
 ]
 
 /**
- * Chat mode's page. It has no tab in the nav: the titlebar's Chat | Studio toggle opens
- * it, and only while Chat is on (`chatEnabled`, see `tabFromPath`).
+ * Chat mode's page, and the first tab of Chat mode's nav (where Studio has Image), so
+ * Downloads and Settings, which keep Chat mode, have a way back to it. It opens the
+ * thread that was open last. Studio's nav has no Chat tab: the titlebar's Chat | Studio
+ * toggle opens it there. Only while Chat is on (`chatEnabled`, see `tabFromPath`).
  */
 export const CHAT_TAB: { id: StudioTab; label: string } = {
   id: "chat",
@@ -58,17 +60,18 @@ export const STUDIO_TABS: { id: StudioTab; label: string }[] = [
 ]
 
 /**
- * What the titlebar nav shows in `mode`. Studio has the media tabs and every icon (Tools,
- * Creator, Downloads); Chat has only the icons both modes share (Downloads). Settings,
- * the gear at the end, shows in both.
+ * What the titlebar nav shows in `mode`: `pages`, the text tabs, then the `utility`
+ * icons. Studio has the media tabs and every icon (Tools, Creator, Downloads); Chat has
+ * its own page (Chat) and only the icons both modes share (Downloads). Settings, the
+ * gear at the end, shows in both.
  */
 export function titlebarTabs(mode: AppMode): {
-  media: typeof MEDIA_TABS
+  pages: { id: StudioTab; label: string }[]
   utility: typeof UTILITY_TABS
 } {
-  if (mode === "studio") return { media: MEDIA_TABS, utility: UTILITY_TABS }
+  if (mode === "studio") return { pages: MEDIA_TABS, utility: UTILITY_TABS }
   return {
-    media: [],
+    pages: [CHAT_TAB],
     utility: UTILITY_TABS.filter((tab) => modeOfTab(tab.id) === null),
   }
 }

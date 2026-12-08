@@ -55,8 +55,8 @@ describe("studio-tabs", () => {
 
   it("keeps the Studio nav as it was before Chat: no Chat tab in it", () => {
     const studio = titlebarTabs("studio")
-    expect(studio.media).toEqual(MEDIA_TABS)
-    expect(studio.media.map((tab) => tab.id)).not.toContain(CHAT_TAB.id)
+    expect(studio.pages).toEqual(MEDIA_TABS)
+    expect(studio.pages.map((tab) => tab.id)).not.toContain(CHAT_TAB.id)
     expect(studio.utility.map((tab) => tab.id)).toEqual([
       "tools",
       "creator",
@@ -64,9 +64,10 @@ describe("studio-tabs", () => {
     ])
   })
 
-  it("shows only the shared icons in Chat mode", () => {
+  it("shows a Chat item and only the shared icons in Chat mode", () => {
     const chat = titlebarTabs("chat")
-    expect(chat.media).toEqual([])
+    // The Chat item is the way back from Downloads or Settings, which keep Chat mode.
+    expect(chat.pages).toEqual([CHAT_TAB])
     expect(chat.utility.map((tab) => tab.id)).toEqual(["downloads"])
   })
 

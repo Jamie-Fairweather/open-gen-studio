@@ -462,6 +462,9 @@ export function ImageLightbox({
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Backdrop
+          // Base UI leaves out a nested dialog's backdrop by default. The viewer opens over
+          // the full-screen gallery (itself a dialog), so force it, or the grid shows through.
+          forceRender
           className="fixed inset-x-0 top-(--titlebar-height) bottom-0 z-50 bg-background/92 transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0 supports-backdrop-filter:backdrop-blur-sm"
           data-slot="image-lightbox-backdrop"
         />

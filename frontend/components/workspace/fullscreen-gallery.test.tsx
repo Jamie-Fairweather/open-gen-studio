@@ -480,6 +480,16 @@ describe("FullscreenGallery viewer", () => {
     expect(gallery()).toBeInTheDocument()
   })
 
+  it("dims the gallery behind the viewer with its own backdrop", async () => {
+    render(<Harness items={rows(6)} startOpen />)
+    await userEvent.click(tiles()[2]!)
+    await viewer()
+    // Nested in the full-screen gallery's dialog, so it only shows when forced.
+    expect(
+      document.querySelector('[data-slot="image-lightbox-backdrop"]')
+    ).toBeInTheDocument()
+  })
+
   it("Enter on a focused tile opens it", async () => {
     render(<Harness items={rows(6)} startOpen />)
     await waitFor(() => expect(tiles()[0]).toHaveFocus())

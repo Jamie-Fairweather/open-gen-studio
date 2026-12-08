@@ -57,6 +57,7 @@ import {
 } from "@/lib/reuse-pictures"
 import { normalizeControlValues } from "@/lib/control-values"
 import { aspectIdFromSize, syncSizeControls } from "@/lib/image-size"
+import { fitControlSizeToBlueprint } from "@/components/studio/bootstrap/fit-size"
 import { layoutBoxesOf } from "@/lib/layout"
 import { defaultsFromBlueprintDetail } from "@/lib/blueprint-session/defaults"
 import { blueprintSession } from "@/lib/blueprint-session/state"
@@ -856,12 +857,18 @@ export const createGallerySlice: StateCreator<
         recipe.blueprintId === activeSelectedId &&
         activeDetail?.id === recipe.blueprintId
       ) {
+        // Its own size, unless it is over what this Blueprint makes well now
+        // (#468): then shrunk, with the "Size changed" notice.
         state.setControlValues(
-          normalizeControlValues(
-            activeDetail.controls,
-            applyReuseAllSettings(
-              defaultsFromBlueprintDetail(activeDetail),
-              recipe
+          fitControlSizeToBlueprint(
+            get(),
+            activeDetail,
+            normalizeControlValues(
+              activeDetail.controls,
+              applyReuseAllSettings(
+                defaultsFromBlueprintDetail(activeDetail),
+                recipe
+              )
             )
           )
         )
@@ -873,11 +880,14 @@ export const createGallerySlice: StateCreator<
         blueprintSession.pendingRecipe = recipe
       }
     } else {
-      state.setControlValues((prev) =>
-        normalizeControlValues(
-          activeDetail?.controls ?? [],
-          applyReuseAllSettings(prev, recipe)
-        )
+      const next = normalizeControlValues(
+        activeDetail?.controls ?? [],
+        applyReuseAllSettings(get().controlValues, recipe)
+      )
+      state.setControlValues(
+        activeDetail
+          ? fitControlSizeToBlueprint(get(), activeDetail, next)
+          : next
       )
       state.setLoraStack(lorasFromRecipe(recipe, state.loraPacks))
       applyUpscale(activeArch)

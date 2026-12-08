@@ -81,6 +81,7 @@ mod tests {
             capabilities: Default::default(),
             defaults: Default::default(),
             license: None,
+            size: None,
         }
     }
 

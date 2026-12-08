@@ -2,6 +2,7 @@
 import { render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { DownloadJobView, DownloadSnapshot } from "@/lib/host"
+import { OPEN_SIZE_CAPS } from "@/test/fixtures"
 import {
   FirstRunInstallProgress,
   previewBlueprintSteps,
@@ -126,6 +127,7 @@ describe("FirstRunInstallProgress", () => {
       modelCount: 1,
       modelsReady: 0,
       controls: [],
+      sizeCaps: OPEN_SIZE_CAPS,
       models: [
         {
           filename: "krea.safetensors",

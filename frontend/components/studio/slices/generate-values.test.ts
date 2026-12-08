@@ -3,6 +3,7 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import type { BlueprintDetail, LoraPack } from "@/lib/host"
 import { defaultsFromBlueprintDetail } from "@/lib/blueprint-session/defaults"
+import { OPEN_SIZE_CAPS } from "@/test/fixtures"
 import { buildGenerateValues } from "./generate-values"
 
 const packs: LoraPack[] = [
@@ -45,6 +46,7 @@ function detail(partial: Partial<BlueprintDetail> = {}): BlueprintDetail {
     minimumVramGb: null,
     modelCount: 1,
     modelsReady: 1,
+    sizeCaps: OPEN_SIZE_CAPS,
     controls: [
       { id: "cfg", type: "number", nodeId: "1", input: "number", default: 3 },
     ],

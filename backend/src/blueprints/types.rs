@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::ipc::CatalogOrigin;
+use crate::recipe::SizeCaps;
 
 /// What an Uninstall or Delete did with the pack's model files.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -273,6 +274,9 @@ pub struct BlueprintDetail {
     /// The model's license. Official Blueprints only: a Mine Blueprint never has one.
     #[serde(default)]
     pub license: Option<ModelLicense>,
+    /// The largest new picture it makes well (#468): the manifest's `size`, filled from
+    /// its arch. Image mode's size slider stops there.
+    pub size_caps: SizeCaps,
 }
 
 /// What a recipe Blueprint can take beyond a prompt. Only flags the compilers read live here:
@@ -322,12 +326,46 @@ pub(crate) struct ManifestFile {
     /// Official only (see [`ManifestFile::drop_official_only`]).
     #[serde(default)]
     pub(crate) license: Option<ModelLicense>,
+    /// The largest new picture the Blueprint makes well (#468); read through
+    /// `recipe::manifest_size_caps`, which fills what it leaves out from the arch. Any
+    /// Blueprint may set it, Mine too, but the Creator has no field for it (a Creator save
+    /// keeps a hand-added one). A value that isn't an object is ignored.
+    #[serde(default, deserialize_with = "lenient")]
+    pub(crate) size: Option<ManifestSize>,
+}
+
+/// A manifest's `size` (#468): `{ "maxMegapixels": 2.0, "maxSide": 2048, "step": 16 }`.
+/// Every key is optional, and one of the wrong type reads as missing, so a bad value never
+/// stops the Blueprint loading. Left out of the Creator's IPC types on purpose.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ManifestSize {
+    /// The largest width × height, in millions of pixels.
+    #[serde(default, deserialize_with = "lenient")]
+    pub(crate) max_megapixels: Option<f64>,
+    /// The longest width or height, at any shape.
+    #[serde(default, deserialize_with = "lenient")]
+    pub(crate) max_side: Option<i64>,
+    /// The grid each side snaps to: 8, 16, 32 or 64.
+    #[serde(default, deserialize_with = "lenient")]
+    pub(crate) step: Option<i64>,
+}
+
+/// A value read as `T` when it is one, else `None`, never an error.
+fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
 impl ManifestFile {
     /// Forget what only Official manifests may set: the license, and each model's
     /// acceptance gate and smaller alternatives. Called on every Blueprint the user adds, so one that copies these
-    /// fields behaves exactly like one without them.
+    /// fields behaves exactly like one without them. `size` is not Official-only: a Mine
+    /// Blueprint keeps its own.
     pub(crate) fn drop_official_only(&mut self) {
         self.license = None;
         for model in &mut self.models {

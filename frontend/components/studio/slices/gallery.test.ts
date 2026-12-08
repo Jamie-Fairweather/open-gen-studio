@@ -61,6 +61,7 @@ import { notifyHostError } from "@/lib/host-error"
 import { createTestStudioStore } from "@/test/create-test-store"
 import { makeGalleryRecipe, makeJob, makeLoraPack } from "@/test/fixtures"
 import { NO_GALLERY_PAGING } from "@/lib/gallery-pages"
+import { RECIPE_ARCH_DEFAULTS } from "@/lib/generated/bindings"
 import { selectTabGalleryCount } from "../selectors"
 import type {
   GalleryItem,
@@ -526,6 +527,54 @@ describe("reuse all settings", () => {
       "Settings loaded",
       expect.stringContaining("Seed 1234 is now locked"),
       "reuse"
+    )
+  })
+
+  it("on the loaded Blueprint, shrinks a picture bigger than it makes, and says so", () => {
+    const store = createTestStudioStore()
+    const size = { type: "number", nodeId: "1", min: 64, max: 16384 }
+    store.setState({
+      studioTab: "image",
+      blueprintsLoaded: true,
+      blueprints: [bp("animagine")],
+      selectedId: "animagine",
+      detail: {
+        id: "animagine",
+        name: "Animagine XL 4.0",
+        arch: "sdxl",
+        sizeCaps: RECIPE_ARCH_DEFAULTS.sdxl.sizeCaps,
+        controls: [
+          { id: "seed" },
+          { ...size, id: "width", input: "width", default: 1024 },
+          { ...size, id: "height", input: "height", default: 1024 },
+        ],
+      } as never,
+    })
+    // Made at 1536 x 1536 before the Blueprint had its caps (#468).
+    host.parseGalleryRecipe.mockReturnValueOnce(
+      makeGalleryRecipe({
+        category: "image",
+        blueprintId: "animagine",
+        blueprintName: "Animagine XL 4.0",
+        values: { seed: 7, width: 1536, height: 1536 },
+      })
+    )
+
+    store.getState().handleReuseGallerySettings(item("g1"))
+
+    expect(store.getState().controlValues).toMatchObject({
+      seed: 7,
+      width: 1024,
+      height: 1024,
+    })
+    expect(store.getState()).toMatchObject({
+      aspectId: "1:1",
+      sideLength: 1024,
+    })
+    expect(notifyInfo).toHaveBeenCalledWith(
+      "Size changed",
+      "Animagine XL 4.0 works up to about 1024 × 1024 pixels, so the size was set to 1024.",
+      "size-limit"
     )
   })
 

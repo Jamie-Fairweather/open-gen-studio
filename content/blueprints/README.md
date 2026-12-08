@@ -68,6 +68,7 @@ No `workflow.api.json`. No `controls[]`. At generate time the app compiles a Com
     "negative": false,
     "loras": false
   },
+  "size": { "maxMegapixels": 2.36, "maxSide": 2048, "step": 16 },
   "defaults": {
     "width": 1024,
     "height": 1024,
@@ -168,6 +169,26 @@ Some Official models' licenses make the app filter what they make (Krea 2 Commun
 - **Image check.** When a job starts from a picture (Vary, inpaint, outpaint, style reference, ControlNet), each finished image is scored by [Falconsai/nsfw_image_detection](https://huggingface.co/Falconsai/nsfw_image_detection) (Apache-2.0, 343 MB, pinned commit and SHA-256) on the CPU before it is saved. An explicit one is never saved, ComfyUI's copy is deleted, and the job says it was blocked. Images made from a prompt alone are not checked. The classifier downloads with the first Official Blueprint install (as an extra step) or on first use.
 
 A manifest needs nothing for these.
+
+### `size` (the largest new picture)
+
+Each model has a size it was trained at and a largest size where it still looks good. Past that you get doubled people, extra limbs or mush. `size` says where that limit is:
+
+```json
+"size": { "maxMegapixels": 2.0, "maxSide": 2048, "step": 16 }
+```
+
+- `maxMegapixels`: the largest width × height, in millions of pixels.
+- `maxSide`: the longest width or height allowed, at any shape.
+- `step`: the grid each side snaps to: `8`, `16`, `32` or `64` (the model's latent grid, or its training buckets: 64 for SDXL-based models, 32 for Qwen Image 2.1).
+
+Image mode's size slider stops at the largest square that fits (√`maxMegapixels`, on the `step` grid), moves in `step`, and hides the quick picks above it; a wide or tall shape shrinks, keeping its shape, so it stays inside `maxSide`. Switching to a Blueprint, or "Reuse all settings" on a bigger picture, shrinks the size to fit and says so. In Chat, "max", "largest" or "4K" is made at most at these caps, and the reply says the real size and offers Upscale. A size over about 4.2 megapixels (FLUX 3 Image Klein's 4K, Qwen Image 2.1's top end) is the user's choice: Chat asks whether to make it natively (slow) or at half the size and then upscale it. The `width` and `height` controls keep ComfyUI's whole range (64–16384), so Upscale, Inpaint and outpaint, Vary and Edit still work on a picture bigger than the caps: the caps are about the size of a new picture only.
+
+Every key is optional. A missing key, or a bad one (zero, negative, the wrong type, a `step` not in the list), takes the arch's value from `size_caps` in [`backend/src/recipe/defaults.rs`](../../backend/src/recipe/defaults.rs) (`manifest_size_caps`); a bad value never stops the Blueprint loading. Where an arch has two Official Blueprints with different limits, the arch's value is the safer one (Krea 2 RAW's 1024 for `krea2`, Z-Image Turbo's 2.36 MP for `z-image`). SD 1.5, SD 3.5 and an unknown arch keep the old 4096 × 4096 range until they are looked up.
+
+Every Official manifest sets all three keys, from the maker's own pages (model card, README, paper, hosted API or ComfyUI docs): when the maker gives both a "supported" and a lower "recommended" size, the recommended one; when the maker gives none, the trained size or the edge of the maker's recommended sizes. `cargo test` checks each one's default size and the maker's largest listed size fit (`every_shipped_blueprint_sets_size_caps_its_default_fits`, `the_makers_largest_size_fits_each_official_blueprint`). The numbers and their sources are in issue #468.
+
+`size` is not Official-only: a Blueprint the user adds keeps its own, and gets its arch's without one. The Blueprint Creator has no field for it (it is left out of the Creator's IPC type), but a Creator save keeps a hand-added `size`.
 
 ### `sha256` (required for every download)
 

@@ -202,9 +202,11 @@ export const createGenerationSlice: StateCreator<
     genStatus: null,
 
     applySize: (nextAspectId, nextSideLength) => {
+      // On the loaded Blueprint's grid, within its caps (#468).
       const { width, height } = sizeFromAspectAndSide(
         nextAspectId,
-        nextSideLength
+        nextSideLength,
+        get().detail?.sizeCaps
       )
       set((s) => ({
         aspectId: nextAspectId,

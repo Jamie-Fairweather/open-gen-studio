@@ -12,7 +12,7 @@ use crate::generate::{
 };
 use crate::ipc::ChatJobRef;
 use crate::model_assets::InstalledModels;
-use crate::recipe::value_i64;
+use crate::recipe::{value_i64, SizeCaps};
 use crate::upscale::{UpscaleModelInfo, UpscaleRequest};
 use tauri::{AppHandle, Manager};
 
@@ -23,8 +23,9 @@ const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 const GALLERY_ITEM_GONE: &str = "That picture is no longer in your Gallery.";
 
 /// A Blueprint's default picture size, whose area `generate_image`'s aspect ratios keep,
-/// and the limits of its size controls ([`super::aspect::size_for_aspect`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// the limits of its size controls ([`super::aspect::size_for_aspect`]), and the largest
+/// new picture it makes well.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct BlueprintSize {
     /// Default width, in pixels.
     pub(crate) width: u32,
@@ -32,6 +33,9 @@ pub(crate) struct BlueprintSize {
     pub(crate) height: u32,
     /// The smallest and largest width and height its size controls take.
     pub(crate) limits: SizeLimits,
+    /// The largest new picture it makes well, and its grid (#468): the detail's
+    /// `size_caps`.
+    pub(crate) caps: SizeCaps,
 }
 
 /// What the tools ask of the app.
@@ -153,9 +157,9 @@ impl ToolHost for AppToolHost<'_> {
                 .and_then(|side| u32::try_from(side).ok())
                 .filter(|side| *side > 0)
         };
-        // Their limits, as Image mode reads them (`sizeLimitsOf`). Sizes stay on Image
-        // mode's 16 px grid, not the controls' 8 px step: that is ComfyUI's floor for every
-        // arch, finer than the 16 px patches most of them work in.
+        // Their limits, as Image mode reads them (`sizeLimitsOf`). Sizes stay on the
+        // Blueprint's own grid (`size_caps.step`), not the controls' 8 px step: that is
+        // ComfyUI's floor for every arch, finer than the 16 px patches most of them work in.
         let min = |id: &str| {
             control(id)
                 .and_then(|c| c.min)
@@ -176,6 +180,7 @@ impl ToolHost for AppToolHost<'_> {
                     min_height: min("height"),
                     max_height: max("height"),
                 },
+                caps: detail.size_caps,
             }),
             _ => Err(format!("{} has no picture size.", detail.name)),
         }

@@ -70,6 +70,7 @@ vi.mock(
 import { useStudioStore } from "@/components/studio/store"
 import { NO_GALLERY_PAGING } from "@/lib/gallery-pages"
 import { expectNoAxeViolations } from "@/test/axe"
+import { OPEN_SIZE_CAPS } from "@/test/fixtures"
 import { ImageToPromptPanel } from "./image-to-prompt-panel"
 
 describe("ImageToPromptPanel", () => {
@@ -204,6 +205,7 @@ describe("ImageToPromptPanel", () => {
         modelsReady: 1,
         controls: [],
         arch: "flux",
+        sizeCaps: OPEN_SIZE_CAPS,
       },
       selectedId: "bp1",
       blueprints: [

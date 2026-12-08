@@ -225,7 +225,17 @@ pub(crate) fn plan(
             aspect,
             size,
             count,
-        } => generate::plan(&prompt, aspect, size, count, ctx, host),
+            native,
+            upscale,
+        } => {
+            let wish = generate::SizeWish {
+                aspect,
+                size,
+                native,
+                upscale,
+            };
+            generate::plan(&prompt, wish, count, ctx, host)
+        }
         ToolArgs::Edit { image, instruction } => edit::plan(&image, &instruction, ctx, host),
         ToolArgs::Inpaint {
             image,

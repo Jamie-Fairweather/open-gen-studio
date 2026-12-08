@@ -98,8 +98,21 @@ vi.mock("@/components/ui/popover", () => ({
   ),
 }))
 vi.mock("@/components/ui/slider", () => ({
-  Slider: ({ onValueChange }: { onValueChange?: (v: number[]) => void }) => (
-    <button type="button" onClick={() => onValueChange?.([768])}>
+  Slider: ({
+    onValueChange,
+    max,
+    step,
+  }: {
+    onValueChange?: (v: number[]) => void
+    max?: number
+    step?: number
+  }) => (
+    <button
+      type="button"
+      data-max={max}
+      data-step={step}
+      onClick={() => onValueChange?.([768])}
+    >
       mock-side-slider
     </button>
   ),
@@ -230,6 +243,42 @@ describe("PromptBar", () => {
     expect(onApply).toHaveBeenLastCalledWith("16:9", 1024)
     await userEvent.click(screen.getByText("mock-side-slider"))
     expect(onApply).toHaveBeenLastCalledWith("1:1", 768)
+  })
+
+  it("the size slider stops at the Blueprint's largest size, in its grid, with no quick picks above it", () => {
+    const { rerender } = render(<PromptBar {...barProps()} hasSizeControls />)
+    // No Blueprint caps: the old 256–4096 range in 64 px steps.
+    let slider = screen.getByText("mock-side-slider")
+    expect(slider).toHaveAttribute("data-max", "4096")
+    expect(slider).toHaveAttribute("data-step", "64")
+    expect(screen.getByRole("button", { name: "2048" })).toBeInTheDocument()
+
+    // Animagine (SDXL caps): 1024, in 64 px steps; 1536 and 2048 are gone.
+    rerender(
+      <PromptBar
+        {...barProps()}
+        hasSizeControls
+        sizeCaps={{ maxMegapixels: 1.05, maxSide: 1536, step: 64 }}
+      />
+    )
+    slider = screen.getByText("mock-side-slider")
+    expect(slider).toHaveAttribute("data-max", "1024")
+    expect(slider).toHaveAttribute("data-step", "64")
+    expect(screen.getByRole("button", { name: "1024" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "1536" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "2048" })).toBeNull()
+
+    // Qwen Image 2512: its native 1328 is reachable on a 16 px grid.
+    rerender(
+      <PromptBar
+        {...barProps()}
+        hasSizeControls
+        sizeCaps={{ maxMegapixels: 1.8, maxSide: 1664, step: 16 }}
+      />
+    )
+    slider = screen.getByText("mock-side-slider")
+    expect(slider).toHaveAttribute("data-max", "1328")
+    expect(slider).toHaveAttribute("data-step", "16")
   })
 
   it("while a job starts, before its first step, the progress bar is empty and says so", () => {

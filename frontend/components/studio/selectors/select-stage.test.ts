@@ -114,6 +114,10 @@ describe("select-stage", () => {
       selectStageInsetRight(s({ galleryOpen: true, studioTab: "image" }))
     ).toBe("min(20rem, 40vw)")
     expect(selectStageInsetRight(s({ galleryOpen: false }))).toBeUndefined()
+    // Chat has no Gallery rail, so an open rail on Image leaves Chat its full width.
+    expect(
+      selectStageInsetRight(s({ galleryOpen: true, studioTab: "chat" }))
+    ).toBeUndefined()
   })
 
   describe("rails on a narrow window", () => {

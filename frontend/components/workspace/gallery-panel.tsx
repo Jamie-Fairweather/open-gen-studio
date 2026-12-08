@@ -427,7 +427,7 @@ const GalleryTile = memo(function GalleryTile({
 export const FULLSCREEN_GALLERY_KEYS = "Control+Shift+G"
 
 /** The same keys as the tooltip shows them. */
-const FULLSCREEN_GALLERY_KEYS_LABEL = "Ctrl+Shift+G"
+export const FULLSCREEN_GALLERY_KEYS_LABEL = "Ctrl+Shift+G"
 
 /** The title row's Open full-screen gallery button (its start; Reveal sits at the end). */
 function OpenFullscreenButton({ onOpen }: { onOpen: () => void }) {

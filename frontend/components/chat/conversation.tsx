@@ -3,6 +3,7 @@
 import { MessagesSquareIcon } from "lucide-react"
 import { useEffect, useRef } from "react"
 import { useStudioStore } from "@/components/studio/store"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { pictureHandles } from "@/lib/chat/picture-handles"
 import { threadTurnRunning } from "@/lib/chat/turn-state"
 import { Composer } from "./composer"
@@ -32,7 +33,8 @@ export function Conversation({ hasThread }: ConversationProps) {
   const loadChatThinking = useStudioStore((s) => s.loadChatThinking)
   const submitChatMessage = useStudioStore((s) => s.submitChatMessage)
   const stopChat = useStudioStore((s) => s.stopChat)
-  const scrollRef = useRef<HTMLElement>(null)
+  // The ScrollArea's viewport: the element that scrolls.
+  const scrollRef = useRef<HTMLDivElement>(null)
   // The user is at the bottom, so growth below keeps the newest message in view.
   const following = useRef(true)
 
@@ -71,14 +73,19 @@ export function Conversation({ hasThread }: ConversationProps) {
 
   return (
     <>
-      <section
-        ref={scrollRef}
-        aria-label="Conversation"
-        className="min-h-0 flex-1 overflow-y-auto"
-        onScroll={(e) => {
-          const el = e.currentTarget
-          following.current =
-            el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_SLACK
+      <ScrollArea
+        className="min-h-0 flex-1"
+        // The empty notes centre themselves in the whole height.
+        fill={messages.length === 0}
+        viewportRef={scrollRef}
+        viewportProps={{
+          role: "region",
+          "aria-label": "Conversation",
+          onScroll: (e) => {
+            const el = e.currentTarget
+            following.current =
+              el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_SLACK
+          },
         }}
         // A picture that finished loading grew the conversation after the scroll.
         onLoadCapture={() => {
@@ -108,7 +115,7 @@ export function Conversation({ hasThread }: ConversationProps) {
             </p>
           </div>
         )}
-      </section>
+      </ScrollArea>
       <Composer
         running={running}
         onSend={submitChatMessage}

@@ -65,6 +65,9 @@ vi.mock(
   }
 )
 
+// The full-screen gallery's ScrollArea waits on animations jsdom does not have.
+Element.prototype.getAnimations ??= () => []
+
 import { useStudioStore } from "@/components/studio/store"
 import { expectNoAxeViolations } from "@/test/axe"
 import {
@@ -118,8 +121,34 @@ describe("chat page", () => {
     expect(
       within(rail).getByRole("button", { name: "Untitled chat" })
     ).not.toHaveAttribute("aria-current")
-    // The image Gallery rail stays on the right.
-    expect(screen.getByText(/^Image Gallery/)).toBeInTheDocument()
+    // No Gallery rail: just the chat list and the conversation.
+    expect(screen.queryByText(/^Image Gallery/)).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Open gallery" })
+    ).not.toBeInTheDocument()
+  })
+
+  it("opens the full-screen gallery from the Gallery button under the chat list", async () => {
+    useStudioStore.setState({ galleryOpen: true })
+    render(<ChatPage />)
+    const rail = screen.getByRole("complementary", { name: "Chats" })
+    await within(rail).findByRole("button", { name: "Fox in a raincoat" })
+    // Even with the rail open on Image, Chat has none and leaves the page its full width.
+    expect(screen.queryByText(/^Image Gallery/)).not.toBeInTheDocument()
+
+    await userEvent.click(within(rail).getByRole("button", { name: "Gallery" }))
+    const gallery = await screen.findByRole("dialog", {
+      name: /^Image Gallery/,
+    })
+    expect(gallery).toHaveAttribute("data-slot", "fullscreen-gallery")
+    await userEvent.click(
+      within(gallery).getByRole("button", {
+        name: "Close full-screen gallery",
+      })
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    )
   })
 
   it("says the chat is opening, not 'start a new chat', while an unlisted thread loads", async () => {

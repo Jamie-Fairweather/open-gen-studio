@@ -1,6 +1,6 @@
 "use client"
 
-import { MessageSquarePlusIcon, Trash2Icon } from "lucide-react"
+import { ImagesIcon, MessageSquarePlusIcon, Trash2Icon } from "lucide-react"
 import { useState } from "react"
 import { SIDE_RAIL_BG } from "@/components/shell"
 import {
@@ -15,6 +15,10 @@ import {
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { WithTooltip } from "@/components/ui/tooltip"
+import {
+  FULLSCREEN_GALLERY_KEYS,
+  FULLSCREEN_GALLERY_KEYS_LABEL,
+} from "@/components/workspace/gallery-panel"
 import type { ChatThread } from "@/lib/host"
 import { cn } from "@/lib/utils"
 
@@ -43,11 +47,14 @@ export type ThreadRailProps = {
   onOpen: (id: string) => void
   /** Delete thread `id`, once the user has confirmed. */
   onDelete: (id: string) => void
+  /** Open the full-screen gallery. */
+  onOpenGallery: () => void
 }
 
 /**
- * Chat's left rail: New chat, then the thread list. A row opens its thread; its bin asks
- * before deleting, since a deleted thread can't be brought back.
+ * Chat's left rail: New chat, then the thread list, with a Gallery button pinned under
+ * it. A row opens its thread; its bin asks before deleting, since a deleted thread can't
+ * be brought back. Gallery opens the full-screen gallery (Chat has no Gallery rail).
  */
 export function ThreadRail({
   threads,
@@ -56,6 +63,7 @@ export function ThreadRail({
   onNew,
   onOpen,
   onDelete,
+  onOpenGallery,
 }: ThreadRailProps) {
   const [confirming, setConfirming] = useState<ChatThread | null>(null)
 
@@ -122,6 +130,23 @@ export function ThreadRail({
           </ul>
         )}
       </ScrollArea>
+      <div className="shrink-0 border-t border-border p-2">
+        <WithTooltip
+          label={`Open the gallery (${FULLSCREEN_GALLERY_KEYS_LABEL})`}
+        >
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="w-full justify-start"
+            aria-keyshortcuts={FULLSCREEN_GALLERY_KEYS}
+            onClick={onOpenGallery}
+          >
+            <ImagesIcon />
+            Gallery
+          </Button>
+        </WithTooltip>
+      </div>
 
       <AlertDialog
         open={confirming !== null}

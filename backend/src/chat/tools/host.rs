@@ -2,6 +2,7 @@
 //! functions. [`ToolHost`] is a trait so the tests run every tool against a fake;
 //! [`AppToolHost`] is the app's version.
 
+use super::aspect::SizeLimits;
 use super::GenerateSpec;
 use crate::blueprints::Blueprint;
 use crate::commands::AppState;
@@ -21,17 +22,16 @@ const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 /// What a Gallery lookup says when the item is gone.
 const GALLERY_ITEM_GONE: &str = "That picture is no longer in your Gallery.";
 
-/// A Blueprint's default picture size, which `generate_image`'s shapes keep the area of
-/// ([`super::generate::size_for_shape`]).
+/// A Blueprint's default picture size, whose area `generate_image`'s aspect ratios keep,
+/// and the limits of its size controls ([`super::aspect::size_for_aspect`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct BlueprintSize {
     /// Default width, in pixels.
     pub(crate) width: u32,
     /// Default height, in pixels.
     pub(crate) height: u32,
-    /// The step the Blueprint's sizes come in, when it sets its own; `None` rounds to
-    /// [`super::generate::SIZE_STEP_FALLBACK`].
-    pub(crate) step: Option<u32>,
+    /// The smallest and largest width and height its size controls take.
+    pub(crate) limits: SizeLimits,
 }
 
 /// What the tools ask of the app.
@@ -144,25 +144,38 @@ impl ToolHost for AppToolHost<'_> {
 
     fn blueprint_size(&self, blueprint_id: &str) -> Result<BlueprintSize, String> {
         let detail = crate::blueprints::get_detail(self.app, blueprint_id)?;
+        let control = |id: &str| detail.controls.iter().find(|control| control.id == id);
         // The size controls' defaults: the manifest's, else the arch's native size.
         let side = |id: &str| {
-            detail
-                .controls
-                .iter()
-                .find(|control| control.id == id)
+            control(id)
                 .and_then(|control| control.default.as_ref())
                 .and_then(value_i64)
                 .and_then(|side| u32::try_from(side).ok())
                 .filter(|side| *side > 0)
         };
+        // Their limits, as Image mode reads them (`sizeLimitsOf`). Sizes stay on Image
+        // mode's 16 px grid, not the controls' 8 px step: that is ComfyUI's floor for every
+        // arch, finer than the 16 px patches most of them work in.
+        let min = |id: &str| {
+            control(id)
+                .and_then(|c| c.min)
+                .map(|v| v.max(0.0).ceil() as u32)
+        };
+        let max = |id: &str| {
+            control(id)
+                .and_then(|c| c.max)
+                .map(|v| v.max(0.0).floor() as u32)
+        };
         match (side("width"), side("height")) {
             (Some(width), Some(height)) => Ok(BlueprintSize {
                 width,
                 height,
-                // No manifest sets its own size step today: the size controls are the
-                // synthetic ones, whose 8 px step is ComfyUI's floor for every arch, finer
-                // than the 16 px patches most of them work in.
-                step: None,
+                limits: SizeLimits {
+                    min_width: min("width"),
+                    max_width: max("width"),
+                    min_height: min("height"),
+                    max_height: max("height"),
+                },
             }),
             _ => Err(format!("{} has no picture size.", detail.name)),
         }

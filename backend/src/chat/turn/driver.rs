@@ -15,7 +15,8 @@
 //!   on the message as `mask`, so the upload sweep can't delete it, then queues the inpaint
 //!   with the copy;
 //! - a job that finished becomes `output` assets (its gallery rows, by job id) and new
-//!   picture handles, and the step's `<tool_response>` names them.
+//!   picture handles, and the step's `<tool_response>` names them with their size, and says
+//!   whether they have the aspect ratio the call asked for ([`shape_fields`]).
 //!
 //! Every job goes next in line, ahead of waiting Image work (decision 11), and is listed in
 //! `chat_turn_jobs`. Only those jobs drive a turn: a job retried from History or the queue
@@ -53,6 +54,7 @@ use crate::chat::choice::edit::is_installed;
 use crate::chat::events::{ChatJobEnded, ChatJobEnding};
 use crate::chat::job::ChatLlmParams;
 use crate::chat::store::{self, ChatThreadSettings, MESSAGE_GONE, THREAD_GONE};
+use crate::chat::tools::aspect::Aspect;
 use crate::chat::tools::host::{AppToolHost, ToolHost};
 use crate::chat::tools::schema::tool_schemas;
 use crate::chat::tools::{self, FollowUp, JobSpec, Queued, ToolContext, ToolResult, ToolStep};
@@ -420,6 +422,9 @@ struct OpenCall {
     images: Vec<String>,
     /// How "keep untouched areas" went on its first picture that ran the pass.
     kept: Option<KeepUntouchedRecord>,
+    /// The aspect ratio the call asked for (`generate_image`'s `aspect`), checked against
+    /// what it made.
+    aspect: Option<Aspect>,
 }
 
 /// One running turn.
@@ -742,6 +747,7 @@ impl RunningTurn {
             blueprint_id: planned.as_ref().ok().and_then(step_blueprint),
             images: Vec::new(),
             kept: None,
+            aspect: tools::args::check(call).ok().and_then(|args| args.aspect()),
         });
         let queued = tools::queue(planned?, &tools);
         self.record_jobs(host, &queued_ids(&queued));
@@ -928,6 +934,13 @@ impl RunningTurn {
         if let Some(kept) = &call.kept {
             response.insert("kept_untouched".into(), json!(kept_note(kept)));
         }
+        let size = call
+            .images
+            .first()
+            .and_then(|handle| self.history.pictures.get(handle))
+            .map(|info| (info.width, info.height))
+            .filter(|(width, height)| *width > 0 && *height > 0);
+        shape_fields(&mut response, size, call.aspect);
         self.close(true, Value::Object(response));
     }
 
@@ -989,6 +1002,36 @@ fn failure(err: &str, images: &[String]) -> String {
         response.insert("new_images".into(), json!(images));
     }
     Value::Object(response).to_string()
+}
+
+/// Add what a `<tool_response>` says about the shape of the pictures a call made (#450):
+/// their `size` (`"1280x720"`, the first picture's, as a batch shares one), and, when the
+/// call asked for `asked`, `aspect` when they have it or `aspect_note` when they don't, so
+/// the reply never claims a shape it didn't get. Nothing is added for an unknown size.
+fn shape_fields(
+    response: &mut Map<String, Value>,
+    size: Option<(u32, u32)>,
+    asked: Option<Aspect>,
+) {
+    let Some((width, height)) = size else {
+        return;
+    };
+    response.insert("size".into(), json!(format!("{width}x{height}")));
+    match asked {
+        Some(aspect) if aspect.matches(width, height) => {
+            response.insert("aspect".into(), json!(aspect.to_string()));
+        }
+        Some(aspect) => {
+            response.insert(
+                "aspect_note".into(),
+                json!(format!(
+                    "It was asked for {aspect}, but the picture is {width}x{height}, which is \
+                     not {aspect}. Tell the user its real shape."
+                )),
+            );
+        }
+        None => {}
+    }
 }
 
 /// What a `<tool_response>` says about a "keep untouched areas" pass.

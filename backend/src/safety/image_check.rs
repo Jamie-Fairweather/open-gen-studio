@@ -17,7 +17,7 @@
 use super::vit::{Vit, VitConfig};
 use crate::catalog_license::{CatalogLicense, APACHE_2_0};
 use crate::ipc::CatalogOrigin;
-use crate::model_assets::InstalledModels;
+use crate::model_assets::{InstalledModels, KnownFile};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -81,6 +81,15 @@ pub(crate) fn uses_a_picture(values: &HashMap<String, Value>) -> Result<bool, St
 /// The classifier file's path under the models folder.
 fn model_rel_path() -> PathBuf {
     MODEL_REL_PATH.split('/').collect()
+}
+
+/// The classifier file as a catalog lists it, so Storage's "unused model files" counts it as
+/// in use (it is needed by every Official Blueprint, and would only download again).
+pub(crate) fn known_file() -> KnownFile {
+    KnownFile {
+        rel: model_rel_path(),
+        url: MODEL_URL.into(),
+    }
 }
 
 /// True when the classifier is installed (downloaded and still its recorded size).
@@ -285,7 +294,11 @@ pub(crate) mod tests {
             "{MODEL_URL}"
         );
         assert!(MODEL_URL.ends_with("/model.safetensors"));
+        // What the catalog lists is the file the download writes.
+        let listed = known_file();
+        assert_eq!(listed.url, MODEL_URL);
         let models = Path::new("C:/lib/models");
+        assert_eq!(models.join(&listed.rel), model_dest(models));
         assert_eq!(
             model_dest(models),
             models

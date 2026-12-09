@@ -6,8 +6,9 @@
 //!   ([`safe_path`]);
 //! - the install ledger recorded it as a download and it is still that file (same size), so
 //!   a file the user placed or replaced is never touched;
-//! - no other pack of any kind (Blueprint, LoRA, upscaler, Prompt Tools) that is
-//!   installed, or still has a download queued, running or paused, lists it.
+//! - no other pack of any kind (Blueprint, LoRA, upscaler, ControlNet, Prompt Tools, the
+//!   image safety check) that is installed, or still has a download queued, running or
+//!   paused, lists it.
 //!
 //! First, removal is refused while a GPU job in the queue still uses the pack, and the
 //! pack's own downloads are cancelled. ComfyUI is asked to unload its models, since on
@@ -17,6 +18,8 @@
 //! Settings > Storage uses the same rules for "unused model files" ([`orphaned_models`]):
 //! recorded downloads that no pack of any kind lists any more (a Blueprint edited or deleted,
 //! an Official one an update dropped, or a file a Delete couldn't remove while it was locked).
+//! The image safety check's classifier is listed as a pack of its own ([`PackRef::SafetyCheck`])
+//! so it is never one of them: Official Blueprints need it, and it would only download again.
 
 use std::collections::HashSet;
 use std::fs;
@@ -34,6 +37,7 @@ use crate::db::Job;
 use crate::download_manager::DownloadSpec;
 use crate::model_assets::{self, file_identity, InstalledModels, KnownFile};
 use crate::prompt_tools::PromptToolsModelId;
+use crate::safety::image_check;
 use crate::{comfy, download_manager, generate, gpu_jobs, loras, prompt_tools, relocating};
 use crate::{safe_path, upscale};
 
@@ -64,6 +68,9 @@ pub(crate) enum PackRef {
     PromptTools(PromptToolsModelId),
     /// The Prompt Tools model older builds installed (Qwen3-VL), while its files are there.
     LegacyPromptTools,
+    /// The image safety check's classifier ([`crate::safety::image_check`]), which every
+    /// Official Blueprint needs. Nothing uninstalls it; it is listed so it is never unused.
+    SafetyCheck,
 }
 
 /// A pack and every model file it needs. The pack is installed when all of them are.
@@ -425,16 +432,27 @@ fn remove_with_retry(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Every pack of every kind, with its files.
-fn all_packs(app: &AppHandle) -> Vec<PackFiles> {
-    let mut packs = blueprints::pack_files(app);
-    packs.extend(loras::pack_files(app));
-    packs.extend(upscale::pack_files());
+/// The packs the app itself ships, the same in every library: upscalers, ControlNet and
+/// style reference models, each Prompt Tools model and the image safety check.
+fn built_in_packs() -> Vec<PackFiles> {
+    let mut packs = upscale::pack_files();
     packs.extend(crate::control_models::pack_files());
     packs.extend(PromptToolsModelId::ALL.into_iter().map(|model| PackFiles {
         pack: PackRef::PromptTools(model),
         files: vec![model.known_file()],
     }));
+    packs.push(PackFiles {
+        pack: PackRef::SafetyCheck,
+        files: vec![image_check::known_file()],
+    });
+    packs
+}
+
+/// Every pack of every kind, with its files.
+fn all_packs(app: &AppHandle) -> Vec<PackFiles> {
+    let mut packs = blueprints::pack_files(app);
+    packs.extend(loras::pack_files(app));
+    packs.extend(built_in_packs());
     // Listed so "unused model files" leaves the old model to its own Storage row.
     match InstalledModels::load(app) {
         Ok(installed) => packs.push(PackFiles {
@@ -1132,6 +1150,43 @@ mod tests {
         let mut want = unused.to_vec();
         want.sort_unstable();
         assert_eq!(doomed, want);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_image_safety_model_is_never_an_unused_file() {
+        // #474: the classifier every Official Blueprint needs was listed by no catalog, so
+        // Storage always offered it as unused (and it would only download again).
+        let root = temp_root("uninstall-safety-model");
+        let safety = image_check::MODEL_REL_PATH;
+        let stray = "unet/old.safetensors";
+        for f in [safety, stray] {
+            put(&root, f, b"weights");
+        }
+        let installed = ledger(&root, &[safety, stray]);
+
+        let plan = plan_orphans(&installed, &built_in_packs(), &[]);
+        let doomed: Vec<&str> = plan.doomed.iter().map(|d| d.rel.as_str()).collect();
+        assert_eq!(doomed, vec![stray]);
+
+        // Nothing uninstalls it either: no target owns its pack, so while it is installed
+        // it protects its file.
+        let listed = built_in_packs()
+            .into_iter()
+            .find(|p| p.pack == PackRef::SafetyCheck)
+            .unwrap();
+        let ready = InstalledModels::new(
+            root.clone(),
+            vec![ModelAsset {
+                rel_path: safety.into(),
+                url: image_check::MODEL_URL.into(),
+                size: fs::metadata(root.join(rel(safety))).unwrap().len(),
+                sha256: None,
+                completed_at: 1,
+            }],
+        );
+        let protected = protected_files(&[listed], Target::Blueprint("flux-dev"), &ready, &[]);
+        assert!(protected.contains(&file_identity(&rel(safety)).unwrap()));
         let _ = fs::remove_dir_all(&root);
     }
 

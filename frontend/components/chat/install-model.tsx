@@ -1,7 +1,7 @@
 "use client"
 
 import { CheckIcon, DownloadIcon } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { formatPct, jobPct } from "@/components/catalog/download-progress"
 import { LicenseLine } from "@/components/catalog/license-info"
 import {
@@ -55,10 +55,9 @@ type CatalogRowState = {
 
 /**
  * The state of the Catalog row `part` names, from the same lists and download queue the
- * Catalog and Image mode read, so an install started anywhere shows here too. Null for no
- * part.
+ * Catalog and Image mode read, so an install started anywhere shows here too.
  */
-function useCatalogRow(part: InstallModelPart | null): CatalogRowState | null {
+function useCatalogRow(part: InstallModelPart): CatalogRowState {
   const upscalers = useStudioStore((s) => s.upscaleModels)
   const controlModels = useStudioStore((s) => s.controlModelsCatalog)
   const loadControlModels = useStudioStore((s) => s.loadControlModels)
@@ -67,7 +66,7 @@ function useCatalogRow(part: InstallModelPart | null): CatalogRowState | null {
   const upscaleBusy = useStudioSelector(selectUpscaleBusyIds)
   const controlBusy = useStudioSelector(selectControlModelBusyIds)
 
-  const needsControlModels = part?.kind === "control-model"
+  const needsControlModels = part.kind === "control-model"
   useEffect(() => {
     // Chat may open before anything listed the ControlNet catalog. Its load shows its
     // own failure.
@@ -76,7 +75,6 @@ function useCatalogRow(part: InstallModelPart | null): CatalogRowState | null {
     }
   }, [needsControlModels, controlModels, loadControlModels])
 
-  if (!part) return null
   const job = downloadJobFor(snapshot, part.kind, part.id)
   const base = { job, sizeBytes: part.sizeBytes }
   switch (part.kind) {
@@ -136,14 +134,22 @@ export type InstallModelProps = {
  * is the only way from the chat. Nothing for a message that names no model.
  */
 export function InstallModel({ message }: InstallModelProps) {
+  const isReply = message.role === "assistant"
+  const partsJson = message.partsJson
+  // Parsed once per reply, not on every download tick.
+  const part = useMemo(
+    () => (isReply ? partsInstallModel(parseChatParts(partsJson)) : null),
+    [isReply, partsJson]
+  )
+  // Only a reply that names a model follows the lists and the download queue.
+  return part ? <InstallModelCard part={part} /> : null
+}
+
+/** The card for `part`, live from the store. */
+function InstallModelCard({ part }: { part: InstallModelPart }) {
   const install = useStudioStore((s) => s.installCatalogRow)
   const [starting, setStarting] = useState(false)
-  const part =
-    message.role === "assistant"
-      ? partsInstallModel(parseChatParts(message.partsJson))
-      : null
   const row = useCatalogRow(part)
-  if (!part || !row) return null
 
   const { name, ready, job, license, sizeBytes } = row
   const busy = row.busy || starting

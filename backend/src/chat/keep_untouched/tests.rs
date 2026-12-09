@@ -457,6 +457,42 @@ fn robot_on_white_lines_up_without_a_move() {
     assert_untouched_outside_mask(&original, &out, &mask);
 }
 
+/// Real edits moved by hand by a few pixels, as some Edit models do, are lined up again and
+/// measure the same as unmoved. The median score of a smooth picture drops little at the
+/// true shift (0.46 ΔE for 03, 0.18 for 09), so a margin between moves stopped the search
+/// a pixel short and outlined every edge: 03 measured 12% and 09 20% changed.
+#[test]
+fn a_shifted_real_edit_is_lined_up() {
+    let dir = fixtures_root().join("flux3-image-klein");
+    let check = |nn: &str, (sx, sy): (i32, i32), lo: f32, hi: f32| {
+        let original = image::open(dir.join(format!("{nn}_original.png"))).unwrap();
+        let edit = image::open(dir.join(format!("{nn}_edit.png")))
+            .unwrap()
+            .to_rgb8();
+        let (w, h) = edit.dimensions();
+        let shifted = RgbImage::from_fn(w, h, |x, y| {
+            let x = (x as i32 - sx).clamp(0, w as i32 - 1) as u32;
+            let y = (y as i32 - sy).clamp(0, h as i32 - 1) as u32;
+            *edit.get_pixel(x, y)
+        });
+        let outcome = keep_untouched(
+            &original,
+            &DynamicImage::ImageRgb8(shifted),
+            &KeepUntouchedParams::default(),
+        );
+        let (_, _, changed) = applied(outcome);
+        assert!(
+            (lo..=hi).contains(&changed),
+            "{nn} moved by ({sx}, {sy}): changed {changed}"
+        );
+    };
+    // The same ranges as their `NN_expect.json`.
+    std::thread::scope(|s| {
+        s.spawn(|| check("03", (3, -1), 0.06, 0.09));
+        s.spawn(|| check("09", (5, 3), 0.001, 0.0025));
+    });
+}
+
 /// Timing on a 2 MP original with a ~1 MP edit. Run it with
 /// `cargo test --release -- --ignored keep_untouched_timing --nocapture`.
 #[test]

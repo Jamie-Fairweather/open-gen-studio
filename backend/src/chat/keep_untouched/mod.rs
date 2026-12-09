@@ -40,10 +40,12 @@
 //! The rest held:
 //!
 //! - **Alignment.** Every FLUX 3 Klein pair lines up with no move, so `align_px` (8) has
-//!   plenty of room. The search now needs a candidate to beat the best so far by half a ΔE
-//!   before it moves the edit (`align::MIN_GAIN`). Without that, the robot pair (10, put
-//!   on white) "found" a 6 px shift and a 2% zoom on noise in its flat background, and
-//!   pairs 01 and 05 took a 1 px shift that scored only 0.07 and 0.23 ΔE better.
+//!   plenty of room. The search now only moves the edit when its best shift or zoom scores
+//!   at least 0.1 ΔE better than no move (`align::MIN_GAIN`). Without that, the robot pair
+//!   (10, put on white) "found" a 6 px shift and a 2% zoom on its flat background, and
+//!   pair 01 took a 1 px shift that scored only 0.06 ΔE better. The margin is small on
+//!   purpose: these pairs shifted by hand by 3 to 5 px score only 0.13 ΔE or more better
+//!   at their true shift, and are still lined up (`a_shifted_real_edit_is_lined_up`).
 //! - **CIE76 is good enough.** The unchanged areas score a median ΔE of 0.9 to 2.3, and 90%
 //!   of all pixels score under 4.7 on the local edits. Real changes score 50 to 110. The
 //!   threshold sat at `min_delta` (6) on every opaque pair but the sign (6.2) and the

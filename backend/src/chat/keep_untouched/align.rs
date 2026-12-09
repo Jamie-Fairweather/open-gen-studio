@@ -23,16 +23,24 @@ const WIDE_SHARE: f32 = 0.2;
 const WIDE_SCALES: [f32; 5] = [1.0, 0.95, 1.05, 0.9, 1.1];
 /// About how many pixels each move-search score looks at.
 const WIDE_SAMPLES: usize = 4_000;
-/// How much lower a candidate's score must be to replace the best so far, in ΔE (a fifth of
-/// the smallest difference people see).
+/// How much lower the best shift or zoom must score than no move before the local search
+/// moves the edit, in ΔE.
 ///
 /// On a picture that is mostly flat, such as a mascot on plain white, the median score is
-/// the flat area's noise whatever the shift, so without a margin a shift or zoom that wins
-/// by a sliver of noise is kept. The real robot pair (`fixtures/flux3-image-klein/10`, put
-/// on white) picked a 6 px shift and a 2% zoom over no move, scoring 0.29 against 0.30,
-/// and the moved edit then marked the whole robot's outline as changed. A real
-/// misalignment of a textured picture costs several ΔE, far more than this.
-const MIN_GAIN: f32 = 0.5;
+/// mostly the flat area's noise whatever the shift, so without a margin a shift or zoom
+/// that wins by a sliver is kept. The real robot pair (`fixtures/flux3-image-klein/10`, put
+/// on white) picked a 6 px shift and a 2% zoom over no move, scoring 0.23 against 0.29,
+/// and the moved edit then marked the whole robot's outline as changed.
+///
+/// It has to stay small. The median moves little even for a real shift, because blurred
+/// smooth areas barely change when shifted, while every edge does. The real FLUX 3 Klein
+/// edits shifted by hand score only 0.13 to 2.7 better at their true 3 to 5 px shift than
+/// at no move (0.13 is the calm sea of pair 09), and 0.04 to 0.3 at a 1 px shift. So a
+/// 1 px shift on a smooth picture is still missed, but a few pixels are found.
+///
+/// The margin is only against no move, never between two moves: a margin between moves
+/// stops the search short of the true shift, and a pixel short marks every edge as changed.
+const MIN_GAIN: f32 = 0.1;
 
 /// A small shift and zoom that maps a pixel of the original to where the same content sits in
 /// the edit. Shifts are in pixels of the picture it was found on; the zoom is around the
@@ -131,6 +139,7 @@ pub(super) fn align(o: &Planes, e: &Planes, p: &KeepUntouchedParams) -> Alignmen
     search.refine(1.0, REFINE_SCALE);
     search.refit_offset();
     search.refine(1.0, REFINE_SCALE);
+    search.prefer_no_move();
     let (transform, score) = search.best;
     let offset = search.offset;
     let moved = score > p.align_max && moved_further(o, e, offset, p);
@@ -227,16 +236,28 @@ impl<'a> Search<'a> {
         self.best.1 = self.score(&t);
     }
 
-    /// Keeps `t` when it is within reach and scores clearly better than the best so far: by
-    /// at least [`MIN_GAIN`].
+    /// Keeps `t` when it is within reach and scores clearly better than the best so far.
     fn consider(&mut self, t: Transform) {
         let (rx, ry, zoom) = self.reach;
         if t.dx.abs() > rx + 1e-4 || t.dy.abs() > ry + 1e-4 || (t.scale - 1.0).abs() > zoom + 1e-4 {
             return;
         }
         let s = self.score(&t);
-        if s < self.best.1 - MIN_GAIN {
+        if s < self.best.1 - 1e-4 {
             self.best = (t, s);
+        }
+    }
+
+    /// Goes back to no move unless the best candidate scores at least [`MIN_GAIN`] lower,
+    /// so noise on a mostly flat picture can't move the edit.
+    fn prefer_no_move(&mut self) {
+        if self.best.0.is_identity() {
+            return;
+        }
+        let still = self.score(&Transform::IDENTITY);
+        if still < self.best.1 + MIN_GAIN {
+            self.best = (Transform::IDENTITY, still);
+            self.refit_offset();
         }
     }
 

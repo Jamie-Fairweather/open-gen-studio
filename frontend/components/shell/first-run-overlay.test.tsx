@@ -1876,6 +1876,8 @@ describe("FirstRunOverlay", () => {
     await screen.findByText("Pick your first Blueprint")
     await waitForEnabled("Continue")
     await user.click(screen.getByRole("button", { name: "Continue" }))
+    // No waitFor on purpose: focus must already be on the heading the moment it
+    // appears (same commit), not a task later with <body> focused in between.
     expect(
       await screen.findByRole("heading", { name: "Installing" })
     ).toHaveFocus()

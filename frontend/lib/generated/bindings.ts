@@ -2549,8 +2549,8 @@ export type JobUpdated = {
 } & Job
 
 /**
- *  How "keep untouched areas" runs for one Edit. Every field has the spec's starting value,
- *  so a stored object with missing keys reads back with the defaults.
+ *  How "keep untouched areas" runs for one Edit. Every field has a default, so a stored
+ *  object with missing keys reads back with the defaults.
  *
  *  Distances and sizes are in pixels of the analysis copy (the picture scaled so its long
  *  edge is [`analysis_px`](Self::analysis_px)), or a share of it where the name says so.
@@ -2559,51 +2559,64 @@ export type JobUpdated = {
 export type KeepUntouchedParams = {
   /**  Whether the pass runs at all. The host reads it; [`super::keep_untouched`] doesn't. */
   on?: boolean
-  /**  Long edge of the analysis copy, in pixels. Start: 1024. */
+  /**  Long edge of the analysis copy, in pixels. Default: 1024. */
   analysisPx?: number
   /**
    *  Largest aspect-ratio difference (a share, 0.02 = 2%) before the pass skips as "the
-   *  shape changed". Start: 2%.
+   *  shape changed". Default: 2%.
    */
   aspectTol?: number | null
-  /**  Largest shift tried by the alignment search, each way. Start: 8. */
+  /**  Largest shift tried by the alignment search, each way. Default: 8. */
   alignPx?: number
   /**
    *  Largest median difference score the best alignment may have. Above it, the pass skips
    *  as "the picture moved" when a bigger shift fits, and no score above it is ever treated
-   *  as noise. Start: 8.
+   *  as noise. Default: 8.
    */
   alignMax?: number | null
   /**
    *  Blur applied to both pictures before comparing, so fine texture and VAE noise don't
-   *  count. Start: 1.5 px.
+   *  count. Default: 1.5 px.
    */
   blurSigma?: number | null
-  /**  Smallest difference score that can count as changed. Start: 6. */
+  /**  Smallest difference score that can count as changed. Default: 6. */
   minDelta?: number | null
-  /**  How many spreads above the noise median a score must be to count as changed. Start: 3. */
+  /**
+   *  How many spreads above the noise median a score must be to count as changed.
+   *  Default: 3.
+   */
   k?: number | null
   /**
    *  Changed specks and unchanged holes smaller than this share of the picture are dropped
-   *  or filled. Start: 0.1%.
+   *  or filled. Default: 0.1%.
    */
   minBlob?: number | null
   /**
    *  How far the change mask grows to catch shadows and reflections, as a share of the
-   *  short edge. Start: 1.5%.
+   *  short edge. Default: 1.5%.
    */
   grow?: number | null
-  /**  Width of the mask's soft edge, as a share of the short edge. Start: half of `grow`. */
+  /**  Width of the mask's soft edge, as a share of the short edge. Default: half of `grow`. */
   feather?: number | null
-  /**  Changed share up to which the blend works at full strength. Start: 35%. */
+  /**
+   *  Changed share up to which the blend works at full strength. Default: 45% (the spec
+   *  started at 35%, but a real jacket recolour covered 41% of the picture).
+   */
   softFrom?: number | null
-  /**  Changed share above which the pass skips as "most of the picture changed". Start: 60%. */
+  /**
+   *  Changed share above which the pass skips as "most of the picture changed".
+   *  Default: 60%.
+   */
   skipAbove?: number | null
-  /**  Changed share below which the pass skips as "couldn't find what changed". Start: 0.2%. */
+  /**
+   *  Changed share below which the pass skips as "couldn't find what changed". Default:
+   *  0.1%, the same as `min_blob`, so any change that survives cleaning counts (the spec
+   *  started at 0.2%, which skipped a real small boat at 0.16%).
+   */
   nothingBelow?: number | null
   /**
    *  Also apply the colour match to the edit's kept pixels, so there's no visible seam.
-   *  Start: on.
+   *  Default: on.
    */
   matchOutput?: boolean
 }

@@ -1,4 +1,6 @@
-//! The pass's tuning values (spec section 7, "Values to tune"), with their starting defaults.
+//! The pass's tuning values (spec section 7, "Values to tune"), with their defaults. The
+//! defaults started as the spec's and were tuned on the real edit pairs in `fixtures/`
+//! (#406); the module doc of [`super`] says what changed and why.
 //!
 //! [`KeepUntouchedParams`] rides on a chat Edit job's params next to `blueprintId`
 //! (`GenerateParams::keep_untouched`), never in `values`, and the agent tools fill it from
@@ -7,8 +9,8 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-/// How "keep untouched areas" runs for one Edit. Every field has the spec's starting value,
-/// so a stored object with missing keys reads back with the defaults.
+/// How "keep untouched areas" runs for one Edit. Every field has a default, so a stored
+/// object with missing keys reads back with the defaults.
 ///
 /// Distances and sizes are in pixels of the analysis copy (the picture scaled so its long
 /// edge is [`analysis_px`](Self::analysis_px)), or a share of it where the name says so.
@@ -18,40 +20,45 @@ use specta::Type;
 pub struct KeepUntouchedParams {
     /// Whether the pass runs at all. The host reads it; [`super::keep_untouched`] doesn't.
     pub on: bool,
-    /// Long edge of the analysis copy, in pixels. Start: 1024.
+    /// Long edge of the analysis copy, in pixels. Default: 1024.
     pub analysis_px: u32,
     /// Largest aspect-ratio difference (a share, 0.02 = 2%) before the pass skips as "the
-    /// shape changed". Start: 2%.
+    /// shape changed". Default: 2%.
     pub aspect_tol: f32,
-    /// Largest shift tried by the alignment search, each way. Start: 8.
+    /// Largest shift tried by the alignment search, each way. Default: 8.
     pub align_px: u32,
     /// Largest median difference score the best alignment may have. Above it, the pass skips
     /// as "the picture moved" when a bigger shift fits, and no score above it is ever treated
-    /// as noise. Start: 8.
+    /// as noise. Default: 8.
     pub align_max: f32,
     /// Blur applied to both pictures before comparing, so fine texture and VAE noise don't
-    /// count. Start: 1.5 px.
+    /// count. Default: 1.5 px.
     pub blur_sigma: f32,
-    /// Smallest difference score that can count as changed. Start: 6.
+    /// Smallest difference score that can count as changed. Default: 6.
     pub min_delta: f32,
-    /// How many spreads above the noise median a score must be to count as changed. Start: 3.
+    /// How many spreads above the noise median a score must be to count as changed.
+    /// Default: 3.
     pub k: f32,
     /// Changed specks and unchanged holes smaller than this share of the picture are dropped
-    /// or filled. Start: 0.1%.
+    /// or filled. Default: 0.1%.
     pub min_blob: f32,
     /// How far the change mask grows to catch shadows and reflections, as a share of the
-    /// short edge. Start: 1.5%.
+    /// short edge. Default: 1.5%.
     pub grow: f32,
-    /// Width of the mask's soft edge, as a share of the short edge. Start: half of `grow`.
+    /// Width of the mask's soft edge, as a share of the short edge. Default: half of `grow`.
     pub feather: f32,
-    /// Changed share up to which the blend works at full strength. Start: 35%.
+    /// Changed share up to which the blend works at full strength. Default: 45% (the spec
+    /// started at 35%, but a real jacket recolour covered 41% of the picture).
     pub soft_from: f32,
-    /// Changed share above which the pass skips as "most of the picture changed". Start: 60%.
+    /// Changed share above which the pass skips as "most of the picture changed".
+    /// Default: 60%.
     pub skip_above: f32,
-    /// Changed share below which the pass skips as "couldn't find what changed". Start: 0.2%.
+    /// Changed share below which the pass skips as "couldn't find what changed". Default:
+    /// 0.1%, the same as `min_blob`, so any change that survives cleaning counts (the spec
+    /// started at 0.2%, which skipped a real small boat at 0.16%).
     pub nothing_below: f32,
     /// Also apply the colour match to the edit's kept pixels, so there's no visible seam.
-    /// Start: on.
+    /// Default: on.
     pub match_output: bool,
 }
 
@@ -69,9 +76,9 @@ impl Default for KeepUntouchedParams {
             min_blob: 0.001,
             grow: 0.015,
             feather: 0.0075,
-            soft_from: 0.35,
+            soft_from: 0.45,
             skip_above: 0.60,
-            nothing_below: 0.002,
+            nothing_below: 0.001,
             match_output: true,
         }
     }
@@ -116,7 +123,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_match_the_spec_table() {
+    fn defaults_are_the_tuned_values() {
         let p = KeepUntouchedParams::default();
         assert!(p.on);
         assert_eq!(p.analysis_px, 1024);
@@ -129,9 +136,10 @@ mod tests {
         assert_eq!(p.min_blob, 0.001);
         assert_eq!(p.grow, 0.015);
         assert_eq!(p.feather, p.grow / 2.0);
-        assert_eq!(p.soft_from, 0.35);
+        assert_eq!(p.soft_from, 0.45);
         assert_eq!(p.skip_above, 0.60);
-        assert_eq!(p.nothing_below, 0.002);
+        assert_eq!(p.nothing_below, 0.001);
+        assert_eq!(p.nothing_below, p.min_blob);
         assert!(p.match_output);
     }
 

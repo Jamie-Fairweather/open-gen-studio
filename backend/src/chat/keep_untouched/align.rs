@@ -23,6 +23,16 @@ const WIDE_SHARE: f32 = 0.2;
 const WIDE_SCALES: [f32; 5] = [1.0, 0.95, 1.05, 0.9, 1.1];
 /// About how many pixels each move-search score looks at.
 const WIDE_SAMPLES: usize = 4_000;
+/// How much lower a candidate's score must be to replace the best so far, in ΔE (a fifth of
+/// the smallest difference people see).
+///
+/// On a picture that is mostly flat, such as a mascot on plain white, the median score is
+/// the flat area's noise whatever the shift, so without a margin a shift or zoom that wins
+/// by a sliver of noise is kept. The real robot pair (`fixtures/flux3-image-klein/10`, put
+/// on white) picked a 6 px shift and a 2% zoom over no move, scoring 0.29 against 0.30,
+/// and the moved edit then marked the whole robot's outline as changed. A real
+/// misalignment of a textured picture costs several ΔE, far more than this.
+const MIN_GAIN: f32 = 0.5;
 
 /// A small shift and zoom that maps a pixel of the original to where the same content sits in
 /// the edit. Shifts are in pixels of the picture it was found on; the zoom is around the
@@ -217,14 +227,15 @@ impl<'a> Search<'a> {
         self.best.1 = self.score(&t);
     }
 
-    /// Keeps `t` when it is within reach and scores clearly better than the best so far.
+    /// Keeps `t` when it is within reach and scores clearly better than the best so far: by
+    /// at least [`MIN_GAIN`].
     fn consider(&mut self, t: Transform) {
         let (rx, ry, zoom) = self.reach;
         if t.dx.abs() > rx + 1e-4 || t.dy.abs() > ry + 1e-4 || (t.scale - 1.0).abs() > zoom + 1e-4 {
             return;
         }
         let s = self.score(&t);
-        if s < self.best.1 - 1e-4 {
+        if s < self.best.1 - MIN_GAIN {
             self.best = (t, s);
         }
     }
@@ -353,6 +364,44 @@ mod tests {
         let t = align(&o, &e, &p).transform;
         assert!(t.dx.abs() <= p.align_px as f32 && t.dy.abs() <= p.align_px as f32);
         assert!((t.scale - 1.0).abs() <= LOCAL_ZOOM + 1e-4);
+    }
+
+    #[test]
+    fn a_mostly_flat_picture_isnt_moved_by_its_noise() {
+        // A small textured patch on flat white, with different faint noise in each copy:
+        // every shift scores about the same, and none should win on noise alone.
+        let flat = |seed: u64| {
+            let (w, h) = (160, 120);
+            let detail = pattern(w, h, 0.0, 0.0);
+            let mut state = seed;
+            let mut noise = move || {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state % 1001) as f32 / 1000.0 - 0.5
+            };
+            let mut c = [Vec::new(), Vec::new(), Vec::new()];
+            for y in 0..h {
+                for x in 0..w {
+                    let i = y * w + x;
+                    let patch = (60..100).contains(&x) && (40..80).contains(&y);
+                    for (ch, plane) in c.iter_mut().enumerate() {
+                        let base = if patch {
+                            detail.c[ch][i]
+                        } else if ch == 0 {
+                            98.0
+                        } else {
+                            0.0
+                        };
+                        plane.push(base + 0.6 * noise());
+                    }
+                }
+            }
+            Planes { w, h, c }
+        };
+        let found = align(&flat(1), &flat(2), &KeepUntouchedParams::default());
+        assert_eq!(found.transform, Transform::IDENTITY);
+        assert!(!found.moved);
     }
 
     #[test]

@@ -3,7 +3,9 @@
 
 use super::*;
 use image::{Rgb, RgbaImage};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 /// A colourful, textured scene with its content moved by `(sx, sy)` pixels. No grey areas,
 /// so a colour swap changes nearly every pixel.
@@ -235,11 +237,14 @@ fn overall_brightness_shift_still_finds_only_the_local_change() {
 #[test]
 fn big_change_fades_towards_the_edit_by_the_soft_blend() {
     let original = scene(320, 240, 0.0, 0.0);
-    // The left 45% is repainted; the rest gets a tint too faint to count as changed.
+    // The left 45% is repainted; the rest gets a tint too faint to count as changed. Past
+    // half the picture, the alignment's median would sit in the repainted area, so the
+    // soft blend starts lower here than its default.
     let mut edit = original.clone();
     brighten(&mut edit, 6);
     paint(&mut edit, 0, 0, 144, 240, [240, 30, 30]);
     let p = KeepUntouchedParams {
+        soft_from: 0.35,
         match_output: false,
         ..KeepUntouchedParams::default()
     };
@@ -322,57 +327,134 @@ struct Expect {
     changed: Option<[f32; 2]>,
 }
 
-/// Runs every `fixtures/<blueprint-id>/NN_original.png` + `NN_edit.png` pair and checks it
-/// against its `NN_expect.json` when there is one. Passes when the folder holds no pairs.
-#[test]
-fn fixture_pairs_match_their_expectations() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/chat/keep_untouched/fixtures");
-    let Ok(blueprints) = std::fs::read_dir(&root) else {
-        return;
+/// The checked-in fixture folder, one subfolder per Blueprint id.
+fn fixtures_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("src/chat/keep_untouched/fixtures")
+}
+
+/// Every fixture pair as its Blueprint folder and its `NN`, in order.
+fn fixture_pairs() -> Vec<(PathBuf, String)> {
+    let Ok(blueprints) = std::fs::read_dir(fixtures_root()) else {
+        return Vec::new();
     };
+    let mut pairs = Vec::new();
     for dir in blueprints
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.is_dir())
     {
-        let mut names: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap()
-            .flatten()
-            .filter_map(|e| e.file_name().into_string().ok())
-            .filter_map(|n| n.strip_suffix("_original.png").map(str::to_owned))
-            .collect();
-        names.sort();
-        for nn in names {
-            let label = format!("{}/{nn}", dir.display());
-            let original = image::open(dir.join(format!("{nn}_original.png"))).unwrap();
-            let edit = image::open(dir.join(format!("{nn}_edit.png")))
-                .unwrap_or_else(|e| panic!("{label}: no edit: {e}"));
-            let outcome = keep_untouched(&original, &edit, &KeepUntouchedParams::default());
-            let (got, changed) = match &outcome {
-                Outcome::Applied { image, changed, .. } => {
-                    assert_eq!(image.dimensions(), original.dimensions(), "{label}");
-                    ("applied".to_owned(), Some(*changed))
-                }
-                Outcome::Skipped { reason } => (
-                    serde_json::to_value(reason)
-                        .unwrap()
-                        .as_str()
-                        .unwrap()
-                        .to_owned(),
-                    None,
-                ),
-            };
-            let expect_path = dir.join(format!("{nn}_expect.json"));
-            let Ok(text) = std::fs::read_to_string(&expect_path) else {
-                continue;
-            };
-            let expect: Expect = serde_json::from_str(&text).unwrap();
-            assert_eq!(got, expect.outcome, "{label}");
-            if let (Some([lo, hi]), Some(c)) = (expect.changed, changed) {
-                assert!(c >= lo && c <= hi, "{label}: changed {c} not in {lo}–{hi}");
+        for name in std::fs::read_dir(&dir).unwrap().flatten() {
+            let name = name.file_name().into_string().unwrap_or_default();
+            if let Some(nn) = name.strip_suffix("_original.png") {
+                pairs.push((dir.clone(), nn.to_owned()));
             }
         }
     }
+    pairs.sort();
+    pairs
+}
+
+/// Runs one fixture pair with the default settings and checks it against its
+/// `NN_expect.json`, when there is one. An applied pair must also come back at the
+/// original's size and, below the soft blend, keep the original's exact pixels outside the
+/// change mask.
+fn check_fixture_pair(dir: &Path, nn: &str) -> Result<(), String> {
+    let open = |name: String| image::open(dir.join(&name)).map_err(|e| format!("{name}: {e}"));
+    let original = open(format!("{nn}_original.png"))?;
+    let edit = open(format!("{nn}_edit.png"))?;
+    let p = KeepUntouchedParams::default();
+    let (got, changed) = match keep_untouched(&original, &edit, &p) {
+        Outcome::Applied {
+            image,
+            change_mask,
+            changed,
+            ..
+        } => {
+            if image.dimensions() != original.dimensions() {
+                return Err(format!("blend is {:?}", image.dimensions()));
+            }
+            if changed <= p.soft_from {
+                let o = original.to_rgb8();
+                let drifted = o
+                    .pixels()
+                    .zip(image.pixels())
+                    .zip(change_mask.pixels())
+                    .filter(|((a, b), m)| m.0[0] == 0 && a != b)
+                    .count();
+                if drifted > 0 {
+                    return Err(format!(
+                        "{drifted} pixels outside the mask aren't the original's"
+                    ));
+                }
+            }
+            ("applied".to_owned(), Some(changed))
+        }
+        Outcome::Skipped { reason } => {
+            let name = serde_json::to_value(reason).map_err(|e| e.to_string())?;
+            (name.as_str().unwrap_or_default().to_owned(), None)
+        }
+    };
+    let Ok(text) = std::fs::read_to_string(dir.join(format!("{nn}_expect.json"))) else {
+        return Ok(());
+    };
+    let expect: Expect = serde_json::from_str(&text).map_err(|e| format!("expect: {e}"))?;
+    if got != expect.outcome {
+        return Err(format!("got {got}, expected {}", expect.outcome));
+    }
+    if let (Some([lo, hi]), Some(c)) = (expect.changed, changed) {
+        if !(lo..=hi).contains(&c) {
+            return Err(format!("changed {c} not in {lo}–{hi}"));
+        }
+    }
+    Ok(())
+}
+
+/// Runs every `fixtures/<blueprint-id>/NN_original.png` + `NN_edit.png` pair and checks it
+/// against its `NN_expect.json` when there is one. Passes when the folder holds no pairs.
+///
+/// A pair takes a few seconds in a debug build, so the pairs run side by side, one per core.
+#[test]
+fn fixture_pairs_match_their_expectations() {
+    let pairs = fixture_pairs();
+    let next = AtomicUsize::new(0);
+    let failures = Mutex::new(Vec::new());
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(pairs.len());
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| {
+                while let Some((dir, nn)) = pairs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if let Err(why) = check_fixture_pair(dir, nn) {
+                        let label = format!("{}/{nn}", dir.display());
+                        failures.lock().unwrap().push(format!("{label}: {why}"));
+                    }
+                }
+            });
+        }
+    });
+    let failures = failures.into_inner().unwrap();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The robot pair put on white (its original's colour without the alpha) is a mostly flat
+/// picture. Its alignment must not take a shift from the flat background's noise: before
+/// `align::MIN_GAIN` it moved the edit 6 px and zoomed it 2%, which marked the robot's
+/// whole outline as changed (16.5% instead of about 9.5%).
+#[test]
+fn robot_on_white_lines_up_without_a_move() {
+    let dir = fixtures_root().join("flux3-image-klein");
+    let original = image::open(dir.join("10_original.png")).unwrap().to_rgb8();
+    let edit = image::open(dir.join("10_edit.png")).unwrap();
+    let outcome = keep_untouched(
+        &DynamicImage::ImageRgb8(original.clone()),
+        &edit,
+        &KeepUntouchedParams::default(),
+    );
+    let (out, mask, changed) = applied(outcome);
+    // The hard hat, plus the head outline under it that the model redrew.
+    assert!((0.07..=0.12).contains(&changed), "{changed}");
+    assert_untouched_outside_mask(&original, &out, &mask);
 }
 
 /// Timing on a 2 MP original with a ~1 MP edit. Run it with

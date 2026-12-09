@@ -29,3 +29,20 @@ Notes:
 - **09:** the added boat is very small (far right, on the horizon).
 - **10:** the original was made transparent by a script after it was generated. A flood fill from the edges turned the white background and the soft floor shadow see-through, with a 1–2 px soft edge, and left the colour under the transparent pixels as it was. ComfyUI's image loader drops the alpha, so the Edit saw the robot on white and gave back an opaque picture with a white background and the floor shadow. Seed 3970114 was picked over 3970010 because that robot's white head merged with the white background.
 - None of these edits moved or zoomed the picture: each lines up with its original within a pixel or two.
+
+What the pass does with each pair at the default settings (locked in by each `NN_expect.json`, #406):
+
+| NN  | Outcome                              | Changed share |
+| --- | ------------------------------------ | ------------- |
+| 01  | applied                              | about 41%     |
+| 02  | applied                              | about 16%     |
+| 03  | applied                              | about 7.5%    |
+| 04  | applied                              | about 1.6%    |
+| 05  | skipped: most of the picture changed | about 64%     |
+| 06  | applied                              | about 17%     |
+| 07  | applied                              | about 4.3%    |
+| 08  | skipped: couldn't find what changed  | none          |
+| 09  | applied                              | about 0.16%   |
+| 10  | skipped: transparent background      | —             |
+
+- **10 put on white** (its original's colour without the alpha) is checked too, by `robot_on_white_lines_up_without_a_move`: it is applied at about 9.5% (the hat and the head outline the model redrew), with no shift or zoom.

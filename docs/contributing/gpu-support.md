@@ -64,7 +64,7 @@ Chat's model and an image model won't share a 16 GB card, so the app keeps one k
 
 How to measure:
 
-- Use a dev build with Chat on (`localStorage.setItem('ogs.chat','1')`). Time each call from queueing to finish.
+- Use a dev build. Time each call from queueing to finish.
 - **Cold load:** reboot first, so the model file isn't in the Windows file cache, then time the first chat message. **First call, file cached:** the same with the file already read once since boot.
 - **VRAM:** the most the card used (Task Manager's dedicated GPU memory, or `nvidia-smi`).
 - **Right after an image Job, no `/free`:** run an image Job, then a chat message with the free skipped, and note whether it runs out of memory and how long it takes. The app always frees between kinds, so this needs a throwaway local build where `needs_free` in `gpu_jobs/vram.rs` returns false for chat after an image Job. It shows whether keeping both models loaded (a later idea) could work on that card; the 4B on 8 GB cards already spills into system memory.

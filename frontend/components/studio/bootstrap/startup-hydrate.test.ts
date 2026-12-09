@@ -74,9 +74,12 @@ vi.mock("@/lib/notify", async () => {
   return createNotifyMock()
 })
 
-// Chat mode's flag: off unless a test turns it on.
-const chatFlag = vi.hoisted(() => ({ on: false }))
-vi.mock("@/lib/chat/flag", () => ({ chatEnabled: () => chatFlag.on }))
+// Chat mode's flag: off unless a test turns it on, or `null` for the real flag as shipped.
+const chatFlag = vi.hoisted(() => ({ on: false as boolean | null }))
+vi.mock("@/lib/chat/flag", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/chat/flag")>()
+  return { ...real, chatEnabled: () => chatFlag.on ?? real.chatEnabled() }
+})
 
 vi.mock("@/components/studio/store", async () => {
   const { createTestStudioStore } = await import("@/test/create-test-store")
@@ -1453,6 +1456,24 @@ describe("startup landing mode", () => {
     expect(useStudioStore.getState().lastStudioPath).toBe(
       "/tools/prompt-enhancer"
     )
+  })
+
+  it("reopens where it was left with the flag as the app ships it", async () => {
+    chatFlag.on = null
+    host.listSettings.mockResolvedValue({
+      ...done,
+      ui_last_mode: "studio",
+      [SETTING_STUDIO_SESSION]: session("/tools/prompt-enhancer"),
+    })
+    await runStartupLoad(router)
+    // A user who was on Tools still comes back to Tools.
+    expect(router.replace).toHaveBeenCalledWith("/tools/prompt-enhancer")
+    expect(router.replace).not.toHaveBeenCalledWith("/chat")
+
+    router.replace.mockClear()
+    host.listSettings.mockResolvedValue({ ...done, ui_last_mode: "chat" })
+    await runStartupLoad(router)
+    expect(router.replace).toHaveBeenCalledWith("/chat")
   })
 
   it("reopens in Studio, on its last page, when it was closed in Studio or never saved a mode", async () => {

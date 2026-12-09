@@ -84,8 +84,13 @@ vi.mock("next/link", () => ({
     </a>
   ),
 }))
+// The real flag, as the app ships it, unless a test turns Chat off to check the old nav.
+const chatOff = vi.hoisted(() => ({ value: false }))
+vi.mock("@/lib/chat/flag", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/chat/flag")>()
+  return { ...real, chatEnabled: () => !chatOff.value && real.chatEnabled() }
+})
 
-import { CHAT_FLAG_KEY } from "@/lib/chat/flag"
 import { memoryStorage } from "@/test/memory-storage"
 import { StudioChrome } from "./studio-chrome"
 
@@ -94,6 +99,8 @@ describe("StudioChrome", () => {
     cleanup()
     vi.clearAllMocks()
     state.unsavedEdits = false
+    state.appMode = "studio"
+    chatOff.value = false
   })
 
   it("web gate and desktop chrome with download dot", () => {
@@ -192,10 +199,9 @@ describe("StudioChrome", () => {
       )
     }
 
-    function withChatOn(run: () => Promise<void> | void) {
-      const storage = memoryStorage()
-      storage.setItem(CHAT_FLAG_KEY, "1")
-      vi.stubGlobal("localStorage", storage)
+    /** Runs `run` as a shipped build: no `ogs.chat` override in storage. */
+    function asShipped(run: () => Promise<void> | void) {
+      vi.stubGlobal("localStorage", memoryStorage())
       return Promise.resolve(run()).finally(() => vi.unstubAllGlobals())
     }
 
@@ -207,8 +213,17 @@ describe("StudioChrome", () => {
       state.downloadSnapshot = { active: null, paused: [], queued: [] }
     })
 
+    it("shows with the flag as the app ships it, with no override set", () =>
+      asShipped(() => {
+        renderChrome()
+        expect(
+          screen.getByRole("tablist", { name: "Mode" })
+        ).toBeInTheDocument()
+      }))
+
     it("is hidden while Chat is off, and the nav stays Studio's", () => {
       // Even a store left in Chat mode shows nothing of it with the flag off.
+      chatOff.value = true
       state.appMode = "chat"
       renderChrome()
       expect(
@@ -222,7 +237,7 @@ describe("StudioChrome", () => {
     })
 
     it("shows Studio's nav in Studio mode, with no Chat tab in it", () =>
-      withChatOn(() => {
+      asShipped(() => {
         renderChrome()
         const toggle = screen.getByRole("tablist", { name: "Mode" })
         expect(
@@ -242,7 +257,7 @@ describe("StudioChrome", () => {
       }))
 
     it("shows Chat, then the shared icons, in Chat mode", () =>
-      withChatOn(() => {
+      asShipped(() => {
         state.studioTab = "chat"
         state.appMode = "chat"
         renderChrome()
@@ -270,7 +285,7 @@ describe("StudioChrome", () => {
       }))
 
     it("goes back to the chat from Settings with the Chat nav item", () =>
-      withChatOn(async () => {
+      asShipped(async () => {
         const user = userEvent.setup()
         state.studioTab = "settings"
         state.appMode = "chat"
@@ -283,7 +298,7 @@ describe("StudioChrome", () => {
       }))
 
     it("goes back from a shared page with the mode already selected", () =>
-      withChatOn(async () => {
+      asShipped(async () => {
         const user = userEvent.setup()
         state.studioTab = "settings"
         state.appMode = "chat"
@@ -302,7 +317,7 @@ describe("StudioChrome", () => {
       }))
 
     it("does nothing on the selected mode's own page", () =>
-      withChatOn(async () => {
+      asShipped(async () => {
         const user = userEvent.setup()
         state.studioTab = "chat"
         state.appMode = "chat"
@@ -318,7 +333,7 @@ describe("StudioChrome", () => {
       }))
 
     it("keeps the mode it came from on a shared page", () =>
-      withChatOn(() => {
+      asShipped(() => {
         state.studioTab = "settings"
         state.appMode = "chat"
         renderChrome()
@@ -332,7 +347,7 @@ describe("StudioChrome", () => {
       }))
 
     it("switches to Chat, and back to the last Studio page used", () =>
-      withChatOn(async () => {
+      asShipped(async () => {
         const user = userEvent.setup()
         const { unmount } = renderChrome()
         await user.click(screen.getByRole("tab", { name: "Chat" }))
@@ -349,7 +364,7 @@ describe("StudioChrome", () => {
       }))
 
     it("switches from the keyboard", () =>
-      withChatOn(async () => {
+      asShipped(async () => {
         const user = userEvent.setup()
         renderChrome()
         screen.getByRole("tab", { name: "Studio" }).focus()
@@ -362,7 +377,7 @@ describe("StudioChrome", () => {
       }))
 
     it("asks before a switch drops unsaved edits", () =>
-      withChatOn(async () => {
+      asShipped(async () => {
         const user = userEvent.setup()
         state.studioTab = "creator"
         state.lastStudioPath = "/creator"

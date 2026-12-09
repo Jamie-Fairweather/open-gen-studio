@@ -127,9 +127,12 @@ const store = vi.hoisted(() => ({
   refreshPromptToolsModels: vi.fn(async () => {}),
 }))
 
-// Chat mode's flag: off unless a test turns it on.
-const chatFlag = vi.hoisted(() => ({ on: false }))
-vi.mock("@/lib/chat/flag", () => ({ chatEnabled: () => chatFlag.on }))
+// Chat mode's flag: off unless a test turns it on, or `null` for the real flag as shipped.
+const chatFlag = vi.hoisted(() => ({ on: false as boolean | null }))
+vi.mock("@/lib/chat/flag", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/chat/flag")>()
+  return { ...real, chatEnabled: () => chatFlag.on ?? real.chatEnabled() }
+})
 
 // Page changes the wizard asks for (opening Chat once setup is done).
 const pushStudioPath = vi.hoisted(() => vi.fn<(path: string) => void>())
@@ -1245,6 +1248,14 @@ describe("FirstRunOverlay", () => {
       // The first launch after setup opens in Studio too.
       expect(host.setSetting).toHaveBeenCalledWith("ui_last_mode", "studio")
     })
+  })
+
+  it("asks how to start with the flag as the app ships it", async () => {
+    chatFlag.on = null
+    render(<FirstRunOverlay />)
+    expect(
+      await screen.findByText("How do you want to start?")
+    ).toBeInTheDocument()
   })
 
   it("never asks how to start while Chat is off", async () => {

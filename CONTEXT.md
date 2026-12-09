@@ -93,7 +93,7 @@ The app's other mode: everything that isn't Chat, with full control by hand — 
 _Avoid_: advanced mode, pro mode
 
 **Start mode**:
-Where the app opens, set in Settings → Start in (`start_in`): **Where I left off** (the default: the mode it was closed in, saved as `ui_last_mode`, on the page it was on), **Studio** or **Chat** (that mode at every launch). Setup asks "How do you want to start?" while Chat mode is switched on; that pick only decides where setup lands and so the first launch after it, and starting in Chat makes setup ask for the chat model too. Installs from before Chat saved no mode, so they open in Studio. With Chat mode off the app always opens in Studio.
+Where the app opens, set in Settings → Start in (`start_in`): **Where I left off** (the default: the mode it was closed in, saved as `ui_last_mode`, on the page it was on), **Studio** or **Chat** (that mode at every launch). Setup asks "How do you want to start?"; that pick only decides where setup lands and so the first launch after it, and starting in Chat makes setup ask for the chat model too. Installs from before Chat saved no mode, so they open in Studio.
 _Avoid_: default tab, home page
 
 **Draft**:

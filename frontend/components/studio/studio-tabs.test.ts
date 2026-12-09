@@ -72,7 +72,6 @@ describe("studio-tabs", () => {
   })
 
   it("lands /chat on Image with the flag off", () => {
-    expect(tabFromPath("/chat")).toBe("image")
     expect(tabFromPath("/chat", false)).toBe("image")
   })
 
@@ -82,13 +81,12 @@ describe("studio-tabs", () => {
     expect(tabFromPath("/", true)).toBe("image")
   })
 
-  it("turns Chat on from the ogs.chat localStorage override", () => {
-    storage.setItem(CHAT_FLAG_KEY, "1")
+  it("routes /chat to Chat in a shipped build, with no override set", () => {
+    expect(storage.getItem(CHAT_FLAG_KEY)).toBeNull()
     expect(tabFromPath("/chat")).toBe("chat")
-  })
-
-  it("counts storage that throws as off", () => {
+    expect(tabFromPath("/")).toBe("image")
+    // Storage that throws doesn't matter: Chat is on in the build itself.
     vi.stubGlobal("localStorage", throwingStorage())
-    expect(tabFromPath("/chat")).toBe("image")
+    expect(tabFromPath("/chat")).toBe("chat")
   })
 })

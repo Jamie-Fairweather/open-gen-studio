@@ -71,9 +71,12 @@ vi.mock("@/lib/host", async () => {
 
 vi.mock("@/lib/notify", () => notify)
 
-// Chat mode's flag: off unless a test turns it on.
-const chatFlag = vi.hoisted(() => ({ on: false }))
-vi.mock("@/lib/chat/flag", () => ({ chatEnabled: () => chatFlag.on }))
+// Chat mode's flag: off unless a test turns it on, or `null` for the real flag as shipped.
+const chatFlag = vi.hoisted(() => ({ on: false as boolean | null }))
+vi.mock("@/lib/chat/flag", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/chat/flag")>()
+  return { ...real, chatEnabled: () => chatFlag.on ?? real.chatEnabled() }
+})
 
 import { SettingsPanel } from "./settings-panel"
 
@@ -248,6 +251,14 @@ describe("SettingsPanel", () => {
       await screen.findByRole("radiogroup", { name: "Start in" })
       await expectNoAxeViolations()
     })
+  })
+
+  it("offers Start in with the flag as the app ships it", async () => {
+    chatFlag.on = null
+    host.isTauri.mockReturnValue(true)
+    render(<SettingsPanel {...props()} />)
+    const group = await screen.findByRole("radiogroup", { name: "Start in" })
+    expect(within(group).getAllByRole("radio")).toHaveLength(3)
   })
 
   it("has no Start in option while Chat is off", async () => {

@@ -51,6 +51,14 @@ Open Gen Studio is a desktop app for making AI images on your own graphics card.
 
 - Make any picture bigger and sharper, with a choice of upscalers, from a simple 4x upscale to detail-adding refiners.
 
+**Chat**
+
+- Ask for a picture in words, and a local helper makes it with the app's own tools: generate, Edit, inpaint, remove background and upscale.
+- Keep asking for changes ("make it night", "now bigger"). By default, each Edit keeps the parts you didn't ask to change.
+- Edit or retry any message to try another branch, without losing the old one. Every picture lands in the Gallery too.
+- Switch between **Studio** and **Chat** with the toggle in the titlebar. Setup asks which one to start in, and Settings → Start in picks where the app opens.
+- It runs on your PC with the same local Qwen3.5 model as Prompt Tools.
+
 **Prompt Tools**
 
 - **Image to Prompt**: turn one to six pictures into a prompt, written the way your chosen model likes.

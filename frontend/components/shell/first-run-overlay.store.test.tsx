@@ -156,6 +156,7 @@ beforeEach(() => {
     ui_first_run_v1: JSON.stringify({
       step: "install",
       blueprintId: "krea2-turbo",
+      startMode: "studio",
     }),
   })
   host.ensureDownload.mockResolvedValue({
@@ -250,7 +251,7 @@ describe("FirstRunOverlay account step with the real store", () => {
   beforeEach(() => {
     hf.tokenSaved = false
     hf.access = "termsNotAccepted"
-    // Fresh setup: nothing saved, so it opens on the Blueprint step.
+    // Fresh setup: nothing saved, so it asks how to start, then opens the Blueprint step.
     host.listSettings.mockResolvedValue({})
     host.getBlueprint.mockImplementation(async (id) =>
       makeBlueprintDetail({
@@ -289,14 +290,27 @@ describe("FirstRunOverlay account step with the real store", () => {
     return host.ensureDownload.mock.calls.length
   }
 
-  it("asks for the token, then the licence, inside setup, and only then installs", async () => {
-    const user = userEvent.setup()
-    render(<FirstRunOverlay />)
-    const cover = await screen.findByRole("dialog", DIALOG)
+  /** Clicks Continue once it is enabled. */
+  async function continueSetup(user: ReturnType<typeof userEvent.setup>) {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled()
     })
     await user.click(screen.getByRole("button", { name: "Continue" }))
+  }
+
+  /** Starts in Studio (picked already) and continues to the Blueprint step. */
+  async function passStartMode(user: ReturnType<typeof userEvent.setup>) {
+    await screen.findByText("How do you want to start?")
+    await continueSetup(user)
+    await screen.findByText("Pick your first Blueprint")
+  }
+
+  it("asks for the token, then the licence, inside setup, and only then installs", async () => {
+    const user = userEvent.setup()
+    render(<FirstRunOverlay />)
+    const cover = await screen.findByRole("dialog", DIALOG)
+    await passStartMode(user)
+    await continueSetup(user)
 
     // The token dialog opens on top of setup, inside its cover.
     const tokenDialog = await screen.findByRole("dialog", {
@@ -339,10 +353,8 @@ describe("FirstRunOverlay account step with the real store", () => {
     const user = userEvent.setup()
     render(<FirstRunOverlay />)
     await screen.findByRole("dialog", DIALOG)
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled()
-    })
-    await user.click(screen.getByRole("button", { name: "Continue" }))
+    await passStartMode(user)
+    await continueSetup(user)
     const tokenDialog = await screen.findByRole("dialog", {
       name: "Hugging Face token required",
     })

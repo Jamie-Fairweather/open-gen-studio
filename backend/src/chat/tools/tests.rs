@@ -6,6 +6,7 @@ use super::inpaint::InpaintAfterMask;
 use super::*;
 use crate::blueprints::{CommercialUse, ModelLicense};
 use crate::chat::agent::parse::parse_reply;
+use crate::chat::choice::missing::ModelKind;
 use crate::chat::choice::test_blueprint;
 use crate::recipe::{arch_defaults, RecipeArch, FALLBACK_SIZE_CAPS};
 use crate::upscale::{UpscaleKind, UpscaleModelInfo, DEFAULT_UPSCALE_ID};
@@ -472,7 +473,7 @@ fn a_very_large_size_asks_native_or_upscaled_first() {
         ),
         "{msg}"
     );
-    // With no upscaler, the quicker way says it shows the Install button first.
+    // With no upscaler, the quicker way says it shows the Install card first.
     let bare = FakeHost {
         upscalers: vec![upscaler(DEFAULT_UPSCALE_ID, UpscaleKind::Sr, false)],
         ..host_on(RecipeArch::Flux3)
@@ -489,7 +490,7 @@ fn a_very_large_size_asks_native_or_upscaled_first() {
     assert!(
         msg.contains(
             "No upscaler is installed yet, so this choice first shows them an Install \
-             button"
+             card"
         ),
         "{msg}"
     );
@@ -614,7 +615,7 @@ fn the_upscale_answer_makes_it_smaller_then_upscales_it_in_the_same_job() {
     assert!(!spec.values.0.contains_key("width"));
     assert_eq!(spec.values.0["upscale"].get("target"), Some(&Value::Null));
     assert!(spec.size.is_none());
-    // With no upscaler installed, the chat shows the Install button and nothing is queued.
+    // With no upscaler installed, the chat shows the Install card and nothing is queued.
     let bare = FakeHost {
         upscalers: Vec::new(),
         ..host_on(RecipeArch::Flux3)
@@ -626,7 +627,15 @@ fn the_upscale_answer_makes_it_smaller_then_upscales_it_in_the_same_job() {
             &[("prompt", "a fox"), ("size", "2K"), ("upscale", "true")],
         )
         .unwrap();
-    assert_eq!(needs_upscaler(step).model_id, DEFAULT_UPSCALE_ID);
+    let needs = needs_model(step);
+    assert_eq!(
+        (needs.kind, needs.id.as_str(), needs.purpose),
+        (
+            ModelKind::Upscale,
+            DEFAULT_UPSCALE_ID,
+            ModelPurpose::Upscale
+        )
+    );
     assert!(bare.queued.borrow().is_empty());
 }
 
@@ -734,7 +743,7 @@ fn braces_survive_into_the_queued_prompt() {
 
 #[test]
 fn a_thread_without_a_blueprint_uses_the_first_installed_and_a_gone_one_says_so() {
-    let mut host = FakeHost::default();
+    let host = FakeHost::default();
     let none = Thread::on(None);
     let step = none
         .plan(&host, "generate_image", &[("prompt", "a fox")])
@@ -747,23 +756,75 @@ fn a_thread_without_a_blueprint_uses_the_first_installed_and_a_gone_one_says_so(
             .unwrap(),
     );
     assert!(msg.contains("no longer in the Catalog"), "{msg}");
+}
 
+#[test]
+fn a_thread_blueprint_that_is_not_installed_is_offered_again() {
+    let mut host = FakeHost::default();
     host.blueprints[0].models_ready = 0;
+    host.blueprints[0].total_size_bytes = Some(12_000_000_000);
     let uninstalled = Thread::on(Some("z-image-turbo"));
-    let msg = message(
+    let want = |purpose| NeedsModel {
+        kind: ModelKind::Blueprint,
+        id: "z-image-turbo".into(),
+        name: "z-image-turbo".into(),
+        size_bytes: Some(12_000_000_000),
+        purpose,
+    };
+    let needs = needs_model(
         uninstalled
             .plan(&host, "generate_image", &[("prompt", "a fox")])
             .unwrap(),
     );
+    assert_eq!(needs, want(ModelPurpose::Generate));
     assert!(
-        msg.starts_with("z-image-turbo isn't installed any more"),
-        "{msg}"
+        needs
+            .message()
+            .starts_with("Making pictures needs z-image-turbo, which isn't installed."),
+        "{}",
+        needs.message()
     );
+    // An inpaint runs on it too.
+    let needs = needs_model(
+        uninstalled
+            .plan(
+                &host,
+                "inpaint",
+                &[("image", "img_2"), ("area", "sky"), ("prompt", "storm")],
+            )
+            .unwrap(),
+    );
+    assert_eq!(needs, want(ModelPurpose::Inpaint));
+    assert!(host.queued.borrow().is_empty());
+}
 
-    host.blueprints[1].models_ready = 0;
+#[test]
+fn with_no_blueprint_installed_generate_image_offers_one_that_can_also_edit() {
+    let mut host = FakeHost::default();
+    for bp in &mut host.blueprints {
+        bp.models_ready = 0;
+    }
+    let none = Thread::on(None);
+    let needs = needs_model(
+        none.plan(&host, "generate_image", &[("prompt", "a fox")])
+            .unwrap(),
+    );
+    assert_eq!(
+        (needs.kind, needs.id.as_str(), needs.purpose),
+        (
+            ModelKind::Blueprint,
+            "flux2-klein-4b",
+            ModelPurpose::Generate
+        )
+    );
+    // Nothing listed at all: the plain message.
+    let empty = FakeHost {
+        blueprints: Vec::new(),
+        ..FakeHost::default()
+    };
     assert_eq!(
         message(
-            none.plan(&host, "generate_image", &[("prompt", "a fox")])
+            none.plan(&empty, "generate_image", &[("prompt", "a fox")])
                 .unwrap()
         ),
         NO_IMAGE_BLUEPRINT
@@ -869,8 +930,53 @@ fn edit_image_switches_to_a_blueprint_that_can_edit() {
     assert_eq!(generate_spec(&step).blueprint_id, "flux2-klein-4b");
 }
 
+/// `bp`, listed in the Catalog but with none of its models downloaded.
+fn not_installed(mut bp: Blueprint) -> Blueprint {
+    bp.models_ready = 0;
+    bp
+}
+
 #[test]
-fn with_no_edit_blueprint_edit_image_gives_the_plain_message() {
+fn with_no_edit_blueprint_edit_image_offers_the_recommended_one() {
+    let mut klein = not_installed(licensed("flux2-klein-4b", "flux2", CommercialUse::Yes));
+    klein.name = "Flux.2 [klein] 4B".into();
+    klein.requires_hf_token = true;
+    klein.total_size_bytes = Some(7_750_000_000);
+    let host = FakeHost {
+        blueprints: vec![
+            licensed("z-image-turbo", "z-image", CommercialUse::Yes),
+            not_installed(licensed("flux2-dev", "flux2", CommercialUse::No)),
+            klein,
+        ],
+        ..FakeHost::default()
+    };
+    let thread = Thread::on(Some("z-image-turbo"));
+    let needs = needs_model(
+        thread
+            .plan(
+                &host,
+                "edit_image",
+                &[("image", "img_2"), ("instruction", "add a hat")],
+            )
+            .unwrap(),
+    );
+    // The one whose terms are no stricter than the thread's; its Hugging Face gate is the
+    // Catalog install's to ask about.
+    assert_eq!(
+        needs,
+        NeedsModel {
+            kind: ModelKind::Blueprint,
+            id: "flux2-klein-4b".into(),
+            name: "Flux.2 [klein] 4B".into(),
+            size_bytes: Some(7_750_000_000),
+            purpose: ModelPurpose::Edit,
+        }
+    );
+    assert!(host.queued.borrow().is_empty());
+}
+
+#[test]
+fn with_no_edit_blueprint_listed_edit_image_gives_the_plain_message() {
     let host = FakeHost {
         blueprints: vec![licensed("z-image-turbo", "z-image", CommercialUse::Yes)],
         ..FakeHost::default()
@@ -1056,14 +1162,21 @@ fn inpaint_takes_a_lower_strength_and_works_on_dropped_pictures() {
 }
 
 #[test]
-fn without_wevisone_vl_inpaint_and_remove_background_say_what_to_install() {
+fn without_wevisone_vl_inpaint_and_remove_background_offer_it_to_install() {
     let host = FakeHost {
         segmentation_ready: false,
         ..FakeHost::default()
     };
     let thread = Thread::on(Some("z-image-turbo"));
-    let name = crate::control_models::segmentation_entry().name;
-    let msg = message(
+    let entry = crate::control_models::segmentation_entry();
+    let want = |purpose| NeedsModel {
+        kind: ModelKind::ControlModel,
+        id: crate::control_models::SEGMENTATION_ENTRY_ID.into(),
+        name: entry.name.into(),
+        size_bytes: None,
+        purpose,
+    };
+    let needs = needs_model(
         thread
             .plan(
                 &host,
@@ -1072,23 +1185,22 @@ fn without_wevisone_vl_inpaint_and_remove_background_say_what_to_install() {
             )
             .unwrap(),
     );
-    assert_eq!(
-        msg,
-        format!(
-            "Selecting an area needs {name}. Install it from the Models library, then ask again."
-        )
-    );
-    let msg = message(
+    assert_eq!(needs, want(ModelPurpose::SelectArea));
+    let needs = needs_model(
         thread
             .plan(&host, "remove_background", &[("image", "img_2")])
             .unwrap(),
     );
-    assert_eq!(
-        msg,
-        format!(
-            "Removing the background needs {name}. Install it from the Models library, then ask again."
-        )
+    assert_eq!(needs, want(ModelPurpose::RemoveBackground));
+    assert!(
+        needs.message().starts_with(
+            "Removing the background needs WeVisOne-VL 4B, which isn't installed. The chat \
+             now shows the user an Install card for WeVisOne-VL 4B."
+        ),
+        "{}",
+        needs.message()
     );
+    assert!(host.queued.borrow().is_empty());
 }
 
 #[test]
@@ -1158,10 +1270,10 @@ fn upscale_queues_the_chosen_upscaler_and_refine() {
     }
 }
 
-/// The upscaler a step says to install.
-fn needs_upscaler(step: ToolStep) -> NeedsUpscaler {
+/// The model a step says to install.
+fn needs_model(step: ToolStep) -> NeedsModel {
     match step {
-        ToolStep::Result(ToolResult::NeedsUpscaler(needs)) => needs,
+        ToolStep::Result(ToolResult::NeedsModel(needs)) => needs,
         other => panic!("{other:?}"),
     }
 }
@@ -1173,15 +1285,16 @@ fn a_missing_upscaler_asks_for_an_install_and_queues_nothing() {
         ..FakeHost::default()
     };
     let thread = Thread::on(Some("z-image-turbo"));
-    let needs = needs_upscaler(
+    let needs = needs_model(
         thread
             .plan(&none, "upscale", &[("image", "img_2")])
             .unwrap(),
     );
-    assert_eq!(needs.model_id, DEFAULT_UPSCALE_ID);
-    assert!(!needs.refine);
+    assert_eq!(needs.kind, ModelKind::Upscale);
+    assert_eq!(needs.id, DEFAULT_UPSCALE_ID);
+    assert_eq!(needs.purpose, ModelPurpose::Upscale);
     let msg = needs.message();
-    assert!(msg.starts_with("No upscaler is installed."), "{msg}");
+    assert!(msg.starts_with("Making a picture bigger needs"), "{msg}");
     assert!(msg.contains("You can't install it yourself"), "{msg}");
     assert!(msg.contains("generate_image"), "{msg}");
     // Queueing it passes the result on, and queues nothing.
@@ -1190,7 +1303,7 @@ fn a_missing_upscaler_asks_for_an_install_and_queues_nothing() {
         .unwrap();
     assert!(matches!(
         queue(step, &none),
-        Queued::Result(ToolResult::NeedsUpscaler(_))
+        Queued::Result(ToolResult::NeedsModel(_))
     ));
     assert!(none.queued.borrow().is_empty());
 
@@ -1201,7 +1314,7 @@ fn a_missing_upscaler_asks_for_an_install_and_queues_nothing() {
         ],
         ..FakeHost::default()
     };
-    let needs = needs_upscaler(
+    let needs = needs_model(
         thread
             .plan(
                 &only_seedvr2,
@@ -1210,12 +1323,12 @@ fn a_missing_upscaler_asks_for_an_install_and_queues_nothing() {
             )
             .unwrap(),
     );
-    assert_eq!(needs.model_id, DEFAULT_UPSCALE_ID);
-    assert!(needs.refine);
+    assert_eq!(needs.id, DEFAULT_UPSCALE_ID);
+    assert_eq!(needs.purpose, ModelPurpose::Refine);
     assert!(
         needs
             .message()
-            .starts_with("Refining needs a plain upscaler"),
+            .starts_with("Adding fine detail needs a plain upscaler"),
         "{}",
         needs.message()
     );

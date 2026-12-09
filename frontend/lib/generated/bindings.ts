@@ -1252,12 +1252,19 @@ export type ChatPart =
       type: "confirm"
     } & ConfirmPart)
   /**
-   *  An upscale needs an upscaler that isn't installed: the chat shows an Install button
-   *  for it (#463). Once it is installed, the user asks again.
+   *  An upscale needed an upscaler that wasn't installed (#463). Only read, from messages
+   *  written before #476; [`ChatPart::InstallModel`] replaced it.
    */
   | ({
       type: "installUpscaler"
     } & InstallUpscalerPart)
+  /**
+   *  A tool needs a model that isn't installed: the chat shows an Install card for it
+   *  (#476). Once it is installed, the user asks again.
+   */
+  | ({
+      type: "installModel"
+    } & InstallModelPart)
 
 /**  A picture a message lists, for "Continue from here". */
 export type ChatPictureRef = {
@@ -2234,6 +2241,23 @@ export type InpaintArea =
   /**  The whole picture, so the model sees all of the scene. */
   | "whole"
 
+/**  [`ChatPart::InstallModel`]. */
+export type InstallModelPart = {
+  /**
+   *  The Catalog list it installs from: the `kind` of the `DownloadSpec` its install asks
+   *  for.
+   */
+  kind: ModelKind
+  /**  Its id in that list, as the Catalog's install takes it. */
+  id: string
+  /**  Its name when the turn ran, for when the list no longer has it. */
+  name: string
+  /**  Its download size in bytes when the turn ran, when the app knew it. */
+  sizeBytes: number | null
+  /**  What the tool needed it for. */
+  purpose: ModelPurpose
+}
+
 /**
  *  How a Catalog install ended ([`CatalogProgress`]). Its job's row sends exactly one, when
  *  the job ends; the bytes and steps along the way are on the download-manager events.
@@ -2246,7 +2270,7 @@ export type InstallStage =
   /**  The install was cancelled. Steps it finished stay installed. */
   | "cancelled"
 
-/**  [`ChatPart::InstallUpscaler`]. */
+/**  [`ChatPart::InstallUpscaler`], from messages written before #476. */
 export type InstallUpscalerPart = {
   /**  The upscale catalog id to install, as the Catalog's install takes it. */
   modelId: string
@@ -2773,6 +2797,18 @@ export type ModelFileEntry = {
 }
 
 /**
+ *  Which Catalog list a missing model installs from: the `kind` of the `DownloadSpec` its
+ *  install asks for.
+ */
+export type ModelKind =
+  /**  A Blueprint (its models and custom nodes). */
+  | "blueprint"
+  /**  An upscale model. */
+  | "upscale"
+  /**  A ControlNet, style reference or Select by name model (WeVisOne-VL). */
+  | "control-model"
+
+/**
  *  A model's license, as an Official manifest states it (`"license"`). Not part of the
  *  Blueprint Creator: a Blueprint the user adds never carries one.
  */
@@ -2789,6 +2825,23 @@ export type ModelLicense = {
    */
   terms: string
 }
+
+/**  What a missing model was needed for, so the card and the model can say it in words. */
+export type ModelPurpose =
+  /**  `generate_image`: making new pictures. */
+  | "generate"
+  /**  `edit_image`: changing a picture. */
+  | "edit"
+  /**  `inpaint`: repainting an area, on the thread's Blueprint. */
+  | "inpaint"
+  /**  `inpaint`'s first step: finding the area to repaint. */
+  | "selectArea"
+  /**  `remove_background`. */
+  | "removeBackground"
+  /**  `upscale`, or `generate_image` made smaller and then upscaled. */
+  | "upscale"
+  /**  `upscale` with `refine`, which only a plain upscaler does. */
+  | "refine"
 
 export type NvidiaVariant = "modern" | "cu126"
 

@@ -7,6 +7,7 @@ import {
   resumeDownload as hostResumeDownload,
   type DownloadJobView,
   type DownloadSnapshot,
+  type DownloadSpec,
 } from "@/lib/host"
 import { nextPendingUpscaleIds } from "@/lib/catalog-install"
 import type { StudioStore } from "../studio-store-types"
@@ -32,6 +33,12 @@ export type DownloadsSlice = {
   pauseDownload: (jobId: string) => Promise<void>
   resumeDownload: (jobId: string) => Promise<void>
   cancelDownload: (jobId: string) => Promise<void>
+  /**
+   * Install Catalog row `row` the way its own card's Install does (Blueprint, LoRA,
+   * upscaler, ControlNet or Select by name model, …), so the Hugging Face token, CivitAI
+   * key and licence dialogs still ask first. Each card's action shows its own failure.
+   */
+  installCatalogRow: (row: DownloadSpec) => Promise<void>
   /** Start a failed or cancelled download again, the way its card's Install would. */
   retryDownload: (job: DownloadJobView) => Promise<void>
   /** Drop every finished download from history. */
@@ -68,9 +75,7 @@ export const createDownloadsSlice: StateCreator<
   resumeDownload: hostResumeDownload,
   cancelDownload: hostCancelDownload,
 
-  retryDownload: async (job) => {
-    // The job carries the Catalog row it installs.
-    const row = job.spec
+  installCatalogRow: async (row) => {
     const s = get()
     // Through the same actions as each card's Install, so token and terms gates still ask.
     switch (row.kind) {
@@ -90,6 +95,9 @@ export const createDownloadsSlice: StateCreator<
         return s.handleInstallComfy()
     }
   },
+
+  // The job carries the Catalog row it installs.
+  retryDownload: (job) => get().installCatalogRow(job.spec),
 
   clearDownloadHistory: hostClearDownloadHistory,
 })

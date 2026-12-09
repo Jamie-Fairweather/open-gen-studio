@@ -454,6 +454,22 @@ mod tests {
     }
 
     #[test]
+    fn no_description_sends_the_user_off_to_install_something() {
+        // A missing model is the Install card's job (#476): the result says so, never the
+        // tool's own words.
+        for tool in Tool::ALL {
+            let texts = std::iter::once(tool.description())
+                .chain(tool.params().iter().map(|param| param.description));
+            for text in texts {
+                let lower = text.to_lowercase();
+                for never in ["install", "models library", "catalog", "download"] {
+                    assert!(!lower.contains(never), "{}: {text:?}", tool.name());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_tools_block_lists_them_as_the_chat_template_does() {
         let conversation = Conversation {
             tools: tool_schemas(),

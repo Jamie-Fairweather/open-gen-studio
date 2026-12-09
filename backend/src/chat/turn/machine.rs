@@ -18,8 +18,8 @@
 //!      "done" (every model call after a picture job means reloading the chat model). With
 //!      [`Rules::continue_after_success`] the model is called again instead.
 //!    - **Failure** (a plain tool result, a failed job) calls the model again with the
-//!      error, so it can tell the user or try another way. A missing upscaler
-//!      ([`ToolResult::NeedsUpscaler`]) is one too: the driver adds the Install button.
+//!      error, so it can tell the user or try another way. A missing model
+//!      ([`ToolResult::NeedsModel`]) is one too: the driver adds the Install card.
 //!
 //! The text of a reply whose step failed is dropped: it promised something that didn't
 //! happen.
@@ -638,8 +638,8 @@ impl TurnMachine {
             Queued::Jobs(ids) => (ids, None),
             Queued::JobThen { job_id, then } => (vec![job_id], Some(then)),
             Queued::Result(ToolResult::Message(msg)) => return self.tool_failed(&msg, out),
-            // The driver shows the Install button; the model hears why and answers the user.
-            Queued::Result(ToolResult::NeedsUpscaler(needs)) => {
+            // The driver shows the Install card; the model hears why and answers the user.
+            Queued::Result(ToolResult::NeedsModel(needs)) => {
                 return self.tool_failed(&needs.message(), out);
             }
             Queued::Result(ToolResult::Blocked { reason }) => {

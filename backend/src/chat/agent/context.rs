@@ -16,7 +16,8 @@
 //!   untouched areas" is on, and the picture handles with the tools that accept each one;
 //! - the rules, including the ones the raw-mode gate test showed were needed, the aspect
 //!   ratios `generate_image` makes (#450), the sizes it takes and the way to a bigger
-//!   picture (#463), and that the agent never installs anything itself;
+//!   picture (#463), and that the agent never installs anything itself: a missing model
+//!   gets one short line pointing at the chat's Install card ([`MISSING_MODEL_RULE`], #476);
 //! - prompt-writing guidance for the model families in use only: Prompt Enhance's
 //!   per-family hints ([`crate::prompt_tools::family_guidance`]).
 //!
@@ -710,6 +711,14 @@ fn handle_lines(
     out
 }
 
+/// The rule for a model a tool needs that isn't installed (#476): the chat shows an Install
+/// card for it, so the reply is one short, plain line that points there, never at the
+/// Models library, and never offers to install anything.
+const MISSING_MODEL_RULE: &str = "You can't install, download or remove anything, or change \
+settings. When a tool says a model isn't installed, the chat shows the user an Install card for \
+it: say in one short sentence that it needs a model first and they can install it below, then \
+ask again. Never send them anywhere else for it, and never offer to install it yourself.";
+
 /// The rules, naming only tools the model has (`tools`). The raw-mode gate test added the
 /// single-instruction, line-before-a-call, img_N, safety and brace rules.
 fn rules(tools: &HashSet<&str>) -> Vec<String> {
@@ -746,8 +755,7 @@ promise later steps.",
             "Never claim a result you didn't get.",
             "A tool result gives the size of the pictures it made. Describe a picture's size and \
 shape only from that size, never from what you asked for.",
-            "You can't install, download or remove anything, or change settings. When something \
-is missing, say what the user can install, and never offer to do it yourself.",
+            MISSING_MODEL_RULE,
             "Never mention img_N names to the user. Say what the picture shows instead.",
             "If a tool says a picture was blocked by a safety check, tell the user plainly and \
 stop. Never reword a prompt after a safety block.",
@@ -823,7 +831,7 @@ already said how, skip the question: for native 4K or 4K without upscaling, pass
     }
     if has("upscale") {
         let mut rule = "To make an existing picture bigger or higher resolution, use upscale. If \
-no upscaler is installed, the chat shows the user an Install button for one."
+no upscaler is installed, the chat shows the user an Install card for one."
             .to_string();
         if has("generate_image") {
             rule.push_str(
@@ -1340,10 +1348,12 @@ user asks for a resolution, pass it as size: pixels such as 1920x1080, a named s
 or 4K, a long side such as 2048, or largest for higher resolution, larger or max. When they ask \
 for none, leave size out.",
             "- To make an existing picture bigger or higher resolution, use upscale. If no \
-upscaler is installed, the chat shows the user an Install button for one. Offer too to make the \
+upscaler is installed, the chat shows the user an Install card for one. Offer too to make the \
 picture again at a larger size with generate_image and size, and say that makes a new picture.",
-            "- You can't install, download or remove anything, or change settings. When \
-something is missing, say what the user can install, and never offer to do it yourself.",
+            "- You can't install, download or remove anything, or change settings. When a tool \
+says a model isn't installed, the chat shows the user an Install card for it: say in one short \
+sentence that it needs a model first and they can install it below, then ask again. Never send \
+them anywhere else for it, and never offer to install it yourself.",
             "- A very large size, such as 4K, is the user's choice: made natively it is slow. \
 When generate_image says so, ask the user its one short question and make nothing yet. When the \
 user already said how, skip the question: for native 4K or 4K without upscaling, pass native \
@@ -1353,13 +1363,18 @@ size.",
             assert!(system.contains(rule), "missing rule: {rule}\n{system}");
         }
         assert!(!system.contains("cannot specify the exact output resolution"));
+        // The wording rule (#476): the agent points at the Install card, never at another
+        // screen to install from.
+        for never in ["Models library", "Catalog", "Install button"] {
+            assert!(!system.contains(never), "{never}\n{system}");
+        }
 
         // Only the tools the model has are named.
         assert_eq!(
             size_rules(&HashSet::from(["upscale"])),
             [
                 "To make an existing picture bigger or higher resolution, use upscale. If no \
-upscaler is installed, the chat shows the user an Install button for one."
+upscaler is installed, the chat shows the user an Install card for one."
             ]
         );
         assert_eq!(size_rules(&HashSet::from(["generate_image"])).len(), 2);

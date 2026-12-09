@@ -8,8 +8,12 @@
 //!   before their picture moves onto stricter terms. Once they said yes, the message that
 //!   answered carries that Blueprint ([`ToolContext::approved_blueprint_id`]) and the Edit
 //!   runs on it;
-//! - [`Choice::NoneInstalled`]: its plain message ([`NO_EDIT_BLUEPRINT`]). The agent never
-//!   falls back to Vary.
+//! - [`Choice::Install`]: none installed can edit, so [`ToolResult::NeedsModel`] for the one
+//!   to install, and the chat shows an Install card for it (#476). The Catalog's install
+//!   asks for a Hugging Face token or a licence acceptance first when the Blueprint needs
+//!   one. The agent never falls back to Vary;
+//! - [`Choice::NoneInstalled`]: the Catalog lists none that can edit either, so its plain
+//!   message ([`NO_EDIT_BLUEPRINT`]).
 //!
 //! The job's spec carries "keep untouched areas" with the thread's setting
 //! ([`KeepUntouchedParams::on`]), and the host passes it to the queue
@@ -30,8 +34,8 @@ use std::collections::HashMap;
 /// The plan for `edit_image` on picture `image` with `instruction`.
 ///
 /// # Errors
-/// [`Stop::Retry`] for an unknown handle. [`Stop::Result`] when the host can't read what it
-/// needs or the Gallery picture is gone.
+/// [`Stop::Retry`] for an unknown handle. [`Stop::Result`] when no installed Blueprint can
+/// edit, the host can't read what it needs or the Gallery picture is gone.
 pub(crate) fn plan(
     image: &str,
     instruction: &str,
@@ -63,6 +67,7 @@ pub(crate) fn plan(
                 to_terms,
             }))
         }
+        Choice::Install(needs) => return Err(Stop::needs(needs)),
         Choice::NoneInstalled(msg) => return Err(Stop::message(msg)),
     };
     let (path, source_id) = picture_source(picture, host)?;

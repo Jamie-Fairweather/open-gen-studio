@@ -8,12 +8,13 @@
 use super::driver::{open_turn_jobs, Driver, DriverHost, CHAT_JOB_LABEL, DELETE_WHILE_RUNNING};
 use super::history::History;
 use super::machine::uninstalled_line;
-use super::parts::{parse_parts, ChatPart, InstallUpscalerPart, ReplyPart, ToolResultPart};
+use super::parts::{parse_parts, ChatPart, InstallModelPart, ReplyPart, ToolResultPart};
 use super::start::{self, ChatImageInput, ChatPictureRef, ChatTurnStarted, SendRequest, BUSY};
 use crate::blueprints::Blueprint;
 use crate::chat::agent::context::CURRENT_PICTURE_SIDE;
 use crate::chat::agent::conversation::{PicturePart, Turn, UserPart};
 use crate::chat::agent::parse::parse_reply;
+use crate::chat::choice::missing::{ModelKind, ModelPurpose};
 use crate::chat::events::{ChatJobEnded, ChatJobEnding};
 use crate::chat::job::ChatLlmParams;
 use crate::chat::store;
@@ -858,15 +859,18 @@ fn an_upscale_with_no_upscaler_shows_the_install_card_and_offers_a_bigger_new_pi
     match params.conversation.turns.last() {
         Some(Turn::ToolResponse(value)) => {
             assert_eq!(value["ok"], json!(false));
-            assert_eq!(value["needs_upscaler"], json!(DEFAULT_UPSCALE_ID));
+            assert_eq!(value["needs_model"], json!(DEFAULT_UPSCALE_ID));
             let error = value["error"].as_str().unwrap();
-            assert!(error.starts_with("No upscaler is installed."), "{error}");
-            assert!(error.contains("Install button"), "{error}");
+            assert!(
+                error.starts_with("Making a picture bigger needs"),
+                "{error}"
+            );
+            assert!(error.contains("Install card"), "{error}");
             assert!(error.contains("You can't install it yourself"), "{error}");
         }
         other => panic!("{other:?}"),
     }
-    let offer = "No upscaler is installed yet. Install it with the button below and ask again, \
+    let offer = "Making a picture bigger needs a model first. Install it below, then ask again, \
                  or I can make the picture again at a larger size as a new picture.";
     answer(&mut driver, &fake, &started, offer);
 
@@ -877,9 +881,12 @@ fn an_upscale_with_no_upscaler_shows_the_install_card_and_offers_a_bigger_new_pi
     assert_eq!(parts.len(), 4, "reply, result, install, reply: {parts:?}");
     assert_eq!(
         parts[2],
-        ChatPart::InstallUpscaler(InstallUpscalerPart {
-            model_id: DEFAULT_UPSCALE_ID.into(),
+        ChatPart::InstallModel(InstallModelPart {
+            kind: ModelKind::Upscale,
+            id: DEFAULT_UPSCALE_ID.into(),
             name: DEFAULT_UPSCALE_ID.into(),
+            size_bytes: None,
+            purpose: ModelPurpose::Upscale,
         })
     );
     // The card stays out of what the model reads back next turn.
@@ -1238,6 +1245,7 @@ fn a_failed_step_goes_back_to_the_model_with_its_error() {
     match params.conversation.turns.last() {
         Some(Turn::ToolResponse(value)) => {
             assert_eq!(value["ok"], json!(false));
+            assert_eq!(value["needs_model"], json!("WeVisOne-VL 4B"));
             assert!(
                 value["error"].as_str().unwrap().contains("WeVisOne-VL"),
                 "{value}"
@@ -1245,20 +1253,24 @@ fn a_failed_step_goes_back_to_the_model_with_its_error() {
         }
         other => panic!("{other:?}"),
     }
-    answer(
-        &mut driver,
-        &fake,
-        &started,
-        "I need WeVisOne-VL installed to cut it out.",
-    );
+    let reply = "Removing the background needs a model first. Install it below, then ask again.";
+    answer(&mut driver, &fake, &started, reply);
     let message = fake.message(&started.message_id);
     assert_eq!(message.status, ChatStatus::Done);
-    assert_eq!(
-        message.content,
-        "I need WeVisOne-VL installed to cut it out."
-    );
+    assert_eq!(message.content, reply);
+    // The message carries the Install card for WeVisOne-VL (#476).
     let parts = fake.parts(&started.message_id);
-    assert_eq!(parts.len(), 3, "reply, result, reply: {parts:?}");
+    assert_eq!(parts.len(), 4, "reply, result, install, reply: {parts:?}");
+    assert_eq!(
+        parts[2],
+        ChatPart::InstallModel(InstallModelPart {
+            kind: ModelKind::ControlModel,
+            id: crate::control_models::SEGMENTATION_ENTRY_ID.into(),
+            name: "WeVisOne-VL 4B".into(),
+            size_bytes: None,
+            purpose: ModelPurpose::RemoveBackground,
+        })
+    );
 }
 
 #[test]

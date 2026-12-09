@@ -18,7 +18,54 @@
 //! - [`blend`]: the colour match, the soft blend by size and the composite (steps 6, 14
 //!   and 15).
 //!
-//! `fixtures/` holds real edit pairs per Blueprint; the tests check each one.
+//! `fixtures/` holds real edit pairs per Blueprint; the tests check each one against its
+//! `NN_expect.json`.
+//!
+//! # Tuning (#406)
+//!
+//! The defaults in [`KeepUntouchedParams`] started as the spec's and were tuned on the real
+//! pairs. Two changed:
+//!
+//! - `nothing_below`: 0.2% → 0.1%, the same as `min_blob`. A small boat added on the horizon
+//!   (FLUX 3 Klein pair 09) is one clean blob of 0.16% and was skipped as "couldn't find
+//!   what changed". Noise blobs never got near `min_blob`: the largest was 0.06% (pair 09)
+//!   and 0.04% on the edit the model ignored (pair 08), so `min_blob` alone tells a real
+//!   change from noise, and anything that survives cleaning counts.
+//! - `soft_from`: 35% → 45%. Recolouring a jacket in a half-body portrait (pair 01) is a
+//!   local edit that covers 41% of the picture. At 35% its background took 13% of the edit's
+//!   drift; now it keeps the original exactly. The restyle (pair 05) measures 64%, above
+//!   `skip_above` (60%). If a restyle ever lands just under the line, the soft blend
+//!   already keeps almost all of the edit there, so it looks the same as a skip.
+//!
+//! The rest held:
+//!
+//! - **Alignment.** Every FLUX 3 Klein pair lines up with no move, so `align_px` (8) has
+//!   plenty of room. The search now only moves the edit when its best shift or zoom scores
+//!   at least 0.1 ΔE better than no move (`align::MIN_GAIN`). Without that, the robot pair
+//!   (10, put on white) "found" a 6 px shift and a 2% zoom on its flat background, and
+//!   pair 01 took a 1 px shift that scored only 0.06 ΔE better. The margin is small on
+//!   purpose: these pairs shifted by hand by 3 to 5 px score only 0.13 ΔE or more better
+//!   at their true shift, and are still lined up (`a_shifted_real_edit_is_lined_up`).
+//! - **CIE76 is good enough.** The unchanged areas score a median ΔE of 0.9 to 2.3, and 90%
+//!   of all pixels score under 4.7 on the local edits. Real changes score 50 to 110. The
+//!   threshold sat at `min_delta` (6) on every opaque pair but the sign (6.2) and the
+//!   restyle (11.3). The gap is wide enough that CIEDE2000, which is much slower per
+//!   pixel, would only move the edges of the mask.
+//! - **Transparent originals are still skipped.** ComfyUI's image loader drops the alpha,
+//!   so the Edit never sees which pixels were see-through and gives back an opaque
+//!   picture (pair 10: the robot on white, with the floor shadow back). Blending its RGB
+//!   and keeping the original's alpha would cut new content off wherever it reaches into
+//!   the see-through area, such as a hat above the head. The user can run remove
+//!   background again on the edit.
+//!
+//! Per Blueprint:
+//!
+//! - **`flux3-image-klein`** (10 pairs): no shift or zoom; the edit comes back at the
+//!   original's size for a 1024 × 1024 original. VAE noise is low (median ΔE 0.9 to 2.3).
+//!   It sometimes ignores an instruction (pair 08); that is found as "couldn't find what
+//!   changed". It also redraws thin outlines near an edit (the robot's head under its
+//!   new hat), which counts as part of the change.
+//! - No other Edit Blueprint has pairs yet.
 
 mod align;
 mod blend;

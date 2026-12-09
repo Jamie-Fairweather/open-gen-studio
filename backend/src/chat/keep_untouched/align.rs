@@ -23,6 +23,24 @@ const WIDE_SHARE: f32 = 0.2;
 const WIDE_SCALES: [f32; 5] = [1.0, 0.95, 1.05, 0.9, 1.1];
 /// About how many pixels each move-search score looks at.
 const WIDE_SAMPLES: usize = 4_000;
+/// How much lower the best shift or zoom must score than no move before the local search
+/// moves the edit, in ΔE.
+///
+/// On a picture that is mostly flat, such as a mascot on plain white, the median score is
+/// mostly the flat area's noise whatever the shift, so without a margin a shift or zoom
+/// that wins by a sliver is kept. The real robot pair (`fixtures/flux3-image-klein/10`, put
+/// on white) picked a 6 px shift and a 2% zoom over no move, scoring 0.23 against 0.29,
+/// and the moved edit then marked the whole robot's outline as changed.
+///
+/// It has to stay small. The median moves little even for a real shift, because blurred
+/// smooth areas barely change when shifted, while every edge does. The real FLUX 3 Klein
+/// edits shifted by hand score only 0.13 to 2.7 better at their true 3 to 5 px shift than
+/// at no move (0.13 is the calm sea of pair 09), and 0.04 to 0.3 at a 1 px shift. So a
+/// 1 px shift on a smooth picture is still missed, but a few pixels are found.
+///
+/// The margin is only against no move, never between two moves: a margin between moves
+/// stops the search short of the true shift, and a pixel short marks every edge as changed.
+const MIN_GAIN: f32 = 0.1;
 
 /// A small shift and zoom that maps a pixel of the original to where the same content sits in
 /// the edit. Shifts are in pixels of the picture it was found on; the zoom is around the
@@ -121,6 +139,7 @@ pub(super) fn align(o: &Planes, e: &Planes, p: &KeepUntouchedParams) -> Alignmen
     search.refine(1.0, REFINE_SCALE);
     search.refit_offset();
     search.refine(1.0, REFINE_SCALE);
+    search.prefer_no_move();
     let (transform, score) = search.best;
     let offset = search.offset;
     let moved = score > p.align_max && moved_further(o, e, offset, p);
@@ -226,6 +245,19 @@ impl<'a> Search<'a> {
         let s = self.score(&t);
         if s < self.best.1 - 1e-4 {
             self.best = (t, s);
+        }
+    }
+
+    /// Goes back to no move unless the best candidate scores at least [`MIN_GAIN`] lower,
+    /// so noise on a mostly flat picture can't move the edit.
+    fn prefer_no_move(&mut self) {
+        if self.best.0.is_identity() {
+            return;
+        }
+        let still = self.score(&Transform::IDENTITY);
+        if still < self.best.1 + MIN_GAIN {
+            self.best = (Transform::IDENTITY, still);
+            self.refit_offset();
         }
     }
 
@@ -353,6 +385,44 @@ mod tests {
         let t = align(&o, &e, &p).transform;
         assert!(t.dx.abs() <= p.align_px as f32 && t.dy.abs() <= p.align_px as f32);
         assert!((t.scale - 1.0).abs() <= LOCAL_ZOOM + 1e-4);
+    }
+
+    #[test]
+    fn a_mostly_flat_picture_isnt_moved_by_its_noise() {
+        // A small textured patch on flat white, with different faint noise in each copy:
+        // every shift scores about the same, and none should win on noise alone.
+        let flat = |seed: u64| {
+            let (w, h) = (160, 120);
+            let detail = pattern(w, h, 0.0, 0.0);
+            let mut state = seed;
+            let mut noise = move || {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state % 1001) as f32 / 1000.0 - 0.5
+            };
+            let mut c = [Vec::new(), Vec::new(), Vec::new()];
+            for y in 0..h {
+                for x in 0..w {
+                    let i = y * w + x;
+                    let patch = (60..100).contains(&x) && (40..80).contains(&y);
+                    for (ch, plane) in c.iter_mut().enumerate() {
+                        let base = if patch {
+                            detail.c[ch][i]
+                        } else if ch == 0 {
+                            98.0
+                        } else {
+                            0.0
+                        };
+                        plane.push(base + 0.6 * noise());
+                    }
+                }
+            }
+            Planes { w, h, c }
+        };
+        let found = align(&flat(1), &flat(2), &KeepUntouchedParams::default());
+        assert_eq!(found.transform, Transform::IDENTITY);
+        assert!(!found.moved);
     }
 
     #[test]

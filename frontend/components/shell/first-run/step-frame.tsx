@@ -1,6 +1,6 @@
 "use client"
 
-import { createContext, useContext, useEffect, useRef } from "react"
+import { createContext, useContext, useLayoutEffect, useRef } from "react"
 import type { FirstRunStep } from "@/lib/first-run"
 import { SectionLabel } from "@/components/shell/section-label"
 import { Button } from "@/components/ui/button"
@@ -70,8 +70,11 @@ export function FirstRunStepFrame({
   const headingRef = useRef<HTMLHeadingElement>(null)
 
   // The control that was focused left with the old step: put focus on this step's
-  // heading so the keyboard and screen readers start from the new step.
-  useEffect(() => {
+  // heading so the keyboard and screen readers start from the new step. A layout
+  // effect, so focus moves in the same commit that shows the heading: the step swap
+  // runs from a timer, and a plain effect can land a task later, leaving focus on
+  // <body> in between (where a keypress or a check would find it).
+  useLayoutEffect(() => {
     const heading = headingRef.current
     const cover = heading?.closest<HTMLElement>("[role='dialog']")
     const active = document.activeElement

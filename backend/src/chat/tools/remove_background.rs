@@ -2,18 +2,20 @@
 //!
 //! Gallery pictures only: the job loads its source by Gallery id, so a picture the user
 //! dropped into the chat gets [`super::args::GALLERY_ONLY`]. It runs on WeVisOne-VL, and
-//! without it the tool gives a plain install message.
+//! without it the result is [`super::ToolResult::NeedsModel`]: the chat shows an Install
+//! card for it (#476).
 
 use super::args::picture;
-use super::inpaint::needs_segmentation;
 use super::{JobSpec, Stop, ToolContext, ToolHost, ToolStep};
 use crate::chat::agent::handles::{PictureRef, PictureTool};
+use crate::chat::choice::missing::{ModelPurpose, NeedsModel};
 
 /// The plan for `remove_background` on picture `image`.
 ///
 /// # Errors
 /// [`Stop::Retry`] for an unknown handle. [`Stop::Result`] for a picture that isn't in the
-/// Gallery, or when WeVisOne-VL isn't installed or the host can't tell.
+/// Gallery, when WeVisOne-VL isn't installed (its Install card), or when the host can't
+/// tell.
 pub(crate) fn plan(
     image: &str,
     ctx: &ToolContext<'_>,
@@ -21,7 +23,9 @@ pub(crate) fn plan(
 ) -> Result<ToolStep, Stop> {
     let source_id = gallery_id(picture(ctx.handles, image, PictureTool::RemoveBackground)?)?;
     if !host.segmentation_ready().map_err(Stop::message)? {
-        return Err(Stop::message(needs_segmentation("Removing the background")));
+        return Err(Stop::needs(NeedsModel::segmentation(
+            ModelPurpose::RemoveBackground,
+        )));
     }
     Ok(ToolStep::Queue(vec![JobSpec::RemoveBackground {
         source_id,

@@ -32,6 +32,7 @@ export {
 export {
   addPendingUpscaleId,
   blueprintIdOf,
+  downloadJobFor,
   dropPendingUpscaleId,
   installingBlueprintId,
   installingLoraKey,

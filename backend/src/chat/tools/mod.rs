@@ -18,8 +18,11 @@
 //! - [`inpaint`]: `inpaint`, a Select by name job, then an inpaint once the mask exists;
 //! - [`remove_background`]: `remove_background`, Gallery pictures only;
 //! - [`upscale`]: `upscale`, Gallery pictures only, on the upscaler [`choose_upscaler`]
-//!   picks. With none installed it gives [`ToolResult::NeedsUpscaler`], and the chat shows
-//!   an Install button: the agent never installs anything itself.
+//!   picks.
+//!
+//! When the model a tool needs isn't installed (WeVisOne-VL, an upscaler, a Blueprint that
+//! can edit, the thread's Blueprint), its result is [`ToolResult::NeedsModel`] and the chat
+//! shows an Install card for it (#476): the agent never installs anything itself.
 //!
 //! [`schema`] holds the tools' JSON Schemas for the system prompt, and [`host`] the
 //! [`ToolHost`] trait with the app's version of it; the tests use a fake.
@@ -47,9 +50,10 @@ pub(crate) mod upscale;
 use crate::blueprints::Blueprint;
 use crate::chat::agent::conversation::ToolCall;
 use crate::chat::agent::handles::{HandleTable, PictureRef};
+use crate::chat::choice::blueprint::recommend_blueprint;
 use crate::chat::choice::blueprint::Terms;
 use crate::chat::choice::edit::is_installed;
-use crate::chat::choice::upscaler::NeedsUpscaler;
+use crate::chat::choice::missing::{ModelPurpose, NeedsModel};
 use crate::chat::keep_untouched::KeepUntouchedParams;
 use crate::chat::store::ChatThreadSettings;
 use crate::media::MediaCategory;
@@ -59,8 +63,8 @@ use crate::upscale::UpscaleRequest;
 use args::ToolArgs;
 use host::ToolHost;
 
-/// What `generate_image` and `inpaint` say when the thread has no Blueprint and none is
-/// installed to fall back on.
+/// What `generate_image` and `inpaint` say when the thread has no Blueprint, none is
+/// installed to fall back on, and the Catalog lists none to install.
 pub(crate) const NO_IMAGE_BLUEPRINT: &str =
     "No image Blueprint is installed. Install one from the Catalog, such as Flux.2 [klein] 4B.";
 
@@ -152,10 +156,9 @@ pub(crate) enum ToolResult {
         /// The stricter terms of `to`.
         to_terms: Terms,
     },
-    /// No installed upscaler can do the upscale: the chat shows an Install button for the
-    /// one it recommends, and the model hears why, so it can offer a larger new picture
-    /// instead.
-    NeedsUpscaler(NeedsUpscaler),
+    /// The model the call needs isn't installed: the chat shows an Install card for it, and
+    /// the model hears why ([`NeedsModel::message`]), so it can tell the user in a line.
+    NeedsModel(NeedsModel),
     /// A safety check refused it ([`is_safety_block`]): the turn ends, and nothing else is
     /// queued on any Blueprint.
     Blocked {
@@ -206,6 +209,11 @@ impl Stop {
     /// A plain message to pass on, such as a lookup the host couldn't make.
     pub(crate) fn message(msg: impl Into<String>) -> Self {
         Self::Result(ToolResult::Message(msg.into()))
+    }
+
+    /// The model the call needs isn't installed: the chat offers `needs` to install.
+    pub(crate) fn needs(needs: NeedsModel) -> Self {
+        Self::Result(ToolResult::NeedsModel(needs))
     }
 }
 
@@ -313,15 +321,22 @@ pub(crate) fn is_safety_block(err: &str) -> bool {
     err == PROMPT_REFUSED || err == IMAGE_BLOCKED
 }
 
-/// The Blueprint a new picture or an inpaint runs on: the thread's own, else the first
-/// installed image Blueprint of `blueprints`.
+/// The Blueprint a new picture or an inpaint (`purpose`) runs on: the thread's own, else
+/// the first installed image Blueprint of `blueprints`.
 ///
 /// # Errors
-/// A plain message when the thread's Blueprint is gone or no longer installed, or when the
-/// thread has none and no image Blueprint is installed ([`NO_IMAGE_BLUEPRINT`]).
+/// - The thread's Blueprint isn't installed: [`ToolResult::NeedsModel`] for it, so the chat
+///   offers to install it again.
+/// - The thread has none and no image Blueprint is installed: [`ToolResult::NeedsModel`] for
+///   the one [`recommend_blueprint`] picks on a card with `vram_gb`, or
+///   [`NO_IMAGE_BLUEPRINT`] when the Catalog lists none.
+/// - A plain message when the thread's Blueprint is gone from the Catalog, or makes
+///   something other than pictures.
 pub(crate) fn thread_blueprint<'a>(
     settings: &ChatThreadSettings,
     blueprints: &'a [Blueprint],
+    vram_gb: Option<f64>,
+    purpose: ModelPurpose,
 ) -> Result<&'a Blueprint, Stop> {
     let usable = |bp: &Blueprint| bp.category == MediaCategory::Image && is_installed(bp);
     match settings.blueprint_id.as_deref() {
@@ -332,19 +347,23 @@ pub(crate) fn thread_blueprint<'a>(
                      the chat.",
                 ));
             };
-            if !usable(bp) {
+            if bp.category != MediaCategory::Image {
                 return Err(Stop::message(format!(
-                    "{} isn't installed any more, so I can't use it. Install it again or \
-                     pick another Blueprint for the chat.",
+                    "{} doesn't make pictures. Pick another Blueprint for the chat.",
                     bp.name
                 )));
             }
+            if !is_installed(bp) {
+                return Err(Stop::needs(NeedsModel::blueprint(bp, purpose)));
+            }
             Ok(bp)
         }
-        None => blueprints
-            .iter()
-            .find(|bp| usable(bp))
-            .ok_or_else(|| Stop::message(NO_IMAGE_BLUEPRINT)),
+        None => blueprints.iter().find(|bp| usable(bp)).ok_or_else(|| {
+            match recommend_blueprint(None, blueprints, vram_gb, false) {
+                Some(bp) => Stop::needs(NeedsModel::blueprint(bp, purpose)),
+                None => Stop::message(NO_IMAGE_BLUEPRINT),
+            }
+        }),
     }
 }
 

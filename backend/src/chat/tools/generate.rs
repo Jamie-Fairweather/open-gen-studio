@@ -35,16 +35,20 @@
 //!   it, [`choose_upscaled_size`]), then upscaled in the same job by the upscaler
 //!   [`choose_upscaler`] picks, as Image mode's Refine does (`values.upscale`), and scaled
 //!   to exactly `size` (the upscale's `target`), so a 4× upscaler lands on 4K, not 8K.
-//!   With none installed, the result is [`ToolResult::NeedsUpscaler`] and the chat shows the
-//!   Install button (#466). Without a `size`, it is made at the Blueprint's size and
+//!   With none installed, the result is [`ToolResult::NeedsModel`] and the chat shows the
+//!   Install card (#466, #476). Without a `size`, it is made at the Blueprint's size and
 //!   upscaled as far as the upscaler goes.
+//!
+//! When the thread's Blueprint isn't installed, or it has none and none is installed, the
+//! result is [`ToolResult::NeedsModel`] for the Blueprint to install ([`thread_blueprint`]).
+//!
+//! [`ToolResult::NeedsModel`]: super::ToolResult::NeedsModel
 
 use super::aspect::{size_for_aspect, Aspect};
 use super::host::BlueprintSize;
 use super::size::{choose_size, choose_upscaled_size, upscale_base, SizeChoice, SizeRequest};
-use super::{
-    thread_blueprint, GenerateSpec, JobSpec, Stop, ToolContext, ToolHost, ToolResult, ToolStep,
-};
+use super::{thread_blueprint, GenerateSpec, JobSpec, Stop, ToolContext, ToolHost, ToolStep};
+use crate::chat::choice::missing::ModelPurpose;
 use crate::chat::choice::upscaler::choose_upscaler;
 use crate::upscale::{UpscaleModelInfo, UpscaleRequest, UpscaleTarget};
 use serde_json::json;
@@ -66,9 +70,9 @@ pub(crate) struct SizeWish {
 /// The plan for `generate_image` with `prompt`, the shape and size of `wish`, and `count`.
 ///
 /// # Errors
-/// [`Stop::Result`] when no Blueprint can make it ([`thread_blueprint`]), the host can't
-/// read what it needs, the size is very large and the call didn't say how to make it (the
-/// question for the user), or it is to be upscaled and no upscaler is installed.
+/// [`Stop::Result`] when no installed Blueprint can make it ([`thread_blueprint`]), the host
+/// can't read what it needs, the size is very large and the call didn't say how to make it
+/// (the question for the user), or it is to be upscaled and no upscaler is installed.
 pub(crate) fn plan(
     prompt: &str,
     wish: SizeWish,
@@ -77,7 +81,12 @@ pub(crate) fn plan(
     host: &impl ToolHost,
 ) -> Result<ToolStep, Stop> {
     let blueprints = host.blueprints().map_err(Stop::message)?;
-    let blueprint = thread_blueprint(ctx.settings, &blueprints)?;
+    let blueprint = thread_blueprint(
+        ctx.settings,
+        &blueprints,
+        host.vram_gb(),
+        ModelPurpose::Generate,
+    )?;
     let mut values = HashMap::from([
         ("prompt".to_string(), json!(prompt)),
         ("seed".to_string(), json!(0)),
@@ -99,8 +108,7 @@ pub(crate) fn plan(
     }
     if wish.upscale {
         let upscalers = host.upscalers().map_err(Stop::message)?;
-        let model_id = choose_upscaler(&upscalers, false)
-            .map_err(|needs| Stop::Result(ToolResult::NeedsUpscaler(needs)))?;
+        let model_id = choose_upscaler(&upscalers, false).map_err(Stop::needs)?;
         // The size asked for is the finished one: made smaller, upscaled, then scaled to it.
         if let Some(asked) = wish.size {
             let scale = upscaler_scale(&upscalers, &model_id);
@@ -148,7 +156,7 @@ fn upscaler_scale(upscalers: &[UpscaleModelInfo], id: &str) -> u32 {
 /// yet, ask the user one short question with the two ways, and how to call again for each.
 /// Both end at the same size. The quicker way is made at half the size on each side
 /// ([`upscale_base`]), then upscaled by the upscaler [`choose_upscaler`] picks from
-/// `upscalers` (or, with none installed, after the Install button the call then shows) and
+/// `upscalers` (or, with none installed, after the Install card the call then shows) and
 /// scaled to exactly that size (#472).
 pub(crate) fn ask_native_or_upscaled(
     choice: &SizeChoice,
@@ -158,7 +166,7 @@ pub(crate) fn ask_native_or_upscaled(
     let (width, height) = (choice.width, choice.height);
     let (id, installed) = match choose_upscaler(upscalers, false) {
         Ok(id) => (id, None),
-        Err(needs) => (needs.model_id.clone(), Some(needs)),
+        Err(needs) => (needs.id.clone(), Some(needs)),
     };
     let (qw, qh) = upscale_base((width, height), upscaler_scale(upscalers, &id), size);
     let quicker = match installed {
@@ -171,7 +179,7 @@ pub(crate) fn ask_native_or_upscaled(
         }
         Some(needs) => format!(
             "made at {qw}x{qh}, then upscaled to {width}x{height}. No upscaler is installed \
-             yet, so this choice first shows them an Install button for {}",
+             yet, so this choice first shows them an Install card for {}",
             needs.name
         ),
     };

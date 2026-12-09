@@ -11,7 +11,9 @@
 //! samples around the mask (`inpaintArea: "mask"`). Inpaint keeps the pixels outside the
 //! mask inside its own graph, so "keep untouched areas" doesn't run.
 //!
-//! Select by name needs WeVisOne-VL; without it the tool gives a plain install message.
+//! Select by name needs WeVisOne-VL; without it, or without the thread's Blueprint
+//! installed, the result is [`super::ToolResult::NeedsModel`] and the chat shows an Install
+//! card for it (#476).
 
 use super::args::picture;
 use super::{
@@ -19,6 +21,7 @@ use super::{
     ToolStep,
 };
 use crate::chat::agent::handles::PictureTool;
+use crate::chat::choice::missing::{ModelPurpose, NeedsModel};
 use crate::recipe::{Img2ImgRequest, InpaintArea, IMG2IMG_KEY};
 use serde_json::json;
 use std::collections::HashMap;
@@ -65,22 +68,13 @@ impl InpaintAfterMask {
     }
 }
 
-/// What a tool that needs WeVisOne-VL says when it isn't installed. `what` names the step,
-/// such as "Selecting an area".
-pub(crate) fn needs_segmentation(what: &str) -> String {
-    format!(
-        "{what} needs {}. Install it from the Models library, then ask again.",
-        crate::control_models::segmentation_entry().name
-    )
-}
-
 /// The plan for `inpaint` on picture `image`: repaint `area` as `prompt` says, at
 /// `strength`.
 ///
 /// # Errors
 /// [`Stop::Retry`] for an unknown handle. [`Stop::Result`] when WeVisOne-VL isn't installed,
-/// no Blueprint can paint ([`thread_blueprint`]), the host can't read what it needs, or the
-/// Gallery picture is gone.
+/// no installed Blueprint can paint ([`thread_blueprint`]), the host can't read what it
+/// needs, or the Gallery picture is gone.
 pub(crate) fn plan(
     image: &str,
     area: &str,
@@ -91,10 +85,17 @@ pub(crate) fn plan(
 ) -> Result<ToolStep, Stop> {
     let picture = picture(ctx.handles, image, PictureTool::Inpaint)?;
     if !host.segmentation_ready().map_err(Stop::message)? {
-        return Err(Stop::message(needs_segmentation("Selecting an area")));
+        return Err(Stop::needs(NeedsModel::segmentation(
+            ModelPurpose::SelectArea,
+        )));
     }
     let blueprints = host.blueprints().map_err(Stop::message)?;
-    let blueprint = thread_blueprint(ctx.settings, &blueprints)?;
+    let blueprint = thread_blueprint(
+        ctx.settings,
+        &blueprints,
+        host.vram_gb(),
+        ModelPurpose::Inpaint,
+    )?;
     let (path, source_id) = picture_source(picture, host)?;
     Ok(ToolStep::QueueThen {
         first: JobSpec::SelectMask {

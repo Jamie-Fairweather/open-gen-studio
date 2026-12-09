@@ -3,7 +3,7 @@ import type {
   ChatPart,
   ConfirmPart,
   GalleryItem,
-  InstallUpscalerPart,
+  InstallModelPart,
   KeepUntouchedRecord,
 } from "@/lib/host"
 
@@ -30,6 +30,7 @@ export function parseChatParts(json: string): ChatPart[] {
         "toolResult",
         "confirm",
         "installUpscaler",
+        "installModel",
       ].includes((part as { type?: unknown }).type as string)
   )
 }
@@ -44,15 +45,31 @@ export function partsConfirm(parts: ChatPart[]): ConfirmPart | null {
 }
 
 /**
- * The upscaler a message's `parts` asked the user to install (an upscale found none
- * installed), if any: the chat shows it as an Install card.
+ * The model a message's `parts` asked the user to install (a tool found it missing), if
+ * any: the chat shows it as an Install card. A message saved before #476 names an
+ * upscaler as `installUpscaler`; it reads as the same card, for an upscale.
  */
-export function partsInstallUpscaler(
-  parts: ChatPart[]
-): InstallUpscalerPart | null {
+export function partsInstallModel(parts: ChatPart[]): InstallModelPart | null {
   for (let i = parts.length - 1; i >= 0; i--) {
     const part = parts[i]
-    if (part.type === "installUpscaler") return part
+    if (part.type === "installModel") {
+      return {
+        kind: part.kind,
+        id: part.id,
+        name: part.name,
+        sizeBytes: part.sizeBytes,
+        purpose: part.purpose,
+      }
+    }
+    if (part.type === "installUpscaler") {
+      return {
+        kind: "upscale",
+        id: part.modelId,
+        name: part.name,
+        sizeBytes: null,
+        purpose: "upscale",
+      }
+    }
   }
   return null
 }

@@ -6,7 +6,7 @@ import {
   keepUntouchedOf,
   parseChatParts,
   partsConfirm,
-  partsInstallUpscaler,
+  partsInstallModel,
 } from "./result"
 
 /** A tool result part; pass only the fields a test cares about. */
@@ -57,16 +57,42 @@ describe("chat result parts", () => {
     expect(partsConfirm(parts)).toBeNull()
   })
 
-  it("finds the upscaler to install", () => {
+  it("finds the model to install", () => {
     const install: ChatPart = {
+      type: "installModel",
+      kind: "control-model",
+      id: "wevisone-vl-4b",
+      name: "WeVisOne-VL 4B",
+      sizeBytes: null,
+      purpose: "removeBackground",
+    }
+    const parts = parseChatParts(JSON.stringify([editCall, result(), install]))
+    expect(parts).toHaveLength(3)
+    expect(partsInstallModel(parts)).toEqual({
+      kind: "control-model",
+      id: "wevisone-vl-4b",
+      name: "WeVisOne-VL 4B",
+      sizeBytes: null,
+      purpose: "removeBackground",
+    })
+    expect(partsInstallModel([editCall, result()])).toBeNull()
+  })
+
+  it("reads an upscaler saved before #476 as the same card", () => {
+    const old: ChatPart = {
       type: "installUpscaler",
       modelId: "4x-nomos2-hq-dat2",
       name: "4x Nomos2 HQ DAT2",
     }
-    const parts = parseChatParts(JSON.stringify([editCall, result(), install]))
+    const parts = parseChatParts(JSON.stringify([editCall, result(), old]))
     expect(parts).toHaveLength(3)
-    expect(partsInstallUpscaler(parts)).toEqual(install)
-    expect(partsInstallUpscaler([editCall, result()])).toBeNull()
+    expect(partsInstallModel(parts)).toEqual({
+      kind: "upscale",
+      id: "4x-nomos2-hq-dat2",
+      name: "4x Nomos2 HQ DAT2",
+      sizeBytes: null,
+      purpose: "upscale",
+    })
   })
 })
 

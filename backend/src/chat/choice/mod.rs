@@ -1,16 +1,20 @@
 //! The pure rules Chat's tools decide with (spec #391, section 5): which Blueprints can
-//! Edit, which one an Edit runs on, and which upscaler an upscale runs.
+//! Edit, which one an Edit runs on, which upscaler an upscale runs, and what to install
+//! when the model a tool needs is missing.
 //!
 //! - [`edit`]: Edit capability, from the arch's profile and the Blueprint's `flowType`. The
 //!   shared `edit_support.json` keeps it in step with `frontend/lib/vary.ts editSupported`.
 //! - [`blueprint`]: the Blueprint an Edit switches to, weighing licence terms and VRAM.
 //! - [`upscaler`]: the installed upscaler that suits an upscale, with or without refine.
+//! - [`missing`]: the model a tool needs that isn't installed, which the chat offers with
+//!   an Install card (#476).
 //!
 //! Nothing here reads the app: the callers pass the Blueprint list, the VRAM and the
 //! upscale catalog in.
 
 pub(crate) mod blueprint;
 pub(crate) mod edit;
+pub(crate) mod missing;
 pub(crate) mod upscaler;
 
 /// An installed Official image Blueprint `id` of `arch` and `flow_type`, with one model, no

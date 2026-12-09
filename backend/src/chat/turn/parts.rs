@@ -2,9 +2,13 @@
 //!
 //! The driver writes them as the turn goes: each model answer ([`ReplyPart`]), what came of
 //! each tool call as it was sent back to the model ([`ToolResultPart`]), a licence
-//! question ([`ConfirmPart`]) and an upscaler to install ([`InstallUpscalerPart`]). A user message keeps the Blueprint it approved
-//! ([`ApprovalPart`]). The same parts rebuild the conversation for the next model call
-//! ([`turns_from_parts`]) and fill the "What I did" fold.
+//! question ([`ConfirmPart`]) and a model to install ([`InstallModelPart`]). A user message
+//! keeps the Blueprint it approved ([`ApprovalPart`]). The same parts rebuild the
+//! conversation for the next model call ([`turns_from_parts`]) and fill the "What I did"
+//! fold.
+//!
+//! Messages written before #476 may hold an [`InstallUpscalerPart`]: it is still read, and
+//! the chat shows it as the same Install card, but it is never written any more.
 //!
 //! Parts hold picture handles (`img_3`), never file paths: `parts_json` isn't stored
 //! relative to the library, so a path in it would break when the library moves. Files are
@@ -14,6 +18,7 @@ use crate::blueprints::CommercialUse;
 use crate::chat::agent::conversation::{AssistantTurn, ToolCall, Turn};
 use crate::chat::agent::parse::AgentReply;
 use crate::chat::choice::blueprint::Terms;
+use crate::chat::choice::missing::{ModelKind, ModelPurpose, NeedsModel};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -32,9 +37,12 @@ pub enum ChatPart {
     /// An Edit waits for the user's yes before it moves the picture onto stricter licence
     /// terms. The message that says yes carries `to` as its approved Blueprint.
     Confirm(ConfirmPart),
-    /// An upscale needs an upscaler that isn't installed: the chat shows an Install button
-    /// for it (#463). Once it is installed, the user asks again.
+    /// An upscale needed an upscaler that wasn't installed (#463). Only read, from messages
+    /// written before #476; [`ChatPart::InstallModel`] replaced it.
     InstallUpscaler(InstallUpscalerPart),
+    /// A tool needs a model that isn't installed: the chat shows an Install card for it
+    /// (#476). Once it is installed, the user asks again.
+    InstallModel(InstallModelPart),
 }
 
 /// [`ChatPart::Approval`].
@@ -91,7 +99,7 @@ pub struct ConfirmPart {
     pub to_terms: Option<CommercialUse>,
 }
 
-/// [`ChatPart::InstallUpscaler`].
+/// [`ChatPart::InstallUpscaler`], from messages written before #476.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallUpscalerPart {
@@ -99,6 +107,35 @@ pub struct InstallUpscalerPart {
     pub model_id: String,
     /// Its name when the turn ran, for when the catalog no longer lists it.
     pub name: String,
+}
+
+/// [`ChatPart::InstallModel`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallModelPart {
+    /// The Catalog list it installs from: the `kind` of the `DownloadSpec` its install asks
+    /// for.
+    pub kind: ModelKind,
+    /// Its id in that list, as the Catalog's install takes it.
+    pub id: String,
+    /// Its name when the turn ran, for when the list no longer has it.
+    pub name: String,
+    /// Its download size in bytes when the turn ran, when the app knew it.
+    pub size_bytes: Option<u64>,
+    /// What the tool needed it for.
+    pub purpose: ModelPurpose,
+}
+
+impl From<NeedsModel> for InstallModelPart {
+    fn from(needs: NeedsModel) -> Self {
+        Self {
+            kind: needs.kind,
+            id: needs.id,
+            name: needs.name,
+            size_bytes: needs.size_bytes,
+            purpose: needs.purpose,
+        }
+    }
 }
 
 impl ChatPart {
@@ -170,7 +207,10 @@ pub(crate) fn turns_from_parts(parts: &[ChatPart]) -> Vec<Turn> {
                 serde_json::from_str(&result.response)
                     .unwrap_or_else(|_| serde_json::Value::String(result.response.clone())),
             )),
-            ChatPart::Approval(_) | ChatPart::Confirm(_) | ChatPart::InstallUpscaler(_) => None,
+            ChatPart::Approval(_)
+            | ChatPart::Confirm(_)
+            | ChatPart::InstallUpscaler(_)
+            | ChatPart::InstallModel(_) => None,
         })
         .collect()
 }
@@ -208,15 +248,20 @@ mod tests {
                 Terms::UsersOwn,
                 Terms::Licensed(CommercialUse::No),
             ),
-            ChatPart::InstallUpscaler(InstallUpscalerPart {
-                model_id: "4x-nomos2-hq-dat2".into(),
-                name: "4x Nomos2 HQ DAT2".into(),
+            ChatPart::InstallModel(InstallModelPart {
+                kind: ModelKind::ControlModel,
+                id: "wevisone-vl-4b".into(),
+                name: "WeVisOne-VL 4B".into(),
+                size_bytes: Some(8_600_000_000),
+                purpose: ModelPurpose::RemoveBackground,
             }),
         ];
         let json = parts_json(&parts);
         assert!(json.contains(r#""type":"toolResult""#), "{json}");
         assert!(
-            json.contains(r#"{"type":"installUpscaler","modelId":"4x-nomos2-hq-dat2","#),
+            json.contains(
+                r#"{"type":"installModel","kind":"control-model","id":"wevisone-vl-4b","name":"WeVisOne-VL 4B","sizeBytes":8600000000,"purpose":"removeBackground"}"#
+            ),
             "{json}"
         );
         assert!(json.contains(r#""blueprintId":"z-image-turbo""#), "{json}");
@@ -228,6 +273,41 @@ mod tests {
         );
         assert_eq!(parse_parts("not json"), []);
         assert_eq!(parse_parts("[]"), []);
+    }
+
+    #[test]
+    fn an_install_upscaler_part_saved_before_476_still_loads() {
+        // As #466 wrote it.
+        let json = r#"[{"type":"reply","text":"Upscaling it.","reasoning":null,"call":null,"echo":""},{"type":"installUpscaler","modelId":"4x-nomos2-hq-dat2","name":"4x Nomos2 HQ DAT2"}]"#;
+        let parts = parse_parts(json);
+        assert_eq!(parts.len(), 2, "{parts:?}");
+        assert_eq!(
+            parts[1],
+            ChatPart::InstallUpscaler(InstallUpscalerPart {
+                model_id: "4x-nomos2-hq-dat2".into(),
+                name: "4x Nomos2 HQ DAT2".into(),
+            })
+        );
+        // It is no turn for the model, and it writes back as it was.
+        assert_eq!(turns_from_parts(&parts).len(), 1);
+        assert!(parts_json(&parts).contains(
+            r#"{"type":"installUpscaler","modelId":"4x-nomos2-hq-dat2","name":"4x Nomos2 HQ DAT2"}"#
+        ));
+    }
+
+    #[test]
+    fn a_needed_model_becomes_its_install_part() {
+        let part = InstallModelPart::from(NeedsModel {
+            kind: ModelKind::Blueprint,
+            id: "flux2-klein-4b".into(),
+            name: "Flux.2 [klein] 4B".into(),
+            size_bytes: None,
+            purpose: ModelPurpose::Edit,
+        });
+        assert_eq!(part.kind, ModelKind::Blueprint);
+        assert_eq!(part.id, "flux2-klein-4b");
+        assert_eq!(part.name, "Flux.2 [klein] 4B");
+        assert_eq!(part.purpose, ModelPurpose::Edit);
     }
 
     #[test]
@@ -250,6 +330,13 @@ mod tests {
             ChatPart::InstallUpscaler(InstallUpscalerPart {
                 model_id: "u".into(),
                 name: "U".into(),
+            }),
+            ChatPart::InstallModel(InstallModelPart {
+                kind: ModelKind::Upscale,
+                id: "u".into(),
+                name: "U".into(),
+                size_bytes: None,
+                purpose: ModelPurpose::Upscale,
             }),
         ];
         let turns = turns_from_parts(&parts);

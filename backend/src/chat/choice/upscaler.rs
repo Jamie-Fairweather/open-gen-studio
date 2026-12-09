@@ -2,42 +2,12 @@
 //! picks an installed one that suits the request, so the job is never refused for a model
 //! that isn't installed (`upscale::check_installed`) or one that can't refine.
 //!
-//! When none suits, the answer is [`NeedsUpscaler`]: the one to install, picked the way
-//! Image mode's Refine picks its first model. The chat shows it as an Install button (#463),
-//! since the agent can't install anything itself.
+//! When none suits, the answer is a [`NeedsModel`]: the one to install, picked the way
+//! Image mode's Refine picks its first model. The chat shows it as an Install card (#463,
+//! #476), since the agent can't install anything itself.
 
+use super::missing::{ModelKind, ModelPurpose, NeedsModel};
 use crate::upscale::{model_name, UpscaleKind, UpscaleModelInfo, DEFAULT_UPSCALE_ID};
-
-/// No installed upscaler suits an upscale: the one to install, and why.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NeedsUpscaler {
-    /// The upscale catalog id of the upscaler to install.
-    pub(crate) model_id: String,
-    /// Its name, as the screens show it.
-    pub(crate) name: String,
-    /// The upscale was to refine, which only a plain upscaler does, and none is installed
-    /// (another kind is).
-    pub(crate) refine: bool,
-}
-
-impl NeedsUpscaler {
-    /// What the model hears: what is missing, that the chat shows an Install button for it,
-    /// and what to tell the user, including the other way to a bigger picture.
-    pub(crate) fn message(&self) -> String {
-        let name = &self.name;
-        let missing = if self.refine {
-            format!("Refining needs a plain upscaler, such as {name}, and none is installed.")
-        } else {
-            "No upscaler is installed.".to_string()
-        };
-        format!(
-            "{missing} The chat now shows the user an Install button for {name}. You can't \
-             install it yourself. Tell the user they can install it there and then ask again, \
-             or that you can make the picture again at a larger size with generate_image, \
-             which makes a new picture."
-        )
-    }
-}
 
 /// The catalog model id the `upscale` tool runs, from the upscale catalog with what is
 /// installed (`upscale::list_upscalers`). With `refine`, only plain SR models (enlarge only)
@@ -49,13 +19,14 @@ impl NeedsUpscaler {
 /// all installed (`ready`) is ever returned.
 ///
 /// # Errors
-/// [`NeedsUpscaler`] when no installed upscaler suits: none at all, or (with `refine`) none
+/// A [`NeedsModel`] when no installed upscaler suits: none at all, or (with `refine`) none
 /// that is a plain SR model. It names the one to install, chosen by the same preference
-/// among the models that would suit.
+/// among the models that would suit. Its purpose is [`ModelPurpose::Refine`] only when
+/// another kind is installed: without refine, any installed model would have done.
 pub(crate) fn choose_upscaler(
     upscalers: &[UpscaleModelInfo],
     refine: bool,
-) -> Result<String, NeedsUpscaler> {
+) -> Result<String, NeedsModel> {
     let suits = |m: &&UpscaleModelInfo| !refine || m.kind == UpscaleKind::Sr;
     let preferred = |m: &&UpscaleModelInfo| (!m.is_default, m.id != DEFAULT_UPSCALE_ID);
     if let Some(m) = upscalers
@@ -77,11 +48,17 @@ pub(crate) fn choose_upscaler(
             },
             |m| (m.id.clone(), m.name.clone()),
         );
-    Err(NeedsUpscaler {
-        model_id,
+    let purpose = if refine && upscalers.iter().any(|m| m.ready) {
+        ModelPurpose::Refine
+    } else {
+        ModelPurpose::Upscale
+    };
+    Err(NeedsModel {
+        kind: ModelKind::Upscale,
+        id: model_id,
         name,
-        // Without refine, any installed model would have done.
-        refine: refine && upscalers.iter().any(|m| m.ready),
+        size_bytes: None,
+        purpose,
     })
 }
 
@@ -115,11 +92,17 @@ mod tests {
         m
     }
 
-    fn needs(model_id: &str, name: &str, refine: bool) -> NeedsUpscaler {
-        NeedsUpscaler {
-            model_id: model_id.into(),
+    fn needs(model_id: &str, name: &str, refine: bool) -> NeedsModel {
+        NeedsModel {
+            kind: ModelKind::Upscale,
+            id: model_id.into(),
             name: name.into(),
-            refine,
+            size_bytes: None,
+            purpose: if refine {
+                ModelPurpose::Refine
+            } else {
+                ModelPurpose::Upscale
+            },
         }
     }
 
@@ -147,13 +130,15 @@ mod tests {
     }
 
     #[test]
-    fn the_message_points_at_the_install_button_and_the_other_way() {
+    fn the_message_points_at_the_install_card_and_the_other_way() {
         assert_eq!(
             needs(DEFAULT_UPSCALE_ID, "4x Nomos2 HQ DAT2", false).message(),
-            "No upscaler is installed. The chat now shows the user an Install button for 4x \
-             Nomos2 HQ DAT2. You can't install it yourself. Tell the user they can install it \
-             there and then ask again, or that you can make the picture again at a larger size \
-             with generate_image, which makes a new picture."
+            "Making a picture bigger needs 4x Nomos2 HQ DAT2, which isn't installed. The chat \
+             now shows the user an Install card for 4x Nomos2 HQ DAT2. You can't install it \
+             yourself. Tell the user in one short sentence that making a picture bigger needs a \
+             model first, and that they can install it below, then ask again. Don't send them \
+             anywhere else for it. You may also offer to make the picture again at a larger \
+             size with generate_image, which makes a new picture."
         );
     }
 
@@ -168,8 +153,8 @@ mod tests {
         assert_eq!(err, needs(DEFAULT_UPSCALE_ID, DEFAULT_UPSCALE_ID, true));
         assert!(
             err.message().starts_with(
-                "Refining needs a plain upscaler, such as 4x-nomos2-hq-dat2, and none is \
-                 installed."
+                "Adding fine detail needs a plain upscaler, such as 4x-nomos2-hq-dat2, and none \
+                 is installed."
             ),
             "{}",
             err.message()

@@ -15,6 +15,7 @@ import { isCivitaiUrl, planCatalogInstall, tokenStatusFrom } from "./plan"
 import {
   addPendingUpscaleId,
   blueprintIdOf,
+  downloadJobFor,
   dropPendingUpscaleId,
   installingBlueprintId,
   installingLoraKey,
@@ -565,6 +566,25 @@ describe("snapshot + uninstall helpers", () => {
     expect(loraKeyOf(blueprint)).toBeNull()
     expect(upscaleIdOf(runtime)).toBeNull()
     expect(isPromptToolsJob(runtime)).toBe(false)
+  })
+
+  it("finds the job installing one row: running, then waiting, then paused", () => {
+    const running = job({ kind: "control-model", id: "c1" })
+    const waiting = job({ kind: "blueprint", id: "bp1" })
+    const paused = job({ kind: "upscale", id: "u1" })
+    const snapshot = {
+      active: running,
+      queued: [job({ kind: "upscale", id: "other" }), waiting],
+      paused: [paused],
+    }
+    expect(downloadJobFor(snapshot, "control-model", "c1")).toBe(running)
+    expect(downloadJobFor(snapshot, "blueprint", "bp1")).toBe(waiting)
+    expect(downloadJobFor(snapshot, "upscale", "u1")).toBe(paused)
+    // Same id, other kind: not the same row.
+    expect(downloadJobFor(snapshot, "blueprint", "c1")).toBeNull()
+    expect(
+      downloadJobFor({ active: null, queued: [] }, "upscale", "u1")
+    ).toBeNull()
   })
 
   it("derives installing ids and pending upscale", () => {

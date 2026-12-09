@@ -1,3 +1,4 @@
+import type { DownloadSpec } from "@/lib/host"
 import type { DownloadSnapshotLike, SpecJob } from "./types"
 
 /** The Blueprint id a download job installs, or null when it installs something else. */
@@ -42,6 +43,25 @@ function pickActive(
   pick: (job: SpecJob) => string | null
 ): string | null {
   return snapshot.active ? pick(snapshot.active) : null
+}
+
+/**
+ * The download job installing the Catalog row `kind` `id`: the active one, else one
+ * waiting in the queue, else a paused one; null when none is.
+ */
+export function downloadJobFor<J extends SpecJob>(
+  snapshot: { active: J | null; queued: J[]; paused?: J[] },
+  kind: DownloadSpec["kind"],
+  id: string
+): J | null {
+  const installs = (job: J) =>
+    job.spec.kind === kind && "id" in job.spec && job.spec.id === id
+  const jobs = [
+    ...(snapshot.active ? [snapshot.active] : []),
+    ...snapshot.queued,
+    ...(snapshot.paused ?? []),
+  ]
+  return jobs.find(installs) ?? null
 }
 
 /** Upscale ids currently active or queued in the download snapshot. */

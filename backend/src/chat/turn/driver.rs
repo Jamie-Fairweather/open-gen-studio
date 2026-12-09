@@ -19,9 +19,9 @@
 //!   whether they have the aspect ratio the call asked for ([`shape_fields`]), and when the
 //!   size it asked for was rounded, capped at the Blueprint's largest or won over the
 //!   aspect (`size_note`, [`SizeChoice::note`]);
-//! - an upscale with no upscaler to run gets an `installUpscaler` part, which the chat
-//!   shows as an Install button, and its `<tool_response>` names the upscaler
-//!   (`needs_upscaler`).
+//! - a tool whose model isn't installed (WeVisOne-VL, an upscaler, a Blueprint) gets an
+//!   `installModel` part, which the chat shows as an Install card (#476), and its
+//!   `<tool_response>` names the model (`needs_model`).
 //!
 //! Every job goes next in line, ahead of waiting Image work (decision 11), and is listed in
 //! `chat_turn_jobs`. Only those jobs drive a turn: a job retried from History or the queue
@@ -51,12 +51,12 @@ use super::history::{made_by, output_meta, History};
 use super::machine::{
     Action, CallReason, Input, ModelCall, Outcome, Rules, TurnEnd, TurnMachine, INTERRUPTED_LINE,
 };
-use super::parts::{parts_json, ChatPart, InstallUpscalerPart, ToolResultPart};
+use super::parts::{parts_json, ChatPart, InstallModelPart, ToolResultPart};
 use crate::chat::agent::context::{build_conversation, estimate_tokens, sampling, ContextInput};
 use crate::chat::agent::conversation::ToolCall;
 use crate::chat::agent::handles::PictureRef;
 use crate::chat::choice::edit::is_installed;
-use crate::chat::choice::upscaler::NeedsUpscaler;
+use crate::chat::choice::missing::NeedsModel;
 use crate::chat::events::{ChatJobEnded, ChatJobEnding};
 use crate::chat::job::ChatLlmParams;
 use crate::chat::store::{self, ChatThreadSettings, MESSAGE_GONE, THREAD_GONE};
@@ -434,9 +434,9 @@ struct OpenCall {
     aspect: Option<Aspect>,
     /// The size the call asked for and what it became (`generate_image`'s `size`).
     size: Option<SizeChoice>,
-    /// The upscaler the call needed and found missing: the result names it, and the
-    /// message gets its Install button.
-    install: Option<NeedsUpscaler>,
+    /// The model the call needed and found missing: the result names it, and the message
+    /// gets its Install card.
+    install: Option<NeedsModel>,
 }
 
 /// One running turn.
@@ -769,7 +769,7 @@ impl RunningTurn {
             install: None,
         });
         let queued = tools::queue(planned?, &tools);
-        if let (Queued::Result(ToolResult::NeedsUpscaler(needs)), Some(call)) =
+        if let (Queued::Result(ToolResult::NeedsModel(needs)), Some(call)) =
             (&queued, &mut self.call)
         {
             call.install = Some(needs.clone());
@@ -971,8 +971,8 @@ impl RunningTurn {
         self.close(true, Value::Object(response));
     }
 
-    /// The open call didn't work, for `err`. When it needed an upscaler that isn't
-    /// installed, its result names it and the message gets the Install button.
+    /// The open call didn't work, for `err`. When it needed a model that isn't installed,
+    /// its result names it and the message gets the Install card.
     fn close_failed(&mut self, err: &str) {
         let Some(call) = &self.call else {
             return;
@@ -980,15 +980,12 @@ impl RunningTurn {
         let install = call.install.clone();
         let mut response = failure_map(err, &call.images);
         if let Some(needs) = &install {
-            response.insert("needs_upscaler".into(), json!(needs.name));
+            response.insert("needs_model".into(), json!(needs.name));
         }
         self.close(false, Value::Object(response));
         if let Some(needs) = install {
             self.parts
-                .push(ChatPart::InstallUpscaler(InstallUpscalerPart {
-                    model_id: needs.model_id,
-                    name: needs.name,
-                }));
+                .push(ChatPart::InstallModel(InstallModelPart::from(needs)));
         }
     }
 

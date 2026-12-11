@@ -4611,6 +4611,142 @@ fn ideogram46_samples_like_the_official_template() {
 }
 
 #[test]
+fn an_ideogram46_edit_compiles_to_the_official_template_graph() {
+    // `templates/image_ideogram_4_6_image_edit.json` (Comfy-Org/workflow_templates 4c11a13)
+    // with its Magic Prompt switched off (the instruction sent as written): LoadImage ->
+    // ResizeImageMaskNode ("stretch to multiple" 32, lanczos) -> ReferenceMultiLatent ("keep
+    // resolution", the VAE wired, no negative) on the prompt -> BasicGuider; the sampler
+    // starts from its `empty_latent` and GetImageSize of the stretched picture sizes the
+    // Ideogram4Scheduler; Ideogram46Snapback (15 / 8 / 60, shade match) between the decode
+    // and the save, against the picture as loaded. The template ships its Resize node
+    // bypassed, but its notes say to run every picture through it and the snapback only
+    // scales back from the 32-pixel grid, so it is on here.
+    let manifest = load("ideogram4-6");
+    let txt2img = compile_ok("ideogram4-6", &manifest, &ui_values(&manifest));
+    let graph = compile_ok(
+        "ideogram4-6 edit",
+        &manifest,
+        &with_edit(ui_values(&manifest)),
+    );
+
+    let mut want = txt2img.clone();
+    want.as_object_mut().unwrap().remove("6");
+    want["600"] = json!({ "class_type": "LoadImage", "inputs": { "image": START_IMAGE } });
+    want["601"] = json!({
+        "class_type": "ResizeImageMaskNode",
+        "inputs": {
+            "input": ["600", 0],
+            "resize_type": "stretch to multiple",
+            "resize_type.multiple": 32,
+            "scale_method": "lanczos"
+        }
+    });
+    want["602"] = json!({
+        "class_type": "ReferenceMultiLatent",
+        "inputs": {
+            "positive": ["4", 0],
+            "vae": ["3", 0],
+            "resolution": "keep resolution",
+            "images.image0": ["601", 0]
+        }
+    });
+    want["603"] = json!({ "class_type": "GetImageSize", "inputs": { "image": ["601", 0] } });
+    want["604"] = txt2img["11"].clone();
+    want["11"] = json!({
+        "class_type": "Ideogram46Snapback",
+        "inputs": {
+            "image": ["604", 0],
+            "reference": ["600", 0],
+            "change_threshold": 15.0,
+            "blur": 8.0,
+            "feather": 60.0,
+            "shade_match": true
+        }
+    });
+    want["5"]["inputs"]["conditioning"] = json!(["602", 0]);
+    want["10"]["inputs"]["latent_image"] = json!(["602", 2]);
+    want["9"]["inputs"]["width"] = json!(["603", 0]);
+    want["9"]["inputs"]["height"] = json!(["603", 1]);
+    assert_eq!(graph, want);
+    // Still one model and no CFG: 12 steps of the 4.6 schedule through the BasicGuider.
+    assert_eq!(graph["9"]["inputs"]["steps"].as_i64(), Some(12));
+    assert_eq!(graph["9"]["inputs"]["mu"].as_f64(), Some(1.25));
+    assert_eq!(link_of(&graph, "604", "samples"), Some(("10", 0)));
+    assert_eq!(link_of(&graph, "12", "images"), Some(("11", 0)));
+
+    // The snapback scales the new image (800 x 576, the 32-pixel grid) back to the 800 x 600
+    // picture: the finished image keeps the picture's own size.
+    let values = with_edit(ui_values(&manifest));
+    assert_eq!(
+        super::edit_output_size(&manifest, &values),
+        Some(START_SIZE)
+    );
+    // And it already put back what the edit didn't change, so Chat runs no second pass.
+    assert!(super::edit_restores_untouched(&manifest, &values));
+    assert!(!super::edit_restores_untouched(
+        &manifest,
+        &ui_values(&manifest)
+    ));
+    let flux3 = load("flux3-image-klein");
+    assert!(!super::edit_restores_untouched(
+        &flux3,
+        &with_edit(ui_values(&flux3))
+    ));
+}
+
+#[test]
+fn an_ideogram46_edit_works_with_loras_and_each_upscaler() {
+    let manifest = load("ideogram4-6");
+    for (name, upscale) in upscale_options() {
+        let label = format!("ideogram4-6 edit + {name}");
+        let mut values = with_loras(with_edit(ui_values(&manifest)));
+        values.insert("upscale".into(), upscale);
+        let graph = without_restore_tail(&compile_ok(&label, &manifest, &values));
+        let tip = assert_lora_chain(&label, &graph);
+
+        // The sampler's guider reads the picture, with the LoRA'd model and CLIP.
+        let (guider, _) = link_of(&graph, "10", "guider").expect("sampler guider");
+        let (reference, _) = link_of(&graph, guider, "conditioning").expect("conditioning");
+        assert_eq!(
+            class_of(&graph, reference),
+            "ReferenceMultiLatent",
+            "{label}"
+        );
+        assert_eq!(link_of(&graph, reference, "positive"), Some(("4", 0)));
+        assert_eq!(link_of(&graph, reference, "vae"), Some(("3", 0)));
+        assert_eq!(link_of(&graph, "10", "latent_image"), Some((reference, 2)));
+        assert_eq!(link_of(&graph, guider, "model"), Some((tip.as_str(), 0)));
+        assert_eq!(link_of(&graph, "4", "clip"), Some((tip.as_str(), 1)));
+
+        // Whatever comes after (the save, the upscaler) reads the snapped-back image: only
+        // the snapback reads the decode.
+        assert_eq!(class_of(&graph, "11"), "Ideogram46Snapback", "{label}");
+        let decode = nodes_of_class(&graph, "VAEDecode")
+            .into_iter()
+            .find(|id| link_of(&graph, id, "samples") == Some(("10", 0)))
+            .expect("the edit's decode");
+        let readers: Vec<_> = links(&graph)
+            .into_iter()
+            .filter(|(_, _, from, _)| *from == decode)
+            .map(|(to, input, _, _)| (to, input))
+            .collect();
+        assert_eq!(readers, [("11", "image")], "{label}");
+
+        // Ultimate SD Upscale refines each tile with the plain prompt, never steered toward
+        // the whole picture; its own schedule keeps the tile size.
+        for usdu in nodes_of_class(&graph, "UltimateSDUpscaleGuider") {
+            assert_eq!(link_of(&graph, usdu, "image"), Some(("11", 0)), "{label}");
+            let (tiles, _) = link_of(&graph, usdu, "guider").expect("usdu guider");
+            assert_ne!(tiles, guider, "{label}");
+            assert_eq!(link_of(&graph, tiles, "conditioning"), Some(("4", 0)));
+            let (split, _) = link_of(&graph, usdu, "sigmas").expect("usdu sigmas");
+            let (scheduler, _) = link_of(&graph, split, "sigmas").expect("tile schedule");
+            assert!(graph[scheduler]["inputs"]["width"].is_number(), "{label}");
+        }
+    }
+}
+
+#[test]
 fn qwen_image_21_samples_like_the_official_template_and_says_research_only() {
     // `templates/image_qwen_image_2_1_t2i.json`, the "Text to Image (Qwen Image 2.1)"
     // subgraph: UNETLoader -> QwenImage21Cache (auto, default) -> KSampler 25 steps, CFG 1,

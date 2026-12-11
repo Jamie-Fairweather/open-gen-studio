@@ -1,8 +1,9 @@
 //! "Keep untouched areas" on a chat Edit's pictures as they are saved (spec section 7, "Where
 //! it runs"): the host side of the pure pass in [`crate::chat::keep_untouched`].
 //!
-//! - [`plan`] decides whether a job runs the pass (a chat Edit with the pass on), finds the
-//!   thread's original and loads it once for the whole job.
+//! - [`plan`] decides whether a job runs the pass (a chat Edit with the pass on, whose
+//!   graph didn't already put back what it didn't change), finds the thread's original and
+//!   loads it once for the whole job.
 //! - [`KeepUntouchedRun::keep`] runs the pass on one picture ComfyUI made: the gallery gets
 //!   the blend, with a [`KeepUntouchedRecord`] for its metadata.
 //! - [`keep_files`] keeps the raw edit and the change mask in the thread's folder,
@@ -12,6 +13,7 @@
 //! The pass's settings ride on the job's params ([`GenerateParams::keep_untouched`]), never
 //! in `values`.
 
+use crate::blueprints::ManifestFile;
 use crate::chat::keep_untouched::{keep_untouched, KeepUntouchedParams, Outcome, SkipReason};
 use crate::chat::store::thread_input_relative;
 use crate::db::{AssetRole, Db};
@@ -86,9 +88,15 @@ pub(super) struct Kept {
     pub(super) record: KeepUntouchedRecord,
 }
 
-/// The pass for the job with `params`, when it is a chat Edit with the pass on: the original
-/// found ([`find_original`]) and loaded. `None` for any other job, a non-chat Edit included.
-/// `values` are the job's values as it runs them.
+/// The pass for the job with `params` on Blueprint `manifest`, when it is a chat Edit with
+/// the pass on: the original found ([`find_original`]) and loaded. `None` for any other job,
+/// a non-chat Edit included. `values` are the job's values as it runs them.
+///
+/// `None` too when the Edit's own graph already put back what it didn't change (Ideogram
+/// 4.6's snapback, [`crate::recipe::edit_restores_untouched`]). Every step of such a chain
+/// keeps the unchanged pixels of the step before exactly, so they are the original's, as
+/// the pass would make them. Blending again would only matter at the edges of what changed,
+/// where a second feather and colour match on top of the snapback's soften the edit.
 ///
 /// It runs once ComfyUI is done, so it never fails the job: an original it can't look up
 /// (the DB can't be read) counts as gone, and each picture skips with "the original was
@@ -96,12 +104,13 @@ pub(super) struct Kept {
 pub(super) fn plan(
     db: &Mutex<Db>,
     params: &GenerateParams,
+    manifest: &ManifestFile,
     values: &HashMap<String, Value>,
 ) -> Option<KeepUntouchedRun> {
     let (Some(chat), Some(settings)) = (&params.chat, &params.keep_untouched) else {
         return None;
     };
-    if !settings.on {
+    if !settings.on || crate::recipe::edit_restores_untouched(manifest, values) {
         return None;
     }
     // The run already staged the picture from these settings, so they read.
@@ -850,6 +859,16 @@ pub(super) mod tests {
         HashMap::from([("img2img".to_string(), img2img)])
     }
 
+    /// A Blueprint of `arch` with no models: enough for the plan, which reads only the
+    /// arch and the flow type.
+    fn blueprint(arch: &str) -> ManifestFile {
+        serde_json::from_value(serde_json::json!({
+            "id": "b", "name": "B", "category": "image", "runtime": "comfyui", "arch": arch,
+            "flowType": "txt2img"
+        }))
+        .unwrap()
+    }
+
     #[test]
     fn only_a_chat_edit_with_the_pass_on_runs_it() {
         let t = temp_db();
@@ -862,19 +881,38 @@ pub(super) mod tests {
             ..KeepUntouchedParams::default()
         });
         let chat = Some(chat_ref("t1"));
+        let flux3 = blueprint("flux3");
 
-        let planned = plan(db, &params(chat.clone(), on.clone()), &edit);
+        let planned = plan(db, &params(chat.clone(), on.clone()), &flux3, &edit);
         let planned = planned.expect("a chat Edit runs the pass");
         // `g0` isn't in the gallery: the run goes ahead and skips each picture as deleted.
         assert!(planned.original.is_none());
         assert_eq!(planned.chat(), &chat_ref("t1"));
 
         // A non-chat Edit is untouched, even with settings on its params.
-        assert!(plan(db, &params(None, on.clone()), &edit).is_none());
-        assert!(plan(db, &params(chat.clone(), off), &edit).is_none());
-        assert!(plan(db, &params(chat.clone(), None), &edit).is_none());
-        assert!(plan(db, &params(chat.clone(), on.clone()), &vary).is_none());
-        assert!(plan(db, &params(chat, on), &HashMap::new()).is_none());
+        assert!(plan(db, &params(None, on.clone()), &flux3, &edit).is_none());
+        assert!(plan(db, &params(chat.clone(), off), &flux3, &edit).is_none());
+        assert!(plan(db, &params(chat.clone(), None), &flux3, &edit).is_none());
+        assert!(plan(db, &params(chat.clone(), on.clone()), &flux3, &vary).is_none());
+        assert!(plan(db, &params(chat, on), &flux3, &HashMap::new()).is_none());
+    }
+
+    #[test]
+    fn an_edit_whose_graph_snaps_back_skips_the_pass() {
+        let t = temp_db();
+        let db = &t.db;
+        let edit = values(serde_json::json!({ "path": "a.png", "sourceId": "g0", "edit": true }));
+        let chat_edit = params(Some(chat_ref("t1")), Some(KeepUntouchedParams::default()));
+        // Ideogram 4.6's own Ideogram46Snapback already put the unchanged pixels back: the
+        // pass would blend the restored picture a second time.
+        assert!(plan(db, &chat_edit, &blueprint("ideogram4.6"), &edit).is_none());
+        // Every other arch that edits still gets the pass.
+        for arch in ["flux2", "flux3"] {
+            assert!(
+                plan(db, &chat_edit, &blueprint(arch), &edit).is_some(),
+                "{arch}"
+            );
+        }
     }
 
     #[test]

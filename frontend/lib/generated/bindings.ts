@@ -802,7 +802,9 @@ export type ArchProfile = {
    *  `None` when it can't: an edit job on such an arch is refused, and the Studio offers
    *  no Edit mode. Flux.2 adds the picture to its conditioning (`ReferenceLatent`), FLUX 3
    *  to both conditionings and the latent it samples from (`ReferenceMultiLatent`), Qwen
-   *  Image re-encodes the prompt with the picture (`TextEncodeQwenImageEditPlus`).
+   *  Image re-encodes the prompt with the picture (`TextEncodeQwenImageEditPlus`), and
+   *  Ideogram 4.6 adds it at its own size and puts back what the edit didn't change
+   *  (`Ideogram46Snapback`).
    */
   edit: EditMethod | null
   /**
@@ -1853,6 +1855,16 @@ export type EditMethod =
    *  prompt is a `CLIPTextEncode`.
    */
   | "qwenImageEditPlus"
+  /**
+   *  Ideogram 4.6: `ResizeImageMaskNode` stretches the picture down to whole 32-pixel
+   *  cells ("stretch to multiple"); core `ReferenceMultiLatent` VAE-encodes it at that size
+   *  ("keep resolution") onto the guider's conditioning, the sampler starts from its
+   *  `empty_latent` and the scheduler takes the stretched size (`GetImageSize`). After the
+   *  decode, `Ideogram46Snapback` scales the new image back to the picture's own size and
+   *  puts back every pixel the edit didn't change (Comfy-Org's
+   *  `image_ideogram_4_6_image_edit` template). Needs a guider graph.
+   */
+  | "referenceMultiLatentSnapback"
 
 /**
  *  How to queue a managed download. There is deliberately no "wait until done" option: a
@@ -4537,7 +4549,7 @@ export const RECIPE_ARCH_PROFILES = {
     controlnet: null,
     styleReferences: [],
     inpaint: true,
-    edit: null,
+    edit: "referenceMultiLatentSnapback",
     editNeedsEditFlow: false,
     layout: null,
     promptTarget: "ideogram",

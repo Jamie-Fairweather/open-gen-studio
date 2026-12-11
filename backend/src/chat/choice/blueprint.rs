@@ -268,6 +268,43 @@ mod tests {
     }
 
     #[test]
+    fn an_ideogram46_thread_edits_on_ideogram46() {
+        // Ideogram 4.6 edits with its own model (`Ideogram46Snapback`), so a thread on it
+        // keeps it rather than moving onto another Blueprint.
+        let current = needing_vram(
+            official("ideogram4-6", "ideogram4.6", CommercialUse::RevenueCap),
+            16,
+        );
+        let candidates = [
+            official("flux2-klein-4b", "flux2", CommercialUse::Yes),
+            current.clone(),
+        ];
+        assert_eq!(
+            choose_edit_blueprint(Some(&current), &candidates, Some(16.0)),
+            Choice::Use("ideogram4-6".into())
+        );
+
+        // Ideogram 4 can't edit: its thread moves onto Ideogram 4.6, whose revenue cap is
+        // looser than Ideogram 4's non-commercial terms, without asking.
+        let ideogram4 = official("ideogram4", "ideogram4", CommercialUse::No);
+        let candidates = [ideogram4.clone(), current.clone()];
+        assert_eq!(
+            choose_edit_blueprint(Some(&ideogram4), &candidates, Some(16.0)),
+            Choice::Use("ideogram4-6".into())
+        );
+
+        // Not installed: it is the one offered to install for an Edit.
+        let mut missing = current;
+        missing.models_ready = 0;
+        let candidates = [ideogram4.clone(), missing];
+        assert_eq!(
+            recommend_blueprint(Some(&ideogram4), &candidates, Some(16.0), true)
+                .map(|bp| bp.id.as_str()),
+            Some("ideogram4-6")
+        );
+    }
+
+    #[test]
     fn every_licence_pair_switches_freely_only_to_same_or_looser_terms() {
         for from in ALL_TERMS {
             for to in ALL_TERMS {

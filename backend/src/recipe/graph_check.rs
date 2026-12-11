@@ -158,17 +158,17 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
             &[("conditioning", CONDITIONING), ("latent", LATENT)],
         ),
         // positive, negative, empty_latent. `negative` and `vae` are optional in ComfyUI (no
-        // VAE ignores the pictures); an edit always wires both. Its image group takes
-        // `images.image0`…; an edit wires the first.
+        // VAE ignores the pictures); an edit always wires the VAE, and the negative on a
+        // `KSampler` graph (FLUX 3) but not under a `BasicGuider` (Ideogram 4.6). Its image
+        // group takes `images.image0`…; an edit wires the first.
         "ReferenceMultiLatent" => Some(NodeSpec {
             outputs: &[CONDITIONING, CONDITIONING, LATENT],
             links: &[
                 ("positive", CONDITIONING),
-                ("negative", CONDITIONING),
                 ("vae", VAE),
                 ("images.image0", IMAGE),
             ],
-            optional_links: &[("images.image1", IMAGE)],
+            optional_links: &[("negative", CONDITIONING), ("images.image1", IMAGE)],
         }),
         "CLIPVisionEncode" => spec(
             &[CLIP_VISION_OUTPUT],
@@ -225,9 +225,8 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         ),
         "RandomNoise" => spec(&[NOISE], &[]),
         "KSamplerSelect" => spec(&[SAMPLER], &[]),
-        "Ideogram4Scheduler" => spec(&[SIGMAS], &[]),
         // An edit links the size to its picture's, as on the empty latent.
-        "Flux2Scheduler" => Some(NodeSpec {
+        "Flux2Scheduler" | "Ideogram4Scheduler" => Some(NodeSpec {
             outputs: &[SIGMAS],
             links: &[],
             optional_links: &[("width", INT), ("height", INT)],
@@ -275,6 +274,17 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         | "ImageCrop"
         | "ImageBlur"
         | "Canny" => spec(&[IMAGE], &[("image", IMAGE)]),
+        // Its `input` takes an image or a mask and gives back the same type; the compiler
+        // only resizes images. `resize_type` is a dynamic combo of plain values.
+        "ResizeImageMaskNode" => spec(&[IMAGE], &[("input", IMAGE)]),
+        // An Ideogram 4.6 edit's decoded image, with the unchanged pixels put back from the
+        // picture it edited. `mask` (areas that always keep the edit) is optional; nothing
+        // wires it.
+        "Ideogram46Snapback" => Some(NodeSpec {
+            outputs: &[IMAGE],
+            links: &[("image", IMAGE), ("reference", IMAGE)],
+            optional_links: &[("mask", MASK)],
+        }),
         // `ColorTransfer`'s `source_stats` is a dynamic combo of plain values.
         "ColorTransfer" => spec(&[IMAGE], &[("image_target", IMAGE), ("image_ref", IMAGE)]),
         // width, height, batch_size.

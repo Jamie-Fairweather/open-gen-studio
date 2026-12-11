@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { Blueprint } from "@/lib/host"
+import { RECIPE_ARCH_PROFILES } from "@/lib/arch"
 import {
   IMG2IMG_DENOISE_DEFAULT,
   IMG2IMG_DENOISE_MAX,
@@ -128,7 +129,19 @@ describe("Edit mode", () => {
     ])
     // Named for "install one of these": from the profile table.
     expect(editArchList()).toContain("Flux.2")
+    expect(editArchList()).toContain("Ideogram 4.6")
     expect(editArchList()).not.toContain("SDXL")
+  })
+
+  it("is offered on every Ideogram 4.6 Blueprint, never on Ideogram 4", () => {
+    // Ideogram 4.6 edits with the same model (its graph snaps back what didn't change).
+    expect(RECIPE_ARCH_PROFILES["ideogram4.6"].edit).toBe(
+      "referenceMultiLatentSnapback"
+    )
+    for (const flow of ["txt2img", "edit", "", null, undefined]) {
+      expect(editSupported("ideogram4.6", flow)).toBe(true)
+    }
+    expect(editSupported("ideogram4", "txt2img")).toBe(false)
   })
 
   it("is offered on Qwen Image only for a Blueprint made to edit", () => {

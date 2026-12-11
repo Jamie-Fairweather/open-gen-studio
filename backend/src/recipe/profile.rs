@@ -172,7 +172,9 @@ pub struct ArchProfile {
     /// `None` when it can't: an edit job on such an arch is refused, and the Studio offers
     /// no Edit mode. Flux.2 adds the picture to its conditioning (`ReferenceLatent`), FLUX 3
     /// to both conditionings and the latent it samples from (`ReferenceMultiLatent`), Qwen
-    /// Image re-encodes the prompt with the picture (`TextEncodeQwenImageEditPlus`).
+    /// Image re-encodes the prompt with the picture (`TextEncodeQwenImageEditPlus`), and
+    /// Ideogram 4.6 adds it at its own size and puts back what the edit didn't change
+    /// (`Ideogram46Snapback`).
     pub edit: Option<EditMethod>,
     /// Only Blueprints made to edit (`flowType` `edit`) can edit: the arch's way of editing
     /// needs a model trained for it. Qwen-Image-Edit 2511 is one; Qwen Image 2512, a
@@ -581,6 +583,8 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
             prompt_target: PromptTarget::Ideogram,
             named_scheduler: false,
             has_cfg: false,
+            // The template's "Ideogram 4.6: Image Edit": the same model edits.
+            edit: Some(EditMethod::ReferenceMultiLatentSnapback),
             tuning: ArchTuning {
                 clip_type: Some("ideogram4"),
                 weight_dtype: Some("default"),
@@ -1014,11 +1018,12 @@ mod tests {
     }
 
     #[test]
-    fn only_flux2_flux3_and_qwen_image_edit_for_now() {
+    fn only_flux2_flux3_ideogram46_and_qwen_image_edit_for_now() {
         for arch in RecipeArch::ALL {
             let want = match arch {
                 RecipeArch::Flux2 => Some(EditMethod::ReferenceLatent),
                 RecipeArch::Flux3 => Some(EditMethod::ReferenceMultiLatent),
+                RecipeArch::Ideogram46 => Some(EditMethod::ReferenceMultiLatentSnapback),
                 RecipeArch::QwenImage => Some(EditMethod::QwenImageEditPlus),
                 _ => None,
             };
@@ -1035,6 +1040,10 @@ mod tests {
         assert!(ts.contains("\"edit\":\"referenceLatent\""), "{ts}");
         assert!(ts.contains("\"edit\":\"referenceMultiLatent\""), "{ts}");
         assert!(ts.contains("\"edit\":\"qwenImageEditPlus\""), "{ts}");
+        assert!(
+            ts.contains("\"edit\":\"referenceMultiLatentSnapback\""),
+            "{ts}"
+        );
         assert!(ts.contains("\"edit\":null"), "{ts}");
         assert!(ts.contains("\"editNeedsEditFlow\":true"), "{ts}");
     }
@@ -1455,7 +1464,10 @@ mod tests {
         assert_eq!(p.lora_family, RecipeArch::Ideogram46);
         assert_eq!(p.prompt_target, PromptTarget::Ideogram);
         assert!(p.inpaint);
-        assert_eq!((p.edit, p.controlnet, p.layout), (None, None, None));
+        // It edits with the same model, so every Blueprint of it can.
+        assert_eq!(p.edit, Some(EditMethod::ReferenceMultiLatentSnapback));
+        assert!(!p.edit_needs_edit_flow);
+        assert_eq!((p.controlnet, p.layout), (None, None));
         // Only Ideogram 4.6 has no CFG.
         for arch in RecipeArch::ALL {
             assert_eq!(

@@ -18,7 +18,7 @@ Open Gen Studio is a local desktop image studio. Users pick an Official Blueprin
 
 Success in a session means both: a clean first path (Blueprint → install → prompt → image) and a durable studio loop (iterate, Vary / Edit / inpaint, LoRAs, refine, tools). When those conflict, keep the first path short and the ongoing loop free — not locked to Official content only.
 
-Early product (`0.3.0`): images first; audio, video, and 3D later.
+Early product (`0.4.0`): images first; audio, video, and 3D later.
 
 ## Positioning
 

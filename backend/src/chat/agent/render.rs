@@ -1,9 +1,10 @@
 //! A [`Conversation`] as the exact text Qwen3.5 reads in raw mode.
 //!
 //! Raw mode means `TextGenerateV2` gets a `prompt` that starts with `<|im_start|>`, so
-//! ComfyUI's tokenizer (`comfy/text_encoders/qwen35.py` at v0.46.0) skips its own template
-//! and reads our text as it is. So we write what Qwen3.5's chat template would: the one in
-//! the bundled `qwen35_tokenizer/tokenizer_config.json` that the gate test used. Every
+//! ComfyUI's tokenizer (`comfy/text_encoders/qwen35.py`, v0.46.0 to v0.48.0) skips its own
+//! template and reads our text as it is. So we write what Qwen3.5's chat template would: the
+//! one in the bundled `qwen35_tokenizer/tokenizer_config.json` that the gate test used
+//! (the same file in v0.46.0 and v0.48.0). Every
 //! fixed piece of text below is copied from it word for word, and the tests compare our
 //! output with conversations that template rendered (`fixtures/render/`).
 //!
@@ -17,8 +18,8 @@
 //!   thinking is off.
 //!
 //! Curly braces (`{a|b}`, JSON) pass through unchanged. ComfyUI's `prompt` input is marked
-//! `dynamic_prompts`, but at v0.46.0 only its web page expands those; the server takes the
-//! text as sent (confirmed by the gate test).
+//! `dynamic_prompts`, but only its web page expands those (still so at v0.48.0); the server
+//! takes the text as sent (confirmed by the gate test).
 
 use super::conversation::{AssistantTurn, Conversation, ToolSchema, Turn, UserPart};
 use serde_json::Value;

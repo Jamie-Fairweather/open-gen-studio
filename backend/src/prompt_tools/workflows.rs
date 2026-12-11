@@ -2,7 +2,7 @@
 //! loads the Qwen3.5 file and its `TextGenerateV2` node writes the text, with our
 //! instructions as the system prompt.
 //!
-//! Every input name and value matches ComfyUI's source at our pinned tag (v0.46.0):
+//! Every input name and value matches ComfyUI's source at our pinned tag (v0.48.0):
 //! - `CLIPLoader` in `nodes.py`: `clip_name`, `type`, optional `device`. A Qwen3.5 file is
 //!   recognised from its weights whatever the `type`.
 //! - `PrimitiveStringMultiline` ("Text (Multiline)") in `comfy_extras/nodes_primitive.py`:
@@ -11,7 +11,8 @@
 //!   the optional `images` autogrow group whose inputs are named `images.image1` to
 //!   `images.image50`, `max_length`, the `sampling_mode` combo whose `on` option adds
 //!   `sampling_mode.<name>` inputs (all seven required), and optional `thinking`,
-//!   `use_default_template`, `mtp` and `system_prompt`.
+//!   `use_default_template`, `mtp`, `system_prompt` and `model_state` (v0.48.0: a saved
+//!   conversation to continue; each run here starts a new one, so it is never sent).
 //!
 //! `system_prompt` is declared with `force_input`: the ComfyUI page only offers it as a
 //! socket, never as a text box. ComfyUI's server does not check that flag, but a link from a
@@ -25,8 +26,9 @@
 //! (A `prompt` that starts with `<|im_start|>` would skip the template and the system prompt
 //! with it; ours never does.)
 //!
-//! The node has two outputs: slot 0 is the answer with the `<think>` reasoning taken out,
-//! slot 1 is the reasoning. When the reasoning is cut off by `max_length`, slot 0 is empty.
+//! Slot 0 of the node is the answer with the `<think>` reasoning taken out, slot 1 is the
+//! reasoning. When the reasoning is cut off by `max_length`, slot 0 is empty. (Slot 2 is
+//! the `model_state` output, which nothing reads.)
 //! Image to Prompt sends one `LoadImage` per picture (up to `IMAGE_TO_PROMPT_MAX_IMAGES`),
 //! wired into `images.image1`, `images.image2`, … in the order the user added them, so
 //! "Image 1" in our instructions is the first one.
@@ -481,7 +483,7 @@ mod tests {
             assert_eq!(inputs["sampling_mode.presence_penalty"], 1.5, "{what}");
             // `mtp` stays at the node's default.
             assert!(inputs.get("mtp").is_none(), "{what}");
-            // Every sampling input the `on` option has at v0.46.0, and no other.
+            // Every sampling input the `on` option has at v0.48.0, and no other.
             let sampling_keys: Vec<&str> = inputs
                 .as_object()
                 .unwrap()
@@ -507,7 +509,7 @@ mod tests {
 
     #[test]
     fn every_input_name_is_one_text_generate_v2_takes() {
-        // `TextGenerateV2`'s inputs at v0.46.0, with the image group's slots
+        // `TextGenerateV2`'s inputs at v0.48.0, with the image group's slots
         // (`images.image1` to `images.image50`).
         let known = [
             "clip",
@@ -518,6 +520,7 @@ mod tests {
             "use_default_template",
             "mtp",
             "system_prompt",
+            "model_state",
         ];
         let image_slot = |name: &str| {
             name.strip_prefix("images.image")
@@ -536,6 +539,8 @@ mod tests {
                         || image_slot(name),
                     "{what}: unknown input {name}"
                 );
+                // Each run is a new conversation, never one carried over from another run.
+                assert_ne!(name, "model_state", "{what}");
             }
         }
     }
@@ -678,7 +683,7 @@ mod tests {
 
     #[test]
     fn the_answer_node_shows_slot_0_and_the_reasoning_node_slot_1_only_when_thinking() {
-        // `TextGenerateV2` slot 0 is the answer, slot 1 the reasoning (ComfyUI v0.46.0).
+        // `TextGenerateV2` slot 0 is the answer, slot 1 the reasoning (ComfyUI v0.48.0).
         for (what, graph, _, sampling, _) in every_text_graph() {
             let workflow = &graph.workflow;
             let generate = generate_node(workflow);

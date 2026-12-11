@@ -34,6 +34,9 @@ const INT: &str = "INT";
 const BOUNDING_BOX: &str = "BOUNDING_BOX";
 /// A plain list (`io.Array`), such as `CreateBoundingBoxes`' prompt elements.
 const ARRAY: &str = "ARRAY";
+/// A text model's saved conversation (`io.ModelState`, ComfyUI v0.48.0): its KV cache, so
+/// a later `TextGenerateV2` can continue the same chat.
+const MODEL_STATE: &str = "MODEL_STATE";
 /// A link input that takes any type (`*` in ComfyUI), such as PreviewAny's `source`.
 const ANY: &str = "*";
 
@@ -261,7 +264,9 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
                 ("latent_image", LATENT),
             ],
         ),
-        // Images.
+        // Images. Since v0.48.0 `ImageBlur`'s `image` takes an image or a mask and its output
+        // is the same type as what came in. Inpaint still turns its mask into an image
+        // first, which every pinned ComfyUI accepts, so the spec stays image in, image out.
         "LoadImage" => spec(&[IMAGE, MASK], &[]),
         "ImageScale"
         | "ImageScaleBy"
@@ -354,13 +359,14 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
             &[("images", IMAGE), ("original_resized_images", IMAGE)],
         ),
         "SaveImage" => spec(&[], &[("images", IMAGE)]),
-        // Text (Prompt Tools). Slot 0 is the answer with the reasoning taken out, slot 1 the
-        // reasoning. Its image group takes `images.image1`…`images.image50`; Image to Prompt
-        // wires up to `IMAGE_TO_PROMPT_MAX_IMAGES` (6) of them, listed here. The
-        // `videos.video<n>` and `audios.audio<n>` groups are optional links too; nothing
-        // wires them.
+        // Text (Prompt Tools, Chat). Slot 0 is the answer with the reasoning taken out, slot 1
+        // the reasoning, slot 2 the conversation's model state (v0.48.0) for a later turn to
+        // continue; nothing reads slot 2, and an unread state is freed after the run. Its
+        // image group takes `images.image1`…`images.image50`; Image to Prompt wires up to
+        // `IMAGE_TO_PROMPT_MAX_IMAGES` (6) of them, listed here. The `videos.video<n>` and
+        // `audios.audio<n>` groups are optional links too; nothing wires them.
         "TextGenerateV2" => Some(NodeSpec {
-            outputs: &[STRING, STRING],
+            outputs: &[STRING, STRING, MODEL_STATE],
             links: &[("clip", CLIP)],
             optional_links: &[
                 ("images.image1", IMAGE),
@@ -370,6 +376,7 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
                 ("images.image5", IMAGE),
                 ("images.image6", IMAGE),
                 ("system_prompt", STRING),
+                ("model_state", MODEL_STATE),
             ],
         }),
         // The core "Text (Multiline)" node that holds a Prompt Tools system prompt.
@@ -662,6 +669,33 @@ mod tests {
         assert!(graph_problems(&g)
             .iter()
             .any(|p| p.contains("TextGenerateV2 takes no link input 'image'")));
+    }
+
+    #[test]
+    fn text_generate_v2_has_the_model_state_output_and_input_of_comfy_v0_48() {
+        // A second turn continues the first one's conversation through slot 2.
+        let two_turns = || {
+            let mut g = text_graph();
+            g["6"] = json!({ "class_type": "TextGenerateV2", "inputs": {
+                "clip": ["1", 0], "prompt": "and then?", "max_length": 8,
+                "sampling_mode": "off", "model_state": ["3", 2]
+            } });
+            g["7"] = json!({ "class_type": "PreviewAny", "inputs": { "source": ["6", 0] } });
+            g
+        };
+        assert_eq!(graph_problems(&two_turns()), Vec::<String>::new());
+
+        // The state is not text, and there is no fourth output.
+        let mut g = two_turns();
+        set(&mut g, "6", "system_prompt", json!(["3", 2]));
+        assert!(graph_problems(&g).iter().any(|p| p.contains(
+            "6.system_prompt wants STRING but 3 (TextGenerateV2) output 2 is MODEL_STATE"
+        )));
+        let mut g = text_graph();
+        set(&mut g, "4", "source", json!(["3", 3]));
+        assert!(graph_problems(&g)
+            .iter()
+            .any(|p| p.contains("output 3 of 3 (TextGenerateV2), which has 3")));
     }
 
     #[test]

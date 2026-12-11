@@ -25,16 +25,16 @@ const runtime = (patch: Partial<RuntimeInstall> = {}): RuntimeInstall => ({
 const pin = (patch: Partial<PinStatus> = {}): PinStatus => ({
   id: "comfy",
   label: "ComfyUI",
-  expected: "v0.46.0|nvidia",
-  installed: "v0.46.0|nvidia",
+  expected: "v0.48.0|nvidia",
+  installed: "v0.48.0|nvidia",
   matches: true,
   ...patch,
 })
 
 describe("pinVersion", () => {
   it("keeps the version half of a pin marker", () => {
-    expect(pinVersion("v0.46.0|nvidia")).toBe("v0.46.0")
-    expect(pinVersion("v0.46.0")).toBe("v0.46.0")
+    expect(pinVersion("v0.48.0|nvidia")).toBe("v0.48.0")
+    expect(pinVersion("v0.48.0")).toBe("v0.48.0")
     expect(pinVersion(" |nvidia")).toBeNull()
     expect(pinVersion(null)).toBeNull()
     expect(pinVersion(undefined)).toBeNull()
@@ -77,11 +77,11 @@ describe("comfyUpdateNote", () => {
 
   it("names a new version, or a GPU build switch for the same version", () => {
     expect(
-      comfyUpdateNote(pin({ installed: "v0.28.0|nvidia", matches: false }))
-    ).toBe("Version v0.46.0 is ready. Reinstall to get it.")
+      comfyUpdateNote(pin({ installed: "v0.46.0|nvidia", matches: false }))
+    ).toBe("Version v0.48.0 is ready. Reinstall to get it.")
     expect(
       comfyUpdateNote(
-        pin({ installed: "v0.46.0|nvidia_cu126", matches: false })
+        pin({ installed: "v0.48.0|nvidia_cu126", matches: false })
       )
     ).toMatch(/build for your GPU/)
   })

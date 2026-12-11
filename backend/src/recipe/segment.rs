@@ -6,7 +6,7 @@
 //! - Remove background ([`build_remove_background`]): the picture with everything but its
 //!   main subject made see-through (a PNG with alpha).
 //!
-//! Every input name and value matches ComfyUI's source at our pinned tag (v0.46.0):
+//! Every input name and value matches ComfyUI's source at our pinned tag (v0.48.0):
 //! - `CLIPLoader` (`nodes.py`) loads the file from `text_encoders`; a WeVisOne-VL file is
 //!   recognised from its weights (its mask decoder), whatever the `type` (`comfy/sd.py`).
 //! - `WeVisOneDetect` (`comfy_extras/nodes_wevisone.py`) takes `clip`, `image`, `task` (a

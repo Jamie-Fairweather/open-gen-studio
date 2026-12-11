@@ -49,12 +49,12 @@ const ARCHIVE_PREFIX: &str = "ComfyUI_windows_portable_";
 const UNPACK_HEADROOM_BYTES: u64 = 1 << 30;
 
 /// What one portable download takes on disk before it has arrived (the pinned builds are
-/// 1.5–2.1 GB).
+/// 1.48–2.05 GB).
 const DOWNLOAD_ESTIMATE_BYTES: u64 = 2_200_000_000;
 
 /// A low guess at a portable's unpacked size for when its archive isn't here yet to say. The
 /// extract step checks the real size before it unpacks anything. Rounded down from the
-/// v0.46.0 archives: NVIDIA 4.57 GB, NVIDIA cu126 5.74 GB, AMD 6.32 GB, Intel 5.48 GB.
+/// v0.48.0 archives: NVIDIA 4.59 GB, NVIDIA cu126 5.77 GB, AMD 6.34 GB, Intel 5.50 GB.
 fn unpacked_estimate_bytes(kind: PortableKind) -> u64 {
     match kind {
         PortableKind::NvidiaModern => 4_500_000_000,

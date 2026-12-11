@@ -1455,9 +1455,9 @@ export type ComfyUpdateCheck = {
    *  replaces it by itself; the screens ask first.
    */
   updateReady: boolean
-  /**  Pin of the installed build (`v0.28.0|nvidia`), when known. */
+  /**  Pin of the installed build (`v0.46.0|nvidia`), when known. */
   installed: string | null
-  /**  Pin this release wants (`v0.46.0|nvidia`). */
+  /**  Pin this release wants (`v0.48.0|nvidia`). */
   expected: string
   /**  Why the drives can't hold the update right now (in plain words), if they can't. */
   spaceProblem: string | null

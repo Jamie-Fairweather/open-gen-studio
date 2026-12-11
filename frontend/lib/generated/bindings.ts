@@ -638,9 +638,9 @@ export const commands = {
     }),
   /**
    *  The Blueprint the composer offers to install when no installed one can edit, for thread
-   *  `thread_id` (`None`: no chat open): the one an Edit would offer
-   *  ([`crate::chat::choice::blueprint::recommend_blueprint`]), with the same licence and
-   *  VRAM rules. `None` when one that can edit is installed, or the Catalog lists none.
+   *  `thread_id` (`None`: no chat open): the one an Edit would offer, picked with the same
+   *  licence and VRAM rules (`picker::edit_install`). `None` when one that can edit is
+   *  installed, or the Catalog lists none.
    */
   chatEditBlueprintToInstall: (threadId: string | null) =>
     __TAURI_INVOKE<{
@@ -1386,7 +1386,8 @@ export type ChatThread = {
 export type ChatThreadSettings = {
   /**
    *  The Blueprint the thread makes and edits pictures with: the one picked in the
-   *  composer, else the one it started with ([`new_thread_blueprint`]). `None` when there
+   *  composer, else the one it started with (the last model picked in Chat while it can
+   *  edit, else the Image tab's when it can, else the first that can). `None` when there
    *  was none; the agent then picks one.
    */
   blueprintId: string | null

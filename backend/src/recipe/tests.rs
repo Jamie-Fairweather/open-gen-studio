@@ -1066,6 +1066,107 @@ fn compiles_ideogram4_usdu_honours_ui_steps_and_denoise() {
 }
 
 #[test]
+fn compiles_ideogram46_graph() {
+    // A Creator-made Ideogram 4.6 Blueprint: no defaults of its own, so the profile's
+    // tuning and the arch's stock settings fill everything in.
+    let m = manifest_from(json!({
+        "id": "ideogram46",
+        "name": "Ideogram 4.6",
+        "category": "image",
+        "runtime": "comfyui",
+        "flowType": "txt2img",
+        "arch": "ideogram4.6",
+        "capabilities": { "negative": false, "loras": true },
+        "models": [
+            { "filename": "ideogram_4.6_int8_convrot.safetensors", "path": "diffusion_models", "role": "unet" },
+            { "filename": "qwen3vl_8b_int8_convrot.safetensors", "path": "text_encoders", "role": "text_encoder" },
+            { "filename": "flux2-vae.safetensors", "path": "vae", "role": "vae" }
+        ]
+    }));
+    let mut values = HashMap::new();
+    values.insert("prompt".into(), json!("a poster that says \"OPEN\""));
+    values.insert("seed".into(), json!(9));
+    // A CFG left over from another Blueprint changes nothing: the graph has none.
+    values.insert("cfg".into(), json!(7));
+    let g = compile(&m, &values).unwrap();
+    assert_eq!(g["1"]["class_type"], "UNETLoader");
+    assert_eq!(g["2"]["class_type"], "CLIPLoader");
+    assert_eq!(g["2"]["inputs"]["type"], "ideogram4");
+    assert_eq!(g["4"]["inputs"]["text"], "a poster that says \"OPEN\"");
+    assert_eq!(g["5"]["class_type"], "BasicGuider");
+    assert_eq!(g["5"]["inputs"]["model"], json!(["1", 0]));
+    assert_eq!(g["5"]["inputs"]["conditioning"], json!(["4", 0]));
+    assert_eq!(g["6"]["class_type"], "EmptyFlux2LatentImage");
+    assert_eq!(
+        (
+            g["6"]["inputs"]["width"].as_i64(),
+            g["6"]["inputs"]["height"].as_i64()
+        ),
+        (Some(1440), Some(1440))
+    );
+    assert_eq!(g["7"]["inputs"]["noise_seed"], 9);
+    assert_eq!(g["8"]["inputs"]["sampler_name"], "euler");
+    assert_eq!(g["9"]["class_type"], "Ideogram4Scheduler");
+    assert_eq!(g["9"]["inputs"]["steps"], 12);
+    assert_eq!(g["9"]["inputs"]["mu"], 1.25);
+    assert_eq!(g["9"]["inputs"]["std"], 2.25);
+    assert_eq!(g["9"]["inputs"]["alpha"], 0.25);
+    assert_eq!(g["10"]["class_type"], "SamplerCustomAdvanced");
+    assert_eq!(g["10"]["inputs"]["guider"], json!(["5", 0]));
+    assert_eq!(g["12"]["inputs"]["images"], json!(["11", 0]));
+    let has_cfg = g
+        .as_object()
+        .unwrap()
+        .values()
+        .any(|n| n["inputs"].get("cfg").is_some());
+    assert!(!has_cfg, "{g}");
+}
+
+#[test]
+fn compiles_ideogram46_usdu_refines_from_low_sigmas_on_its_own_schedule() {
+    let m = manifest_from(json!({
+        "id": "ideogram46",
+        "name": "Ideogram 4.6",
+        "category": "image",
+        "runtime": "comfyui",
+        "flowType": "txt2img",
+        "arch": "ideogram4.6",
+        "models": [
+            { "filename": "ideogram46.safetensors", "path": "diffusion_models", "role": "unet" },
+            { "filename": "te.safetensors", "path": "text_encoders", "role": "text_encoder" },
+            { "filename": "vae.safetensors", "path": "vae", "role": "vae" }
+        ]
+    }));
+    let mut values = HashMap::new();
+    values.insert("prompt".into(), json!("fox"));
+    values.insert(
+        "upscale".into(),
+        json!({ "filename": "4x-UltraSharp.pth", "scale": 4, "usdu": true }),
+    );
+    let g = compile(&m, &values).unwrap();
+    let usdu = &g["201"]["inputs"];
+    assert_eq!(g["201"]["class_type"], "UltimateSDUpscaleGuider");
+    assert_eq!(usdu["guider"], json!(["5", 0]));
+    assert_eq!(usdu["sampler"], json!(["8", 0]));
+    // Tiles at the arch's native 1440.
+    assert_eq!(usdu["tile_width"], 1440);
+    assert_eq!(g["12"]["inputs"]["images"], json!(["201", 0]));
+    // Never the base schedule (it starts at pure noise): its low half, at 12 steps
+    // (the recipe's 12) and denoise 0.2.
+    assert_eq!(usdu["sigmas"], json!(["203", 1]));
+    assert_eq!(g["203"]["class_type"], "SplitSigmasDenoise");
+    assert_eq!(g["203"]["inputs"]["denoise"], 0.2);
+    assert_eq!(g["202"]["class_type"], "Ideogram4Scheduler");
+    assert_eq!(g["202"]["inputs"]["steps"], 60);
+    assert_eq!(split_sigmas_low_steps(60, 0.2), 12);
+    // The same 4.6 schedule shape as the base image.
+    assert_eq!(g["202"]["inputs"]["mu"], 1.25);
+    assert_eq!(g["202"]["inputs"]["std"], 2.25);
+    assert_eq!(g["202"]["inputs"]["alpha"], 0.25);
+    assert_eq!(g["9"]["inputs"]["steps"], 12);
+}
+
+#[test]
 fn usdu_tiles_follow_native_resolution() {
     let mut values = HashMap::new();
     values.insert("prompt".into(), json!("portrait"));

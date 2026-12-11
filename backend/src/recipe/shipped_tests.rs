@@ -334,6 +334,8 @@ fn the_makers_largest_size_fits_each_official_blueprint() {
     // must still fit.
     for (id, width, height) in [
         ("ideogram4", 2048, 2048),
+        // "At most 4096 x 4096" (ComfyUI's Ideogram 4.6 tutorial).
+        ("ideogram4-6", 4096, 4096),
         ("krea2-turbo", 2048, 2048),
         ("z-image-base", 2048, 2048),
         ("qwen-image-2-1", 2400, 1792),
@@ -781,9 +783,13 @@ fn files_under_a_license_to_accept_name_the_makers_repo() {
                 );
                 continue;
             }
-            let gated_maker = ["black-forest-labs/", "stabilityai/stable-diffusion-3.5"]
-                .iter()
-                .any(|p| from(p));
+            let gated_maker = [
+                "black-forest-labs/",
+                "stabilityai/stable-diffusion-3.5",
+                "ideogram-ai/",
+            ]
+            .iter()
+            .any(|p| from(p));
             if gated_maker {
                 let gate = model
                     .acceptance
@@ -806,6 +812,9 @@ fn files_under_a_license_to_accept_name_the_makers_repo() {
         ("flux2-dev", "unet", "black-forest-labs/FLUX.2-dev"),
         ("ideogram4", "unet", "ideogram-ai/ideogram-4-fp8"),
         ("ideogram4", "unet_uncond", "ideogram-ai/ideogram-4-fp8"),
+        // Ideogram's own ComfyUI repo is gated apart from its model card's repo: the
+        // license is accepted where the file downloads from, or the download is refused.
+        ("ideogram4-6", "unet", "ideogram-ai/Ideogram-4.6-dev-Comfy"),
     ] {
         let manifest = load(id);
         let model = manifest
@@ -4498,6 +4507,106 @@ fn ernie_image_base_and_turbo_follow_their_templates_and_share_the_flux2_vae() {
     assert_eq!(
         file("ernie-image", "text_encoder"),
         file("ernie-image-turbo", "text_encoder")
+    );
+}
+
+#[test]
+fn ideogram46_samples_like_the_official_template() {
+    // Comfy-Org/workflow_templates `templates/image_ideogram_4_6_text_to_image.json` with its
+    // Magic Prompt switched off (the prompt sent as written): UNETLoader (int8 convrot,
+    // default dtype), CLIPLoader (qwen3vl_8b int8 convrot, type ideogram4), the Flux.2 VAE,
+    // the prompt into a BasicGuider (no CFG), EmptyFlux2LatentImage, Ideogram4Scheduler 12
+    // steps, mu 1.25, std 2.25, alpha 0.25, KSamplerSelect euler, SamplerCustomAdvanced.
+    let manifest = load("ideogram4-6");
+    let graph = compile_ok("ideogram4-6", &manifest, &ui_values(&manifest));
+    assert_eq!(class_of(&graph, "1"), "UNETLoader");
+    assert_eq!(
+        graph["1"]["inputs"]["unet_name"],
+        "ideogram_4.6_int8_convrot.safetensors"
+    );
+    assert_eq!(graph["1"]["inputs"]["weight_dtype"], "default");
+    assert_eq!(class_of(&graph, "2"), "CLIPLoader");
+    assert_eq!(
+        graph["2"]["inputs"]["clip_name"],
+        "qwen3vl_8b_int8_convrot.safetensors"
+    );
+    assert_eq!(graph["2"]["inputs"]["type"], "ideogram4");
+    assert_eq!(graph["3"]["inputs"]["vae_name"], "flux2-vae.safetensors");
+    assert_eq!(graph["4"]["inputs"]["text"], PROMPT);
+    assert_eq!(nodes_of_class(&graph, "BasicGuider"), ["5"]);
+    assert_eq!(link_of(&graph, "5", "model"), Some(("1", 0)));
+    assert_eq!(link_of(&graph, "5", "conditioning"), Some(("4", 0)));
+    // The template's 2 megapixels, square.
+    assert_eq!(class_of(&graph, "6"), "EmptyFlux2LatentImage");
+    assert_eq!(graph["6"]["inputs"]["width"].as_i64(), Some(1440));
+    assert_eq!(graph["6"]["inputs"]["height"].as_i64(), Some(1440));
+    assert_eq!(graph["8"]["inputs"]["sampler_name"], "euler");
+    let sched = &graph["9"]["inputs"];
+    assert_eq!(class_of(&graph, "9"), "Ideogram4Scheduler");
+    assert_eq!(sched["steps"].as_i64(), Some(12));
+    assert_eq!(
+        (sched["width"].as_i64(), sched["height"].as_i64()),
+        (Some(1440), Some(1440))
+    );
+    assert_eq!(sched["mu"].as_f64(), Some(1.25));
+    assert_eq!(sched["std"].as_f64(), Some(2.25));
+    assert_eq!(sched["alpha"].as_f64(), Some(0.25));
+    assert_eq!(nodes_of_class(&graph, "SamplerCustomAdvanced"), ["10"]);
+    assert_eq!(link_of(&graph, "10", "guider"), Some(("5", 0)));
+    assert_eq!(link_of(&graph, "10", "sigmas"), Some(("9", 0)));
+    assert_eq!(link_of(&graph, "10", "latent_image"), Some(("6", 0)));
+    // One model and no CFG, unlike Ideogram 4; no Magic Prompt.
+    for class in [
+        "CFGGuider",
+        "DualModelGuider",
+        "CFGOverride",
+        "ConditioningZeroOut",
+        "Ideogram46MagicPrompt",
+        "KSampler",
+    ] {
+        assert!(nodes_of_class(&graph, class).is_empty(), "{class}");
+    }
+    assert_eq!(nodes_of_class(&graph, "UNETLoader"), ["1"]);
+    // Neither a CFG nor a Scheduler control: nothing in the graph would read them.
+    let controls = synthetic_controls(&manifest);
+    for id in ["cfg", "guidance", "scheduler", "negative"] {
+        assert!(controls.iter().all(|c| c.id != id), "{id}");
+    }
+
+    // LoRAs patch the model the guider reads and the CLIP the prompt is encoded with.
+    let graph = compile_ok("ideogram4-6", &manifest, &with_loras(ui_values(&manifest)));
+    let tip = assert_lora_chain("ideogram4-6", &graph);
+    assert_eq!(link_of(&graph, "5", "model"), Some((tip.as_str(), 0)));
+    assert_eq!(link_of(&graph, "4", "clip"), Some((tip.as_str(), 1)));
+
+    // Free for commercial use under US$1M a year; say pictures are AI-made where the law asks.
+    let license = manifest.license.as_ref().unwrap();
+    assert_eq!(
+        serde_json::to_value(license.commercial_use).unwrap(),
+        "revenueCap"
+    );
+    assert!(license.terms.contains("US$1M"), "{}", license.terms);
+    assert!(license.terms.contains("made with AI"), "{}", license.terms);
+    assert_eq!(manifest.minimum_vram_gb, Some(16));
+
+    // The VAE is Ideogram 4's file, and the encoder the int8 one Qwen Image 2.1 picks on
+    // NVIDIA (link and hash): with either installed, nothing downloads twice.
+    let file = |id: &str, role: &str| {
+        let manifest = load(id);
+        let model = manifest.models.iter().find(|m| m.role == role).unwrap();
+        (
+            model.path.clone(),
+            model.filename.clone(),
+            model.url.clone(),
+            model.sha256.clone(),
+        )
+    };
+    assert_eq!(file("ideogram4-6", "vae"), file("ideogram4", "vae"));
+    let rtx20 = picked_files("qwen-image-2-1", FileNeeds::NvidiaRtx20);
+    let (_, filename, _, sha) = file("ideogram4-6", "text_encoder");
+    assert_eq!(
+        picked(&rtx20, "text_encoder"),
+        (filename.as_str(), sha.as_deref().unwrap())
     );
 }
 

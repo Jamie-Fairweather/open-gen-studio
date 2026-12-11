@@ -63,8 +63,8 @@ pub(crate) use values::{main_model_sha256, value_f64, value_i64};
 
 use arch::{
     compile_checkpoint, compile_chroma, compile_ernie_image, compile_flux, compile_flux2,
-    compile_flux3, compile_ideogram4, compile_krea2, compile_moss_image, compile_qwen_image,
-    compile_qwen_image21, compile_sd35, compile_z_image,
+    compile_flux3, compile_ideogram4, compile_ideogram46, compile_krea2, compile_moss_image,
+    compile_qwen_image, compile_qwen_image21, compile_sd35, compile_z_image,
 };
 
 /// Compile a Comfy API workflow from a recipe + live User Mode values.
@@ -165,6 +165,7 @@ fn compile_recipe(
         RecipeArch::Flux2 => compile_flux2(manifest, values, &profile),
         RecipeArch::Flux3 => compile_flux3(manifest, values, &profile),
         RecipeArch::Ideogram4 => compile_ideogram4(manifest, values, &profile),
+        RecipeArch::Ideogram46 => compile_ideogram46(manifest, values, &profile),
         RecipeArch::QwenImage => compile_qwen_image(manifest, values, &profile),
         RecipeArch::Sd35 => compile_sd35(manifest, values, &profile),
         RecipeArch::Chroma => compile_chroma(manifest, values, &profile),

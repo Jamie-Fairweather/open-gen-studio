@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 import { render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { ARCHES, ARCH_ITEMS, type ArchDef } from "@/lib/creator-arches"
+import { RECIPE_ARCHES, RECIPE_ARCH_PROFILES } from "@/lib/generated/bindings"
 import {
   COMFY_SAMPLER_ITEMS,
   COMFY_SCHEDULER_ITEMS,
@@ -104,8 +105,14 @@ describe("Blueprint defaults", () => {
     expect(setCfg).not.toHaveBeenCalled()
   })
 
-  it("Flux 2 and Ideogram 4 name their built-in scheduler instead of offering one", () => {
-    for (const id of ["flux2", "ideogram4"] as const) {
+  it("each arch with its own scheduler node names it instead of offering a pick", () => {
+    // Flux.2, Ideogram 4 and Ideogram 4.6: every arch the Rust profile says has no named
+    // scheduler.
+    const builtIn = RECIPE_ARCHES.filter(
+      (id) => !RECIPE_ARCH_PROFILES[id].namedScheduler
+    )
+    expect(builtIn).toEqual(["flux2", "ideogram4", "ideogram4.6"])
+    for (const id of builtIn) {
       const arch = ARCHES.find((a) => a.id === id)!
       const { unmount } = render(
         <RecipeDefaultsSection
@@ -130,6 +137,17 @@ describe("Blueprint defaults", () => {
       expect(screen.getByText(/Scheduler: .*\(built-in\)/)).toBeTruthy()
       unmount()
     }
+  })
+
+  it("Ideogram 4.6 has no CFG to set, only steps", () => {
+    const arch = ARCHES.find((a) => a.id === "ideogram4.6")!
+    renderDefaults(arch, 12, 1)
+    expect(
+      screen.getByText("Scheduler: Ideogram4Scheduler (built-in)")
+    ).toBeTruthy()
+    expect(screen.getByRole("textbox", { name: /Steps/ })).toBeTruthy()
+    expect(screen.queryByRole("textbox", { name: /CFG/ })).toBeNull()
+    expect(screen.queryByRole("textbox", { name: /Guidance/ })).toBeNull()
   })
 })
 

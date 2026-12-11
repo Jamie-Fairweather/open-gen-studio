@@ -286,6 +286,47 @@ describe("creator-arches", () => {
     expect(vae("ernie-image")).toBe(vae("ideogram4"))
   })
 
+  it("offers Ideogram 4.6 with the template's 12 steps, its schedule and no CFG", () => {
+    const ideogram46 = ARCHES.find((a) => a.key === "ideogram4.6")!
+    expect(ideogram46).toMatchObject({
+      id: "ideogram4.6",
+      label: "Ideogram 4.6",
+      usesGuidance: false,
+      // One pass per step through a BasicGuider: there is no CFG to edit.
+      cfgFixed: true,
+      sampler: "euler",
+      capabilities: { negative: false, loras: true },
+      tuning: {
+        clipType: "ideogram4",
+        weightDtype: "default",
+        mu: 1.25,
+        std: 2.25,
+        alpha: 0.25,
+      },
+      variant: null,
+    })
+    expect(ideogram46.defaults).toMatchObject({
+      width: 1440,
+      height: 1440,
+      steps: 12,
+    })
+    expect(ideogram46.modelsHint).toMatch(/Hugging Face token/)
+    expect(ideogram46.slots.map((s) => s.role)).toEqual([
+      "unet",
+      "text_encoder",
+      "vae",
+    ])
+    // Ideogram 4's VAE file; Ideogram 4 itself keeps its CFG.
+    const vae = (key: string) =>
+      ARCHES.find((a) => a.key === key)!.slots.find((s) => s.role === "vae")!
+        .defaultUrl
+    expect(vae("ideogram4.6")).toBe(vae("ideogram4"))
+    expect(ARCHES.find((a) => a.key === "ideogram4")!.cfgFixed).toBe(false)
+    expect(
+      ARCHES.filter((a) => !RECIPE_ARCH_PROFILES[a.id].hasCfg).map((a) => a.key)
+    ).toEqual(["ideogram4.6"])
+  })
+
   it("labels Qwen Image 2.1 research only wherever the arch is picked", () => {
     // Qwen Research License: non-commercial.
     const qwen21 = ARCHES.find((a) => a.key === "qwen-image-2.1")!

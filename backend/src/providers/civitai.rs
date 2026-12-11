@@ -494,6 +494,10 @@ fn map_base_model_to_arch(base_model: &str, version_name: &str) -> Option<Recipe
     if bm.contains("chroma") {
         return Some(RecipeArch::Chroma);
     }
+    // Ideogram 4.6 is its own family (one model, no CFG), not Ideogram 4's.
+    if bm.contains("ideogram") && (bm.contains("4.6") || bm.contains("46")) {
+        return Some(RecipeArch::Ideogram46);
+    }
     if bm.contains("ideogram") {
         return Some(RecipeArch::Ideogram4);
     }
@@ -698,6 +702,10 @@ mod tests {
             ("Illustrious", Some(Illustrious)),
             ("NoobAI", Some(Illustrious)),
             ("Chroma", Some(Chroma)),
+            ("Ideogram 4", Some(Ideogram4)),
+            // Ideogram 4.6 loads other files than Ideogram 4, and samples without CFG.
+            ("Ideogram 4.6", Some(Ideogram46)),
+            ("Ideogram 46", Some(Ideogram46)),
             ("Qwen", Some(QwenImage)),
             ("Qwen 2512", Some(QwenImage)),
             // Qwen-Image 2.1 loads other files than Qwen Image (2512).

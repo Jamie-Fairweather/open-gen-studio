@@ -66,6 +66,9 @@ pub struct ArchTuning {
     pub mu: Option<f64>,
     /// Ideogram 4 scheduler `std`.
     pub std: Option<f64>,
+    /// Ideogram 4 scheduler `alpha`: how far the schedule shifts with the picture's size
+    /// (Ideogram 4.6's 0.25; Ideogram 4 leaves it at the node's own 0.5).
+    pub alpha: Option<f64>,
     /// Ideogram 4 `DualModelGuider` late-step CFG.
     pub cfg_override: Option<f64>,
     /// Where the late-step CFG starts (fraction of the schedule).
@@ -95,6 +98,7 @@ const NO_TUNING: ArchTuning = ArchTuning {
     base_shift: None,
     mu: None,
     std: None,
+    alpha: None,
     cfg_override: None,
     cfg_override_start: None,
     cfg_override_end: None,
@@ -185,6 +189,11 @@ pub struct ArchProfile {
     /// Flux.2 and Ideogram 4 use their own scheduler node, so a Scheduler pick would
     /// do nothing there.
     pub named_scheduler: bool,
+    /// The graph samples with a CFG scale (a `KSampler`'s or a guider's `cfg`). `false` for
+    /// a model with no CFG at all: Ideogram 4.6 takes one pass per step through a
+    /// `BasicGuider`, so the Studio and the Creator show no CFG control for it. Guidance
+    /// archs (Flux) show Guidance in CFG's place whatever this says.
+    pub has_cfg: bool,
     /// Checkpoint graphs: skip CLIP's last layer (`CLIPSetLastLayer` −2).
     pub clip_skip: bool,
     /// Checkpoint graphs: sample as v-prediction with zero terminal SNR.
@@ -311,6 +320,9 @@ macro_rules! qwen_image21_file {
         )
     };
 }
+/// Ideogram 4.6 dev's int8 diffusion model for ComfyUI, from Ideogram's own gated (approved
+/// at once) repo at the commit the Official Blueprint pins.
+const IDEOGRAM46_UNET: &str = "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/resolve/d93b2476272e07ca999f8931ed950b7d8691c2ac/diffusion_models/ideogram_4.6_int8_convrot.safetensors";
 const QWEN_VAE: &str = "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/vae/qwen_image_vae.safetensors";
 const T5XXL_FP16: &str =
     "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp16.safetensors";
@@ -393,6 +405,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
         layout: None,
         prompt_target: PromptTarget::StableDiffusion,
         named_scheduler: true,
+        has_cfg: true,
         clip_skip: false,
         v_prediction: false,
         tuning: NO_TUNING,
@@ -545,6 +558,36 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
                 cfg_override: Some(3.0),
                 cfg_override_start: Some(0.7),
                 cfg_override_end: Some(1.0),
+                ..NO_TUNING
+            },
+            ..base
+        },
+        // Not a variant of Ideogram 4: one diffusion model, no CFG, and another text encoder.
+        RecipeArch::Ideogram46 => ArchProfile {
+            label: "Ideogram 4.6",
+            hint: Some("Ideogram 4.6 dev: readable text in pictures in 12 steps, with no CFG. Free for commercial use only while your yearly revenue is under US$1M. For Ideogram 4's files, pick Ideogram 4."),
+            models_hint: Some("The default diffusion model comes from Ideogram's gated Hugging Face repo, which approves access at once. Accept the license on Hugging Face, then add a Hugging Face token in Settings before installing."),
+            slots: const { &[
+                unet("unet", "Diffusion model", IDEOGRAM46_UNET),
+                // The very file (link and hash) Qwen Image 2.1 downloads on NVIDIA cards.
+                text_encoder(
+                    "text_encoder",
+                    "Text encoder (Qwen3-VL 8B)",
+                    qwen_image21_file!("text_encoders/qwen3vl_8b_int8_convrot.safetensors"),
+                ),
+                vae("VAE (shared with Ideogram 4)", FLUX2_VAE),
+            ] },
+            capabilities: LORAS_ONLY,
+            prompt_target: PromptTarget::Ideogram,
+            named_scheduler: false,
+            has_cfg: false,
+            tuning: ArchTuning {
+                clip_type: Some("ideogram4"),
+                weight_dtype: Some("default"),
+                // The template's Ideogram 4 Scheduler, with the 4.6 numbers its tooltips give.
+                mu: Some(1.25),
+                std: Some(2.25),
+                alpha: Some(0.25),
                 ..NO_TUNING
             },
             ..base
@@ -871,15 +914,17 @@ mod tests {
         // Core ZImageFunControlnet patches Z-Image's model with a Fun ControlNet.
         let fun_patch = [ZImage];
         // No core ControlNet path: Krea 2's pose ControlNet needs a custom node, no Flux.2
-        // or FLUX 3 one loads in core, and none exist for Ideogram 4 or Chroma. MOSS-Image's
-        // control LoRA and Qwen-Image 2.1's Fun ControlNet are not in the catalog yet. SD 3.5
-        // has no Official Blueprint left, so its ControlNets left the catalog.
+        // or FLUX 3 one loads in core, and none exist for Ideogram 4, Ideogram 4.6 or Chroma.
+        // MOSS-Image's control LoRA and Qwen-Image 2.1's Fun ControlNet are not in the
+        // catalog yet. SD 3.5 has no Official Blueprint left, so its ControlNets left the
+        // catalog.
         let without = [
             Sd35,
             Krea2,
             Flux2,
             Flux3,
             Ideogram4,
+            Ideogram46,
             Chroma,
             MossImage,
             ErnieImage,
@@ -951,6 +996,7 @@ mod tests {
             Flux2,
             Flux3,
             Ideogram4,
+            Ideogram46,
             Chroma,
             Sd35,
             QwenImage,
@@ -1253,6 +1299,9 @@ mod tests {
             if let Some(mu) = t.mu {
                 assert!(has_input("mu", json!(mu)), "{arch}: mu");
             }
+            if let Some(alpha) = t.alpha {
+                assert!(has_input("alpha", json!(alpha)), "{arch}: alpha");
+            }
             let class = |c: &str| nodes.iter().any(|n| n["class_type"] == c);
             let p = arch_profile(*arch);
             assert_eq!(class("CLIPSetLastLayer"), p.clip_skip, "{arch}");
@@ -1372,5 +1421,51 @@ mod tests {
         };
         assert_eq!(vae(RecipeArch::ErnieImage), Some(FLUX2_VAE));
         assert_eq!(vae(RecipeArch::ErnieImage), vae(RecipeArch::Ideogram4));
+    }
+
+    #[test]
+    fn ideogram46_samples_one_model_without_cfg_on_the_46_schedule() {
+        let p = arch_profile(RecipeArch::Ideogram46);
+        // One diffusion model: no unconditional one, as Ideogram 4 has.
+        let roles: Vec<_> = p.slots.iter().map(|s| s.role).collect();
+        assert_eq!(roles, ["unet", "text_encoder", "vae"]);
+        let url = |role: &str| {
+            p.slots
+                .iter()
+                .find(|s| s.role == role)
+                .and_then(|s| s.default_url)
+                .unwrap()
+        };
+        assert_eq!(url("unet"), IDEOGRAM46_UNET);
+        // Ideogram 4's VAE file, and the int8 Qwen3-VL 8B Qwen Image 2.1 downloads.
+        assert_eq!(url("vae"), FLUX2_VAE);
+        assert_eq!(
+            url("text_encoder"),
+            qwen_image21_file!("text_encoders/qwen3vl_8b_int8_convrot.safetensors")
+        );
+        assert_eq!(
+            (p.tuning.mu, p.tuning.std, p.tuning.alpha),
+            (Some(1.25), Some(2.25), Some(0.25))
+        );
+        assert_eq!(p.tuning.clip_type, Some("ideogram4"));
+        assert_eq!(p.tuning.cfg_override, None);
+        // No CFG and its own scheduler node: neither control means anything.
+        assert!(!p.has_cfg && !p.named_scheduler);
+        assert!(!p.capabilities.negative && p.capabilities.loras);
+        assert_eq!(p.lora_family, RecipeArch::Ideogram46);
+        assert_eq!(p.prompt_target, PromptTarget::Ideogram);
+        assert!(p.inpaint);
+        assert_eq!((p.edit, p.controlnet, p.layout), (None, None, None));
+        // Only Ideogram 4.6 has no CFG.
+        for arch in RecipeArch::ALL {
+            assert_eq!(
+                arch_profile(*arch).has_cfg,
+                *arch != RecipeArch::Ideogram46,
+                "{arch}"
+            );
+        }
+        let ts = typescript_profiles_const();
+        assert!(ts.contains("\"hasCfg\":false"), "{ts}");
+        assert!(ts.contains("\"alpha\":0.25"), "{ts}");
     }
 }

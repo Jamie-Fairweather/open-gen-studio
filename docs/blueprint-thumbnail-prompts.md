@@ -25,6 +25,7 @@ Example prompts for generating `thumbnail.png` (or `.jpg` / `.webp`) for each of
 | `z-image`        | Natural language; bilingual EN/ZH text in quotes; avoid Danbooru tag salad               | No                   | [Comfy Z-Image](https://docs.comfy.org/tutorials/image/z-image/z-image), HF Z-Image Turbo READMEs                                                                     |
 | `krea2`          | Full sentences (Qwen3-VL); no CLIP-style weights                                         | No                   | [Krea 2 prompt guide](https://www.instasd.com/post/krea-2-prompt-and-style-guide-comfyui)                                                                             |
 | `ideogram4`      | **Structured JSON** (trained on JSON captions; paste JSON as the prompt)                 | No (dual-model path) | [Comfy Ideogram 4](https://blog.comfy.org/p/ideogram-4-day-0-support-in-comfyui), [Ideogram 4 tech](https://ideogram.ai/blog/ideogram-4.0/)                           |
+| `ideogram4.6`    | Plain sentences; printed words in quotes with where they sit; hex codes for colours      | No (no CFG)          | [Comfy Ideogram 4.6](https://docs.comfy.org/tutorials/image/ideogram/ideogram-4-6), [model card](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev)                 |
 | `qwen-image`     | Natural language; put exact in-image text in quotes; multilingual OK                     | Yes                  | [Qwen-Image GitHub](https://github.com/QwenLM/Qwen-Image)                                                                                                             |
 | `sdxl`           | Descriptive phrases + photo/camera terms; anime finetunes (Animagine) want Danbooru tags | Yes                  | SDXL prompt guides (natural language > SD1.5 tags)                                                                                                                    |
 | `sd15`           | Comma tags / short phrases; longer quality negatives help                                | Yes                  | Classic A1111 / SD 1.5 practice                                                                                                                                       |
@@ -201,6 +202,22 @@ A close-up photograph of a red fox standing in fresh snow at sunrise. The fox fa
 **Negative:** _(not used in our recipe)_
 
 **Notes:** Ideogram 4 was trained on structured JSON captions — plain sentences underuse it. `bbox` is `[y_min, x_min, y_max, x_max]` in 0–1000. Keep sign text short and large so it reads at card size. No code fences when pasting into Studio.
+
+---
+
+## `ideogram4-6` — Ideogram 4.6
+
+**Showcase:** a person on a bold poster with a few huge, perfectly printed words — 4.6's text in 12 steps.
+
+**Positive**
+
+```
+Concert poster. Waist-up portrait of a young drummer mid-swing, sticks blurred, sweat catching a hard rim light, shot from slightly below. Flat background in deep ink blue #0B1F3A with a single coral #FF6B4A circle behind her head. Across the top in huge condensed white letters: "LOUD HOURS". Below her, small clean white text centered at the bottom: "LIVE - FRIDAY 9PM". Crisp print texture, every letter sharp and correctly spelled, no logos.
+```
+
+**Negative:** _(not used in our recipe)_
+
+**Notes:** ComfyUI's Ideogram 4.6 template says: put the words to print in quotes and say where they sit, give hex codes instead of colour names, and two to four huge words over a short line is where it lands hardest. Our recipe sends the prompt as written (no Magic Prompt), at 1440 x 1440 and 12 steps.
 
 ---
 

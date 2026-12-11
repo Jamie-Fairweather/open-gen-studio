@@ -177,6 +177,7 @@ pub fn synthetic_controls(manifest: &ManifestFile) -> Vec<BlueprintControl> {
     let caps = &manifest.capabilities;
     let defaults = &manifest.defaults;
     let stock = manifest_arch_defaults(manifest);
+    let profile = RecipeArch::parse(&manifest.arch).map(arch_profile);
     let mut out = vec![text_control("prompt", "Prompt", None)];
     if caps.negative {
         // The Blueprint's own negative (Qwen Image 2512's model-card one), else empty.
@@ -208,7 +209,8 @@ pub fn synthetic_controls(manifest: &ManifestFile) -> Vec<BlueprintControl> {
                 json!(guidance),
             ));
         }
-    } else {
+    } else if profile.is_none_or(|p| p.has_cfg) {
+        // Not for an arch with no CFG at all (Ideogram 4.6): the control would do nothing.
         out.push(num_control(
             "cfg",
             "CFG",
@@ -222,8 +224,9 @@ pub fn synthetic_controls(manifest: &ManifestFile) -> Vec<BlueprintControl> {
         "Sampler",
         default_sampler_name(manifest),
     ));
-    // Flux.2 and Ideogram 4 schedule with their own node: a scheduler pick would do nothing.
-    if RecipeArch::parse(&manifest.arch).is_none_or(|arch| arch_profile(arch).named_scheduler) {
+    // Flux.2 and Ideogram 4 / 4.6 schedule with their own node: a scheduler pick would do
+    // nothing.
+    if profile.is_none_or(|p| p.named_scheduler) {
         out.push(choice_control(
             SCHEDULER_CONTROL,
             "Scheduler",
@@ -616,8 +619,19 @@ mod tests {
     }
 
     #[test]
+    fn a_model_without_cfg_offers_no_cfg() {
+        let controls = synthetic_controls(&manifest("ideogram4.6", json!({})));
+        assert_eq!(control(&controls, "cfg"), None);
+        assert_eq!(control(&controls, "guidance"), None);
+        assert_eq!(control(&controls, "steps"), Some(json!(12)));
+        // Ideogram 4 steers with CFG through its dual-model guider.
+        let ideogram4 = synthetic_controls(&manifest("ideogram4", json!({})));
+        assert_eq!(control(&ideogram4, "cfg"), Some(json!(7.0)));
+    }
+
+    #[test]
     fn archs_with_their_own_scheduler_node_offer_no_scheduler() {
-        for arch in ["flux2", "ideogram4"] {
+        for arch in ["flux2", "ideogram4", "ideogram4.6"] {
             let controls = synthetic_controls(&manifest(arch, json!({})));
             assert_eq!(
                 control(&controls, "sampler"),

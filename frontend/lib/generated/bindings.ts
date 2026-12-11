@@ -375,6 +375,7 @@ export const commands = {
       | "flux2"
       | "flux3"
       | "ideogram4"
+      | "ideogram4.6"
       | "sdxl"
       | "sd15"
       | "pony"
@@ -825,6 +826,13 @@ export type ArchProfile = {
    *  do nothing there.
    */
   namedScheduler: boolean
+  /**
+   *  The graph samples with a CFG scale (a `KSampler`'s or a guider's `cfg`). `false` for
+   *  a model with no CFG at all: Ideogram 4.6 takes one pass per step through a
+   *  `BasicGuider`, so the Studio and the Creator show no CFG control for it. Guidance
+   *  archs (Flux) show Guidance in CFG's place whatever this says.
+   */
+  hasCfg: boolean
   /**  Checkpoint graphs: skip CLIP's last layer (`CLIPSetLastLayer` −2). */
   clipSkip: boolean
   /**  Checkpoint graphs: sample as v-prediction with zero terminal SNR. */
@@ -858,6 +866,11 @@ export type ArchTuning = {
   mu: number | null
   /**  Ideogram 4 scheduler `std`. */
   std: number | null
+  /**
+   *  Ideogram 4 scheduler `alpha`: how far the schedule shifts with the picture's size
+   *  (Ideogram 4.6's 0.25; Ideogram 4 leaves it at the node's own 0.5).
+   */
+  alpha: number | null
   /**  Ideogram 4 `DualModelGuider` late-step CFG. */
   cfgOverride: number | null
   /**  Where the late-step CFG starts (fraction of the schedule). */
@@ -3048,6 +3061,7 @@ export type RecipeArch =
   | "flux2"
   | "flux3"
   | "ideogram4"
+  | "ideogram4.6"
   | "sdxl"
   | "sd15"
   | "pony"
@@ -3797,6 +3811,7 @@ export const RECIPE_ARCHES = [
   "flux2",
   "flux3",
   "ideogram4",
+  "ideogram4.6",
   "sdxl",
   "sd15",
   "pony",
@@ -3876,6 +3891,17 @@ export const RECIPE_ARCH_DEFAULTS = {
     usduSteps: 12,
     usduDenoise: 0.2,
     sizeCaps: { maxMegapixels: 4.2, maxSide: 2048, step: 16 },
+  },
+  "ideogram4.6": {
+    size: 1440,
+    steps: 12,
+    cfg: 1.0,
+    guidance: null,
+    sampler: "euler",
+    scheduler: "simple",
+    usduSteps: 12,
+    usduDenoise: 0.2,
+    sizeCaps: { maxMegapixels: 16.78, maxSide: 4096, step: 16 },
   },
   sdxl: {
     size: 1024,
@@ -4049,6 +4075,7 @@ export const RECIPE_ARCH_PROFILES = {
     layout: null,
     promptTarget: "zImageKrea",
     namedScheduler: true,
+    hasCfg: true,
     clipSkip: false,
     vPrediction: false,
     tuning: {
@@ -4060,6 +4087,7 @@ export const RECIPE_ARCH_PROFILES = {
       baseShift: null,
       mu: null,
       std: null,
+      alpha: null,
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
@@ -4113,6 +4141,7 @@ export const RECIPE_ARCH_PROFILES = {
     layout: null,
     promptTarget: "zImageKrea",
     namedScheduler: true,
+    hasCfg: true,
     clipSkip: false,
     vPrediction: false,
     tuning: {
@@ -4124,6 +4153,7 @@ export const RECIPE_ARCH_PROFILES = {
       baseShift: null,
       mu: null,
       std: null,
+      alpha: null,
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
@@ -4186,6 +4216,7 @@ export const RECIPE_ARCH_PROFILES = {
     layout: null,
     promptTarget: "flux",
     namedScheduler: true,
+    hasCfg: true,
     clipSkip: false,
     vPrediction: false,
     tuning: {
@@ -4197,6 +4228,7 @@ export const RECIPE_ARCH_PROFILES = {
       baseShift: 0.5,
       mu: null,
       std: null,
+      alpha: null,
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
@@ -4261,6 +4293,7 @@ export const RECIPE_ARCH_PROFILES = {
     layout: null,
     promptTarget: "flux",
     namedScheduler: false,
+    hasCfg: true,
     clipSkip: false,
     vPrediction: false,
     tuning: {
@@ -4272,6 +4305,7 @@ export const RECIPE_ARCH_PROFILES = {
       baseShift: null,
       mu: null,
       std: null,
+      alpha: null,
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
@@ -4364,6 +4398,7 @@ export const RECIPE_ARCH_PROFILES = {
     layout: "flux3LayoutPrompt",
     promptTarget: "flux",
     namedScheduler: true,
+    hasCfg: true,
     clipSkip: false,
     vPrediction: false,
     tuning: {
@@ -4375,6 +4410,7 @@ export const RECIPE_ARCH_PROFILES = {
       baseShift: null,
       mu: null,
       std: null,
+      alpha: null,
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
@@ -4438,6 +4474,7 @@ export const RECIPE_ARCH_PROFILES = {
     layout: null,
     promptTarget: "ideogram",
     namedScheduler: false,
+    hasCfg: true,
     clipSkip: false,
     vPrediction: false,
     tuning: {
@@ -4449,9 +4486,78 @@ export const RECIPE_ARCH_PROFILES = {
       baseShift: null,
       mu: 0.0,
       std: 1.75,
+      alpha: null,
       cfgOverride: 3.0,
       cfgOverrideStart: 0.7,
       cfgOverrideEnd: 1.0,
+      skipLayers: null,
+      skipLayersStart: null,
+      skipLayersEnd: null,
+      cacheDevice: null,
+      cacheDtype: null,
+    },
+    variants: [],
+  },
+  "ideogram4.6": {
+    label: "Ideogram 4.6",
+    hint: "Ideogram 4.6 dev: readable text in pictures in 12 steps, with no CFG. Free for commercial use only while your yearly revenue is under US$1M. For Ideogram 4's files, pick Ideogram 4.",
+    modelsHint:
+      "The default diffusion model comes from Ideogram's gated Hugging Face repo, which approves access at once. Accept the license on Hugging Face, then add a Hugging Face token in Settings before installing.",
+    slots: [
+      {
+        role: "unet",
+        path: "diffusion_models",
+        label: "Diffusion model",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/resolve/d93b2476272e07ca999f8931ed950b7d8691c2ac/diffusion_models/ideogram_4.6_int8_convrot.safetensors",
+        defaultFilename: null,
+      },
+      {
+        role: "text_encoder",
+        path: "text_encoders",
+        label: "Text encoder (Qwen3-VL 8B)",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/aacf31a6d48e707f352ecba714cee0680da3479b/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+        defaultFilename: null,
+      },
+      {
+        role: "vae",
+        path: "vae",
+        label: "VAE (shared with Ideogram 4)",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/Comfy-Org/Flux-2-Dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/vae/flux2-vae.safetensors",
+        defaultFilename: null,
+      },
+    ],
+    capabilities: { negative: false, loras: true },
+    loraFamily: "ideogram4.6",
+    controlnet: null,
+    styleReferences: [],
+    inpaint: true,
+    edit: null,
+    editNeedsEditFlow: false,
+    layout: null,
+    promptTarget: "ideogram",
+    namedScheduler: false,
+    hasCfg: false,
+    clipSkip: false,
+    vPrediction: false,
+    tuning: {
+      clipType: "ideogram4",
+      weightDtype: "default",
+      auraShift: null,
+      sd3Shift: null,
+      maxShift: null,
+      baseShift: null,
+      mu: 1.25,
+      std: 2.25,
+      alpha: 0.25,
+      cfgOverride: null,
+      cfgOverrideStart: null,
+      cfgOverrideEnd: null,
       skipLayers: null,
       skipLayersStart: null,
       skipLayersEnd: null,
@@ -4492,6 +4598,7 @@ export const RECIPE_ARCH_PROFILES = {
     layout: null,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
+    hasCfg: true,
     clipSkip: false,
     vPrediction: false,
     tuning: {
@@ -4503,6 +4610,7 @@ export const RECIPE_ARCH_PROFILES = {
       baseShift: null,
       mu: null,
       std: null,
+      alpha: null,
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
@@ -4546,6 +4654,7 @@ export const RECIPE_ARCH_PROFILES = {
     layout: null,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
+    hasCfg: true,
     clipSkip: false,
     vPrediction: false,
     tuning: {
@@ -4557,6 +4666,7 @@ export const RECIPE_ARCH_PROFILES = {
       baseShift: null,
       mu: null,
       std: null,
+      alpha: null,
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
@@ -4602,6 +4712,7 @@ export const RECIPE_ARCH_PROFILES = {
     layout: null,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
+    hasCfg: true,
     clipSkip: true,
     vPrediction: false,
     tuning: {
@@ -4613,6 +4724,7 @@ export const RECIPE_ARCH_PROFILES = {
       baseShift: null,
       mu: null,
       std: null,
+      alpha: null,
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
@@ -4667,6 +4779,7 @@ export const RECIPE_ARCH_PROFILES = {
     layout: null,
     promptTarget: "qwenImage",
     namedScheduler: true,
+    hasCfg: true,
     clipSkip: false,
     vPrediction: false,
     tuning: {
@@ -4678,6 +4791,7 @@ export const RECIPE_ARCH_PROFILES = {
       baseShift: null,
       mu: null,
       std: null,
+      alpha: null,
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
@@ -4721,6 +4835,7 @@ export const RECIPE_ARCH_PROFILES = {
     layout: null,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
+    hasCfg: true,
     clipSkip: true,
     vPrediction: true,
     tuning: {
@@ -4732,6 +4847,7 @@ export const RECIPE_ARCH_PROFILES = {
       baseShift: null,
       mu: null,
       std: null,
+      alpha: null,
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
@@ -4796,6 +4912,7 @@ export const RECIPE_ARCH_PROFILES = {
     layout: null,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
+    hasCfg: true,
     clipSkip: false,
     vPrediction: false,
     tuning: {
@@ -4807,6 +4924,7 @@ export const RECIPE_ARCH_PROFILES = {
       baseShift: null,
       mu: null,
       std: null,
+      alpha: null,
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
@@ -4860,6 +4978,7 @@ export const RECIPE_ARCH_PROFILES = {
     layout: null,
     promptTarget: "flux",
     namedScheduler: true,
+    hasCfg: true,
     clipSkip: false,
     vPrediction: false,
     tuning: {
@@ -4871,6 +4990,7 @@ export const RECIPE_ARCH_PROFILES = {
       baseShift: null,
       mu: null,
       std: null,
+      alpha: null,
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
@@ -4924,6 +5044,7 @@ export const RECIPE_ARCH_PROFILES = {
     layout: null,
     promptTarget: "flux",
     namedScheduler: true,
+    hasCfg: true,
     clipSkip: false,
     vPrediction: false,
     tuning: {
@@ -4935,6 +5056,7 @@ export const RECIPE_ARCH_PROFILES = {
       baseShift: null,
       mu: null,
       std: null,
+      alpha: null,
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
@@ -4988,6 +5110,7 @@ export const RECIPE_ARCH_PROFILES = {
     layout: null,
     promptTarget: "flux",
     namedScheduler: true,
+    hasCfg: true,
     clipSkip: false,
     vPrediction: false,
     tuning: {
@@ -4999,6 +5122,7 @@ export const RECIPE_ARCH_PROFILES = {
       baseShift: null,
       mu: null,
       std: null,
+      alpha: null,
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,
@@ -5053,6 +5177,7 @@ export const RECIPE_ARCH_PROFILES = {
     layout: null,
     promptTarget: "qwenImage",
     namedScheduler: true,
+    hasCfg: true,
     clipSkip: false,
     vPrediction: false,
     tuning: {
@@ -5064,6 +5189,7 @@ export const RECIPE_ARCH_PROFILES = {
       baseShift: null,
       mu: null,
       std: null,
+      alpha: null,
       cfgOverride: null,
       cfgOverrideStart: null,
       cfgOverrideEnd: null,

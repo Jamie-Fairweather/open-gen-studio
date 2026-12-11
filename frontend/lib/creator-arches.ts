@@ -65,8 +65,9 @@ type ArchDef = {
   /** Steered by distilled guidance (Flux) instead of CFG. */
   usesGuidance: boolean
   /**
-   * The graph always samples at CFG 1 (a guidance-distilled arch), so CFG is never
-   * edited. True for Flux.1 Schnell too, which has no guidance input either.
+   * CFG is never edited: the graph always samples at CFG 1 (a guidance-distilled arch, and
+   * Flux.1 Schnell, which has no guidance input either), or has no CFG at all (Ideogram 4.6,
+   * whose profile says `hasCfg: false`).
    */
   cfgFixed: boolean
   defaults: {
@@ -125,7 +126,7 @@ function baseDef(id: ArchId): ArchDef {
     scheduler: stock.scheduler,
     capabilities: { ...profile.capabilities },
     usesGuidance,
-    cfgFixed: usesGuidance,
+    cfgFixed: usesGuidance || !profile.hasCfg,
     defaults: {
       width: stock.size,
       height: stock.size,

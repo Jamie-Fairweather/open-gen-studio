@@ -323,7 +323,7 @@ macro_rules! qwen_image21_file {
 /// Ideogram 4.6 dev's int8 diffusion model for ComfyUI, from Ideogram's own gated (approved
 /// at once) repo at the commit the Official Blueprint pins.
 const IDEOGRAM46_UNET: &str = "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/resolve/d93b2476272e07ca999f8931ed950b7d8691c2ac/diffusion_models/ideogram_4.6_int8_convrot.safetensors";
-const QWEN_VAE: &str ="https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/vae/qwen_image_vae.safetensors";
+const QWEN_VAE: &str = "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/vae/qwen_image_vae.safetensors";
 const T5XXL_FP16: &str =
     "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp16.safetensors";
 /// The fp8 T5-XXL the Flux.1, SD 3.5 and Chroma Blueprints share (half the size of fp16).
@@ -915,9 +915,9 @@ mod tests {
         let fun_patch = [ZImage];
         // No core ControlNet path: Krea 2's pose ControlNet needs a custom node, no Flux.2
         // or FLUX 3 one loads in core, and none exist for Ideogram 4, Ideogram 4.6 or Chroma.
-        // MOSS-Image's
-        // control LoRA and Qwen-Image 2.1's Fun ControlNet are not in the catalog yet. SD 3.5
-        // has no Official Blueprint left, so its ControlNets left the catalog.
+        // MOSS-Image's control LoRA and Qwen-Image 2.1's Fun ControlNet are not in the
+        // catalog yet. SD 3.5 has no Official Blueprint left, so its ControlNets left the
+        // catalog.
         let without = [
             Sd35,
             Krea2,

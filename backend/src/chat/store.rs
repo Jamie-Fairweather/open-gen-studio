@@ -329,7 +329,7 @@ pub(crate) fn new_thread_blueprint(
     ))
 }
 
-/// Pick `blueprint_id` in the composer's model picker: thread `thread_id` makes and edits
+/// Pick `blueprint_id` with the composer's Blueprint button: thread `thread_id` makes and edits
 /// pictures with it from its next message on, and new threads start with it. With no
 /// thread (`None`: no chat open) only new threads do. Its other settings stay.
 ///

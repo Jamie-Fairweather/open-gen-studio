@@ -871,6 +871,72 @@ describe("chat slice: model picker", () => {
     )
   })
 
+  it("selecting an installed Blueprint that can edit saves it at once", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      blueprints: [makeBlueprint({ id: "klein", arch: "flux2" })],
+    })
+    await store.getState().openChatThread("t1")
+    await store.getState().chooseChatBlueprint("klein")
+    expect(host.setChatThreadBlueprint).toHaveBeenCalledWith("t1", "klein")
+    expect(store.getState().chatBlueprintWanted).toBeNull()
+  })
+
+  it("selecting one that isn't installed waits for its install, then saves it", async () => {
+    const store = createTestStudioStore()
+    const dev = makeBlueprint({ id: "dev", arch: "flux2", modelsReady: 0 })
+    store.setState({ blueprints: [dev] })
+    await store.getState().openChatThread("t1")
+    await store.getState().chooseChatBlueprint("dev")
+    expect(host.setChatThreadBlueprint).not.toHaveBeenCalled()
+    expect(store.getState().chatBlueprintWanted).toEqual({
+      threadId: "t1",
+      blueprintId: "dev",
+    })
+
+    // Still installing: it keeps waiting.
+    await store.getState().settleChatBlueprintPick()
+    expect(host.setChatThreadBlueprint).not.toHaveBeenCalled()
+
+    store.setState({ blueprints: [{ ...dev, modelsReady: dev.modelCount }] })
+    await store.getState().settleChatBlueprintPick()
+    expect(host.setChatThreadBlueprint).toHaveBeenCalledWith("t1", "dev")
+    expect(store.getState().chatBlueprintWanted).toBeNull()
+    expect(store.getState().chatThreadView?.settings.blueprintId).toBe("dev")
+  })
+
+  it("a waiting pick is dropped once another chat is open, and by another pick", async () => {
+    const store = createTestStudioStore()
+    const dev = makeBlueprint({ id: "dev", arch: "flux2", modelsReady: 0 })
+    const klein = makeBlueprint({ id: "klein", arch: "flux2" })
+    store.setState({ blueprints: [dev, klein] })
+    await store.getState().openChatThread("t1")
+    await store.getState().chooseChatBlueprint("dev")
+    await store.getState().openChatThread("t2")
+    store.setState({
+      blueprints: [{ ...dev, modelsReady: dev.modelCount }, klein],
+    })
+    await store.getState().settleChatBlueprintPick()
+    expect(host.setChatThreadBlueprint).not.toHaveBeenCalled()
+    expect(store.getState().chatBlueprintWanted).toBeNull()
+
+    store.setState({ blueprints: [dev, klein] })
+    await store.getState().chooseChatBlueprint("dev")
+    await store.getState().chooseChatBlueprint("klein")
+    expect(store.getState().chatBlueprintWanted).toBeNull()
+    expect(host.setChatThreadBlueprint).toHaveBeenCalledWith("t2", "klein")
+  })
+
+  it("a Blueprint that can't edit never waits: the host says why not", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      blueprints: [makeBlueprint({ id: "z", arch: "z-image", modelsReady: 0 })],
+    })
+    await store.getState().chooseChatBlueprint("z")
+    expect(store.getState().chatBlueprintWanted).toBeNull()
+    expect(host.setChatThreadBlueprint).toHaveBeenCalledWith(null, "z")
+  })
+
   it("a send with no thread open names the Image tab's Blueprint to fall back on", async () => {
     const store = createTestStudioStore()
     store.setState({

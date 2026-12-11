@@ -8,8 +8,8 @@
 //! - [`upscaler`]: the installed upscaler that suits an upscale, with or without refine.
 //! - [`missing`]: the model a tool needs that isn't installed, which the chat offers with
 //!   an Install card (#476).
-//! - [`picker`]: the composer's model picker (#494): what it offers, what a new thread
-//!   starts with, and the check a pick passes.
+//! - [`picker`]: the composer's Blueprint button (#494, #496): what a new thread starts
+//!   with, and the check a pick passes.
 //!
 //! Nothing here reads the app: the callers pass the Blueprint list, the VRAM and the
 //! upscale catalog in.

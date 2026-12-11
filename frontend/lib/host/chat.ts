@@ -8,7 +8,6 @@ import type {
   ChatThreadUpdated,
   ChatThreadView,
   ChatTurnStarted,
-  InstallModelPart,
 } from "./types"
 
 /** What one Send carries to `chat_send_message`. */
@@ -139,13 +138,13 @@ export async function setChatThinking(on: boolean): Promise<void> {
   await commands.chatSetThinking(on)
 }
 
-/** The last model picked in Chat's composer, which new chats start with; null before any. */
+/** The last Blueprint picked in Chat's composer, which new chats start with; null before any. */
 export async function getChatLastBlueprint(): Promise<string | null> {
   return commands.chatGetLastBlueprint()
 }
 
 /**
- * Pick `blueprintId` in the composer's model picker (`chat_set_thread_blueprint`): thread
+ * Save `blueprintId` as the chat's Blueprint (`chat_set_thread_blueprint`): thread
  * `threadId` uses it from its next message on, and new chats start with it. With
  * `threadId` null (no chat open) only new chats do. The host refuses a Blueprint that
  * isn't installed or can't edit, and a thread whose turn is running.
@@ -155,17 +154,6 @@ export async function setChatThreadBlueprint(
   blueprintId: string
 ): Promise<void> {
   await commands.chatSetThreadBlueprint(threadId, blueprintId)
-}
-
-/**
- * The Blueprint the composer offers to install when no installed one can edit, for thread
- * `threadId` (null: no chat open), picked like an Edit's Install card; null when one that
- * can edit is installed or the Catalog lists none.
- */
-export async function getChatEditInstall(
-  threadId: string | null
-): Promise<InstallModelPart | null> {
-  return commands.chatEditBlueprintToInstall(threadId)
 }
 
 /**

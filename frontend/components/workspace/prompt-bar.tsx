@@ -4,7 +4,6 @@ import {
   ChevronDownIcon,
   CopyIcon,
   ImageIcon,
-  LayersIcon,
   LayoutTemplateIcon,
   LibraryIcon,
   PaletteIcon,
@@ -20,6 +19,7 @@ import type {
 } from "react"
 import { useEffect, useId, useState } from "react"
 import { useShallow } from "zustand/react/shallow"
+import { BlueprintButton } from "@/components/catalog/blueprint-button"
 import {
   selectActiveArch,
   selectActiveDetail,
@@ -426,20 +426,11 @@ export function PromptBar({
           ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-2 px-3 py-3 md:px-4">
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            className="rounded-full"
+          <BlueprintButton
+            name={blueprintName}
             onClick={onOpenBlueprintPicker}
             disabled={!canGenerate}
-          >
-            <LayersIcon className="size-3.5 text-primary" />
-            <span className="max-w-[10rem] truncate">
-              {blueprintName ?? "Choose blueprint"}
-            </span>
-            <ChevronDownIcon className="size-3.5 opacity-60" />
-          </Button>
+          />
 
           {hasSizeControls ? (
             <Popover>

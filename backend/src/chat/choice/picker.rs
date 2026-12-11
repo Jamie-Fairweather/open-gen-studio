@@ -1,20 +1,19 @@
-//! The model picker in Chat's composer (#494): which Blueprints it offers, which one a new
-//! thread starts with, and the check a pick passes before it is saved.
+//! The Blueprint button in Chat's composer (#494, #496): which Blueprint a new thread
+//! starts with, and the check a pick passes before it is saved.
 //!
-//! The picker lists only installed image Blueprints that can edit ([`edit_blueprints`]),
-//! Official and Mine alike, so every model a chat runs on can make new pictures and edit
-//! them.
+//! The button opens Studio's Blueprint picker listing every image Blueprint that can edit,
+//! installed or not, so one can be installed from Chat. Only an installed one can be saved
+//! to a chat ([`check_pick`]), Official and Mine alike, so every model a chat runs on can
+//! make new pictures and edit them.
 
 use crate::blueprints::Blueprint;
 use crate::media::MediaCategory;
 
-use super::blueprint::{choose_edit_blueprint, Choice};
 use super::edit::{edit_blueprints, edit_supported, is_installed};
-use super::missing::NeedsModel;
 
 /// Said when a pick names a Blueprint the app doesn't list.
 pub(crate) const PICK_GONE: &str =
-    "That Blueprint is no longer in the Catalog. Pick another model.";
+    "That Blueprint is no longer in the Catalog. Pick another Blueprint.";
 
 /// The Blueprint a new thread starts with, from the last model picked in Chat (`last_pick`),
 /// the Image tab's active Blueprint (`image_tab`) and the Blueprints the app lists
@@ -42,7 +41,7 @@ pub(crate) fn new_thread_blueprint(
         .map(str::to_string)
 }
 
-/// Blueprint `id` from `blueprints`, when the picker may hold it: an installed image
+/// Blueprint `id` from `blueprints`, when a chat may be on it: an installed image
 /// Blueprint that can edit.
 ///
 /// # Errors
@@ -75,23 +74,6 @@ pub(crate) fn check_pick<'a>(
         ));
     }
     Ok(bp)
-}
-
-/// The Blueprint the composer offers to install when the picker has nothing to list (no
-/// installed Blueprint can edit), for a thread on Blueprint `current` (`None`: none, or no
-/// chat open), from `blueprints` and the detected VRAM in GB: the one an Edit would offer
-/// ([`choose_edit_blueprint`]'s [`Choice::Install`]), so the same licence and VRAM rules
-/// pick it. `None` when one that can edit is installed, or the Catalog lists none.
-pub(crate) fn edit_install(
-    current: Option<&str>,
-    blueprints: &[Blueprint],
-    vram_gb: Option<f64>,
-) -> Option<NeedsModel> {
-    let current = current.and_then(|id| blueprints.iter().find(|bp| bp.id == id));
-    match choose_edit_blueprint(current, blueprints, vram_gb) {
-        Choice::Install(needs) => Some(needs),
-        _ => None,
-    }
 }
 
 #[cfg(test)]
@@ -177,25 +159,5 @@ mod tests {
             check_pick("flux2-video", &bps).unwrap_err(),
             "flux2-video doesn't make pictures, so Chat can't use it."
         );
-    }
-
-    #[test]
-    fn with_none_that_can_edit_the_edit_blueprint_to_install_is_offered() {
-        use super::super::missing::ModelPurpose;
-        let mut klein = test_blueprint("flux2-klein-4b", "flux2", "txt2img");
-        klein.models_ready = 0;
-        let mut bps = vec![test_blueprint("z-image-turbo", "z-image", "txt2img"), klein];
-        let needs = edit_install(Some("z-image-turbo"), &bps, None).unwrap();
-        assert_eq!(needs.id, "flux2-klein-4b");
-        assert_eq!(needs.purpose, ModelPurpose::Edit);
-        assert_eq!(
-            edit_install(None, &bps, Some(8.0)).map(|n| n.id).as_deref(),
-            Some("flux2-klein-4b")
-        );
-        // Installed: nothing to offer.
-        bps[1].models_ready = 1;
-        assert_eq!(edit_install(None, &bps, None), None);
-        // Nothing in the Catalog can edit: nothing to offer either.
-        assert_eq!(edit_install(None, &bps[..1], None), None);
     }
 }

@@ -626,7 +626,7 @@ export const commands = {
   chatGetLastBlueprint: () =>
     __TAURI_INVOKE<string | null>("chat_get_last_blueprint"),
   /**
-   *  Pick `blueprint_id` in the composer's model picker: thread `thread_id` makes and edits
+   *  Pick `blueprint_id` with the composer's Blueprint button: thread `thread_id` makes and edits
    *  pictures with it from its next message on, and new threads start with it. `thread_id`
    *  `None` (no chat open) only sets what new threads start with. Refused unless it is an
    *  installed image Blueprint that can edit, and while a turn of the thread runs.
@@ -636,28 +636,6 @@ export const commands = {
       threadId,
       blueprintId,
     }),
-  /**
-   *  The Blueprint the composer offers to install when no installed one can edit, for thread
-   *  `thread_id` (`None`: no chat open): the one an Edit would offer, picked with the same
-   *  licence and VRAM rules (`picker::edit_install`). `None` when one that can edit is
-   *  installed, or the Catalog lists none.
-   */
-  chatEditBlueprintToInstall: (threadId: string | null) =>
-    __TAURI_INVOKE<{
-      /**
-       *  The Catalog list it installs from: the `kind` of the `DownloadSpec` its install asks
-       *  for.
-       */
-      kind: ModelKind
-      /**  Its id in that list, as the Catalog's install takes it. */
-      id: string
-      /**  Its name when the turn ran, for when the list no longer has it. */
-      name: string
-      /**  Its download size in bytes when the turn ran, when the app knew it. */
-      sizeBytes: number | null
-      /**  What the tool needed it for. */
-      purpose: ModelPurpose
-    } | null>("chat_edit_blueprint_to_install", { threadId }),
   /**  Where this copy gets its updates. Only `direct` (a release NSIS install) checks the feed. */
   getUpdateChannel: () => __TAURI_INVOKE<UpdateChannel>("get_update_channel"),
   /**  What a running GPU job or download means for installing an update now. */

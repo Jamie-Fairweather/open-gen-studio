@@ -30,6 +30,7 @@ import {
   type JobUpdated,
 } from "@/lib/host"
 import { notifyHostError } from "@/lib/host-error"
+import { chatPickable, chatPickerBlueprints } from "@/lib/chat/model-picker"
 import {
   chatDraftKey,
   EMPTY_CHAT_DRAFT,
@@ -40,6 +41,13 @@ import {
 } from "@/lib/chat/session"
 import type { StudioStore } from "../studio-store-types"
 import { computeActiveSelectedId, computeTabBlueprints } from "./tab-compute"
+
+/** A Blueprint picked in Chat before it was installed, and the thread it was picked for. */
+export type ChatBlueprintWanted = {
+  /** The thread open when it was picked; null with no chat open (new chats). */
+  threadId: string | null
+  blueprintId: string
+}
 
 /** One toast for a failed thread-list load, so retries replace it instead of stacking. */
 const THREADS_TOAST_ID = "chat-threads"
@@ -166,10 +174,17 @@ export type ChatSlice = {
   /** Chat's thinking switch, as the host keeps it; null until it has been read. */
   chatThinking: boolean | null
   /**
-   * The last model picked in the composer's model picker, as the host keeps it: new chats
-   * start with it while it can edit. Null before the first pick, or until it has been read.
+   * The last Blueprint picked with the composer's Blueprint button, as the host keeps it:
+   * new chats start with it while it can edit. Null before the first pick, or until it has
+   * been read.
    */
   chatLastBlueprintId: string | null
+  /**
+   * A Blueprint picked in Chat's Blueprint picker before it was installed, for the thread
+   * open then. As in Studio it shows as selected and installs first; once installed,
+   * `settleChatBlueprintPick` saves it to that chat. Null when no pick waits.
+   */
+  chatBlueprintWanted: ChatBlueprintWanted | null
   /**
    * What the composer holds for each thread until it is sent, by `chatDraftKey` (the
    * thread's id, or `NEW_CHAT_DRAFT` with no thread open): the words, the pictures waiting
@@ -235,12 +250,23 @@ export type ChatSlice = {
   /** Read the last model picked in Chat from the host. Shows its own failure. */
   loadChatLastBlueprint: () => Promise<void>
   /**
-   * Pick Blueprint `blueprintId` in the composer's model picker: the open thread uses it
-   * from its next message on, and new chats start with it (with no thread open, only new
-   * chats). The host refuses one that can't edit, and a thread whose turn is running (shown
-   * as a toast); nothing changes then.
+   * Save Blueprint `blueprintId` as the chat's: the open thread uses it from its next
+   * message on, and new chats start with it (with no thread open, only new chats). The
+   * host refuses one that isn't installed or can't edit, and a thread whose turn is
+   * running (shown as a toast); nothing changes then.
    */
   pickChatBlueprint: (blueprintId: string) => Promise<void>
+  /**
+   * Select Blueprint `blueprintId` in Chat's Blueprint picker. An installed one is saved
+   * to the chat at once (`pickChatBlueprint`). One the picker lists that isn't installed
+   * yet waits in `chatBlueprintWanted`, as Studio's selection does, until it is.
+   */
+  chooseChatBlueprint: (blueprintId: string) => Promise<void>
+  /**
+   * Save the Blueprint waiting in `chatBlueprintWanted` once it is installed, while the
+   * thread it was picked for is still open. A pick for a thread no longer open is dropped.
+   */
+  settleChatBlueprintPick: () => Promise<void>
   /**
    * Send `draft` in the open thread, or in a new thread (then opened) when none is open.
    * Resolves to true once the turn started; false when the host refused (shown as a
@@ -403,6 +429,7 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
     chatJobs: {},
     chatThinking: null,
     chatLastBlueprintId: null,
+    chatBlueprintWanted: null,
     chatDrafts: {},
     chatSessionLoaded: false,
     chatComposerFill: null,
@@ -536,6 +563,33 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
           },
         }
       })
+    },
+
+    chooseChatBlueprint: async (blueprintId) => {
+      const { blueprints, activeChatThreadId } = get()
+      const waits =
+        !chatPickable(blueprints, blueprintId) &&
+        chatPickerBlueprints(blueprints).some((bp) => bp.id === blueprintId)
+      if (waits) {
+        set({
+          chatBlueprintWanted: { threadId: activeChatThreadId, blueprintId },
+        })
+        return
+      }
+      set({ chatBlueprintWanted: null })
+      await get().pickChatBlueprint(blueprintId)
+    },
+
+    settleChatBlueprintPick: async () => {
+      const { chatBlueprintWanted: wanted, blueprints } = get()
+      if (!wanted) return
+      if (wanted.threadId !== get().activeChatThreadId) {
+        set({ chatBlueprintWanted: null })
+        return
+      }
+      if (!chatPickable(blueprints, wanted.blueprintId)) return
+      set({ chatBlueprintWanted: null })
+      await get().pickChatBlueprint(wanted.blueprintId)
     },
 
     submitChatMessage: async (draft) => {

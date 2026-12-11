@@ -5,10 +5,8 @@
 use super::util::run_blocking;
 use super::AppState;
 use crate::blueprints::Blueprint;
-use crate::chat::choice::picker;
 use crate::chat::store::{self, ChatThreadView};
 use crate::chat::turn::driver::{with_driver, AppDriverHost};
-use crate::chat::turn::parts::InstallModelPart;
 use crate::chat::turn::start::{
     self, ChatImageInput, ChatPictureRef, ChatTurnStarted, SendRequest,
 };
@@ -290,7 +288,7 @@ pub async fn chat_get_last_blueprint(app: AppHandle) -> Result<Option<String>, S
     .await
 }
 
-/// Pick `blueprint_id` in the composer's model picker: thread `thread_id` makes and edits
+/// Pick `blueprint_id` with the composer's Blueprint button: thread `thread_id` makes and edits
 /// pictures with it from its next message on, and new threads start with it. `thread_id`
 /// `None` (no chat open) only sets what new threads start with. Refused unless it is an
 /// installed image Blueprint that can edit, and while a turn of the thread runs.
@@ -312,37 +310,6 @@ pub async fn chat_set_thread_blueprint(
             emit_updated(&app, thread_id, false);
         }
         Ok(())
-    })
-    .await
-}
-
-/// The Blueprint the composer offers to install when no installed one can edit, for thread
-/// `thread_id` (`None`: no chat open): the one an Edit would offer, picked with the same
-/// licence and VRAM rules (`picker::edit_install`). `None` when one that can edit is
-/// installed, or the Catalog lists none.
-#[tauri::command]
-#[specta::specta]
-pub async fn chat_edit_blueprint_to_install(
-    app: AppHandle,
-    thread_id: Option<String>,
-) -> Result<Option<InstallModelPart>, String> {
-    run_blocking(move || {
-        let blueprints = crate::blueprints::list_blueprints(&app, false)?;
-        let current = match &thread_id {
-            Some(id) => {
-                let state = app.state::<AppState>();
-                let db = state.db.lock().map_err(|e| e.to_string())?;
-                db.get_chat_thread(id)?.and_then(|thread| {
-                    store::ChatThreadSettings::parse(&thread.settings_json).blueprint_id
-                })
-            }
-            None => None,
-        };
-        let vram_gb = crate::gpu::vram_gb(&crate::gpu::detect_gpus());
-        Ok(
-            picker::edit_install(current.as_deref(), &blueprints, vram_gb)
-                .map(InstallModelPart::from),
-        )
     })
     .await
 }

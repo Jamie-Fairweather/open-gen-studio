@@ -46,6 +46,14 @@ pub enum EditMethod {
     /// (Comfy-Org's `image_qwen_image_edit_2511` template). Needs a `KSampler` graph whose
     /// prompt is a `CLIPTextEncode`.
     QwenImageEditPlus,
+    /// Ideogram 4.6: `ResizeImageMaskNode` stretches the picture down to whole 32-pixel
+    /// cells ("stretch to multiple"); core `ReferenceMultiLatent` VAE-encodes it at that size
+    /// ("keep resolution") onto the guider's conditioning, the sampler starts from its
+    /// `empty_latent` and the scheduler takes the stretched size (`GetImageSize`). After the
+    /// decode, `Ideogram46Snapback` scales the new image back to the picture's own size and
+    /// puts back every pixel the edit didn't change (Comfy-Org's
+    /// `image_ideogram_4_6_image_edit` template). Needs a guider graph.
+    ReferenceMultiLatentSnapback,
 }
 
 impl EditMethod {
@@ -63,7 +71,26 @@ impl EditMethod {
             }
             // Every Kontext size is whole 16-pixel cells, which the Qwen Image VAE keeps.
             EditMethod::QwenImageEditPlus => kontext_size((width, height)),
+            // `Ideogram46Snapback` scales an image of the stretched size back to the
+            // picture's, unless a side was under one cell: the stretch makes that side a
+            // whole cell, which no longer matches, and the snapback passes the image through.
+            EditMethod::ReferenceMultiLatentSnapback => {
+                if width == 0 || height == 0 {
+                    return None;
+                }
+                if width >= SNAP_MULTIPLE && height >= SNAP_MULTIPLE {
+                    return Some((width, height));
+                }
+                Some((stretched_side(width), stretched_side(height)))
+            }
         }
+    }
+
+    /// The graph itself puts back the pixels the edit didn't change (`Ideogram46Snapback`),
+    /// against the picture it edited. Chat's "keep untouched areas" pass is then not run on
+    /// top ([`crate::recipe::edit_restores_untouched`]).
+    pub(crate) fn restores_untouched(self) -> bool {
+        matches!(self, EditMethod::ReferenceMultiLatentSnapback)
     }
 }
 
@@ -107,6 +134,28 @@ const KONTEXT_SIZES: [(u32, u32); 17] = [
     (1504, 688),
     (1568, 672),
 ];
+
+/// `ReferenceMultiLatent`'s `resolution` choice that encodes each picture at its own size
+/// (the Ideogram 4.6 template's).
+const MULTI_LATENT_KEEP_SIZE: &str = "keep resolution";
+/// Grid an Ideogram 4.6 reference picture is stretched to, in pixels: the template's
+/// `ResizeImageMaskNode` "stretch to multiple", and the grid `Ideogram46Snapback` scales back
+/// from.
+const SNAP_MULTIPLE: u32 = 32;
+/// `ResizeImageMaskNode` method the picture is stretched with (the template's).
+const SNAP_SCALE_METHOD: &str = "lanczos";
+/// `Ideogram46Snapback` `change_threshold` (the template's, and the node's default): a pixel
+/// whose blurred mean RGB moved less than this (0-255) is put back.
+const SNAPBACK_CHANGE_THRESHOLD: f64 = 15.0;
+/// `Ideogram46Snapback` `blur` (the template's): the Gaussian sigma the difference is
+/// blurred with before the threshold.
+const SNAPBACK_BLUR: f64 = 8.0;
+/// `Ideogram46Snapback` `feather` (the template's): how many pixels the blend from the
+/// changed areas back to the picture runs over.
+const SNAPBACK_FEATHER: f64 = 60.0;
+/// `Ideogram46Snapback` `shade_match` (the template's): match the edit's colours to the
+/// picture just outside the changed areas.
+const SNAPBACK_SHADE_MATCH: bool = true;
 
 /// First node id an edit adds (style references start at 500).
 const EDIT_FIRST_NODE: u64 = 600;
@@ -162,7 +211,8 @@ pub(crate) fn check_edit(
 /// Make the graph edit the job's picture, when it is an edit of a Blueprint of `flow_type`
 /// ([`check_edit`]): load each reference picture (one for now) and add it to the
 /// conditioning the sampler reads, the arch's way ([`EditMethod`]), and sample the new image
-/// at the first picture's scaled size. Any other job's graph is returned unchanged.
+/// at the first picture's scaled size (which Ideogram 4.6's snapback scales back to the
+/// picture's own). Any other job's graph is returned unchanged.
 ///
 /// Runs last, after the LoRAs (a guider it copies keeps the LoRA'd model) and the upscale
 /// tail: Ultimate SD Upscale refines each tile with the plain conditioning, as it does
@@ -189,8 +239,109 @@ pub(crate) fn finish_with_edit(
         EditMethod::ReferenceLatent => reference_latent_edit(obj, wiring, &references)?,
         EditMethod::ReferenceMultiLatent => reference_multi_latent_edit(obj, wiring, &references)?,
         EditMethod::QwenImageEditPlus => qwen_image_edit_plus(obj, wiring, &references)?,
+        EditMethod::ReferenceMultiLatentSnapback => {
+            reference_multi_latent_snapback(obj, wiring, &references)?
+        }
     }
     Ok(graph)
+}
+
+/// Ideogram 4.6: load each picture in `references` (files in ComfyUI's input folder) and
+/// stretch it down to whole [`SNAP_MULTIPLE`] cells; one `ReferenceMultiLatent` encodes them
+/// at that size (with the graph's VAE: without one it would quietly ignore them) onto the
+/// guider's conditioning. The sampler starts from its `empty_latent` in place of the empty
+/// latent, which is dropped, and the scheduler takes the first picture's stretched size.
+/// `Ideogram46Snapback` then stands in the decode's place, so the save and the upscale tail
+/// read the new image scaled back to the first picture's size, with the pixels the edit
+/// didn't change put back from it.
+fn reference_multi_latent_snapback(
+    obj: &mut Map<String, Value>,
+    wiring: &RecipeWiring,
+    references: &[String],
+) -> Result<(), String> {
+    if !matches!(wiring.sampling, UsduSampling::Guider(_)) {
+        return Err("Ideogram 4.6 edits need a guider graph".into());
+    }
+    let (target, input) = sampler_conditioning(obj, wiring)?;
+    let (positive, positive_slot) = link_from_input(obj, &target, input)?;
+    let mut inputs = Map::new();
+    inputs.insert("positive".into(), json!([positive, positive_slot]));
+    inputs.insert("vae".into(), json!([wiring.vae.0, wiring.vae.1]));
+    inputs.insert("resolution".into(), json!(MULTI_LATENT_KEEP_SIZE));
+    let mut first: Option<(String, String)> = None;
+    for (i, image) in references.iter().enumerate() {
+        let load = insert_node(
+            obj,
+            EDIT_FIRST_NODE,
+            json!({ "class_type": "LoadImage", "inputs": { "image": image } }),
+        );
+        let stretched = insert_node(
+            obj,
+            EDIT_FIRST_NODE,
+            json!({
+                "class_type": "ResizeImageMaskNode",
+                "inputs": {
+                    "input": [load, 0],
+                    "resize_type": "stretch to multiple",
+                    "resize_type.multiple": SNAP_MULTIPLE,
+                    "scale_method": SNAP_SCALE_METHOD
+                }
+            }),
+        );
+        inputs.insert(format!("images.image{i}"), json!([stretched, 0]));
+        first.get_or_insert((load, stretched));
+    }
+    let (picture, stretched) = first.ok_or_else(|| "an edit needs a picture".to_string())?;
+    let reference = insert_node(
+        obj,
+        EDIT_FIRST_NODE,
+        json!({ "class_type": "ReferenceMultiLatent", "inputs": inputs }),
+    );
+    node_inputs(obj, &target)?.insert(input.into(), json!([reference, 0]));
+    node_inputs(obj, wiring.sampler_id)?.insert("latent_image".into(), json!([reference, 2]));
+    if !is_linked(obj, wiring.latent_id) {
+        obj.remove(wiring.latent_id);
+    }
+    let size = insert_node(
+        obj,
+        EDIT_FIRST_NODE,
+        json!({ "class_type": "GetImageSize", "inputs": { "image": [stretched, 0] } }),
+    );
+    let (scheduler, _) = link_from_input(obj, wiring.sampler_id, "sigmas")?;
+    link_size(obj, &scheduler, &size)?;
+
+    // The decode moves to a new id and the snapback takes its place (same IMAGE at output
+    // 0), so everything that read the decode reads the snapped-back image.
+    let decode = obj
+        .remove(wiring.decode_id)
+        .ok_or_else(|| format!("missing decode node {} for an edit", wiring.decode_id))?;
+    let decoded = insert_node(obj, EDIT_FIRST_NODE, decode);
+    obj.insert(
+        wiring.decode_id.to_string(),
+        json!({
+            "class_type": "Ideogram46Snapback",
+            "inputs": {
+                "image": [decoded, 0],
+                "reference": [picture, 0],
+                "change_threshold": SNAPBACK_CHANGE_THRESHOLD,
+                "blur": SNAPBACK_BLUR,
+                "feather": SNAPBACK_FEATHER,
+                "shade_match": SNAPBACK_SHADE_MATCH
+            }
+        }),
+    );
+    Ok(())
+}
+
+/// Link node `id`'s `width` and `height` to the `GetImageSize` node `size`, when it has
+/// both.
+fn link_size(obj: &mut Map<String, Value>, id: &str, size: &str) -> Result<(), String> {
+    let inputs = node_inputs(obj, id)?;
+    if inputs.contains_key("width") && inputs.contains_key("height") {
+        inputs.insert("width".into(), json!([size, 0]));
+        inputs.insert("height".into(), json!([size, 1]));
+    }
+    Ok(())
 }
 
 /// Qwen-Image-Edit: scale the first picture in `references` (files in ComfyUI's input
@@ -458,11 +609,7 @@ fn reference_latent_edit(
         sized.push(scheduler);
     }
     for id in sized {
-        let inputs = node_inputs(obj, &id)?;
-        if inputs.contains_key("width") && inputs.contains_key("height") {
-            inputs.insert("width".into(), json!([size, 0]));
-            inputs.insert("height".into(), json!([size, 1]));
-        }
+        link_size(obj, &id, &size)?;
     }
     Ok(())
 }
@@ -519,7 +666,8 @@ fn node_inputs<'a>(
 
 /// The finished image's size for an edit job the run has staged on a Blueprint of
 /// `profile`'s arch and `flow_type`: the picture as the arch's graph scales it (to
-/// [`EDIT_REFERENCE_MEGAPIXELS`] on the latent's grid, or to the nearest Kontext size).
+/// [`EDIT_REFERENCE_MEGAPIXELS`] on the latent's grid, or to the nearest Kontext size), or
+/// at its own size where the graph scales the new image back (Ideogram 4.6).
 /// `None` for any other job, a Blueprint that can't edit, or when the picture's size was not
 /// staged.
 pub(crate) fn edit_output_size(
@@ -547,6 +695,12 @@ fn kontext_size((width, height): (u32, u32)) -> Option<(u32, u32)> {
             best
         }
     })
+}
+
+/// A picture side as `ResizeImageMaskNode` "stretch to multiple" sets it: down to whole
+/// [`SNAP_MULTIPLE`] cells, and at least one cell.
+fn stretched_side(side: u32) -> u32 {
+    (side / SNAP_MULTIPLE * SNAP_MULTIPLE).max(SNAP_MULTIPLE)
 }
 
 /// `(width, height)` as ComfyUI's `ImageScaleToTotalPixels` scales it to
@@ -654,6 +808,47 @@ mod tests {
         );
         values.get_mut(IMG2IMG_KEY).unwrap()["edit"] = json!(false);
         assert_eq!(edit_output_size(&flux2, "txt2img", &values), None);
+    }
+
+    #[test]
+    fn an_ideogram46_edit_keeps_the_picture_size() {
+        let method = EditMethod::ReferenceMultiLatentSnapback;
+        // Sampled on the 32-pixel grid (800 x 576 here) and scaled back by the snapback.
+        assert_eq!(method.output_size((800, 600)), Some((800, 600)));
+        assert_eq!(method.output_size((1440, 1440)), Some((1440, 1440)));
+        assert_eq!(method.output_size((4000, 3000)), Some((4000, 3000)));
+        // A side under one cell is stretched to a whole cell, which no longer matches the
+        // picture, so the snapback passes the image through at that size.
+        assert_eq!(stretched_side(20), 32);
+        assert_eq!(stretched_side(100), 96);
+        assert_eq!(method.output_size((20, 100)), Some((32, 96)));
+        assert_eq!(method.output_size((0, 100)), None);
+
+        let ideogram46 = arch_profile(RecipeArch::Ideogram46);
+        let mut values = edit(json!({ "path": "C:/gallery/a.png", "edit": true }));
+        set_img2img_image(&mut values, "oga_img2img_1.png", (1000, 700)).unwrap();
+        // Every Ideogram 4.6 Blueprint edits: the same model does.
+        for flow in ["", "txt2img", "edit"] {
+            assert_eq!(
+                edit_output_size(&ideogram46, flow, &values),
+                Some((1000, 700)),
+                "{flow:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_snapback_restores_untouched_pixels_itself() {
+        for arch in RecipeArch::ALL {
+            let Some(method) = arch_profile(*arch).edit else {
+                continue;
+            };
+            assert_eq!(
+                method.restores_untouched(),
+                *arch == RecipeArch::Ideogram46,
+                "{arch}"
+            );
+        }
     }
 
     #[test]

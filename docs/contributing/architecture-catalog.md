@@ -46,7 +46,7 @@ From each arch's profile row. Inpaint (`inpaint`) is on for every arch, so it ha
 | `flux2`          | ✅ (klein: none) | —        | `ReferenceLatent`                          | —                   | —                         | —                   |
 | `flux3`          | ✅               | —        | `ReferenceMultiLatent`                     | `Flux3LayoutPrompt` | —                         | —                   |
 | `ideogram4`      | ✅               | —        | —                                          | —                   | —                         | —                   |
-| `ideogram4.6`    | ✅               | —        | —                                          | —                   | —                         | —                   |
+| `ideogram4.6`    | ✅               | —        | `ReferenceMultiLatentSnapback`             | —                   | —                         | —                   |
 | `sdxl`           | ✅               | ✅       | —                                          | —                   | SDXL                      | IP-Adapter (SDXL)   |
 | `sd15`           | ✅               | ✅       | —                                          | —                   | SD 1.5                    | IP-Adapter (SD 1.5) |
 | `pony`           | ✅ (SDXL family) | ✅       | —                                          | —                   | SDXL                      | IP-Adapter (SDXL)   |
@@ -97,7 +97,7 @@ Arch aliases (`sd3` for `sd3.5`, see `RecipeArch::parse`) still load, but every 
 
 ## Candidates (edit)
 
-The edit flow ships (Flux.2, FLUX 3 and Qwen Image edit through their profile's `edit`), so another edit model is a new arch or a new `EditMethod`, not a new flow type.
+The edit flow ships (Flux.2, FLUX 3, Ideogram 4.6 and Qwen Image edit through their profile's `edit`), so another edit model is a new arch or a new `EditMethod`, not a new flow type.
 
 |     | Model        | Notes                                                                                       |
 | --- | ------------ | ------------------------------------------------------------------------------------------- |

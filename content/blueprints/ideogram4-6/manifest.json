@@ -2,7 +2,7 @@
   "id": "ideogram4-6",
   "name": "Ideogram 4.6",
   "category": "image",
-  "description": "Ideogram's newest open model: especially good at readable text in pictures and clean layouts, in 12 steps. Free for commercial use only while your yearly revenue is under US$1M. Needs a capable GPU (about 16GB+ recommended).",
+  "description": "Ideogram's newest open model: especially good at readable text in pictures and clean layouts, in 12 steps, and it can edit pictures from your words. Free for commercial use only while your yearly revenue is under US$1M. Needs a capable GPU (about 16GB+ recommended).",
   "license": {
     "name": "Ideogram Non-Commercial Model Agreement",
     "url": "https://github.com/ideogram-oss/ideogram4.6/blob/8d4685de27e2ba222dee8c757842c923f4cbb67d/model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL",

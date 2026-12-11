@@ -123,6 +123,20 @@ pub fn edit_output_size(
     edit::edit_output_size(&arch_profile(arch), &manifest.flow_type, values)
 }
 
+/// Whether a job of `manifest` with `values` is an edit whose graph itself puts back the
+/// pixels the edit didn't change ([`EditMethod::restores_untouched`], Ideogram 4.6's
+/// `Ideogram46Snapback`). Chat's "keep untouched areas" pass is not run on such an edit: it
+/// would blend an already-restored picture a second time. `false` for any other job or a
+/// Blueprint that can't edit.
+pub fn edit_restores_untouched(manifest: &ManifestFile, values: &HashMap<String, Value>) -> bool {
+    RecipeArch::parse(&manifest.arch).is_some_and(|arch| {
+        edit::check_edit(&arch_profile(arch), &manifest.flow_type, values)
+            .ok()
+            .flatten()
+            .is_some_and(EditMethod::restores_untouched)
+    })
+}
+
 /// Error unless `manifest` is an image Blueprint: every arch compiler builds an image graph,
 /// so a video or audio Blueprint has nothing to run it yet (and its output would be filed
 /// under the wrong tab).

@@ -333,9 +333,10 @@ pub fn run_generate(
     let check = image_check
         .as_ref()
         .map(|c| c as &dyn image_check::Classifier);
-    // A chat Edit's pictures go through "keep untouched areas" as they are saved. The
-    // original is looked up now, so a picture deleted while the job ran counts as gone.
-    let keep = keep_untouched::plan(db, params, &values);
+    // A chat Edit's pictures go through "keep untouched areas" as they are saved, unless its
+    // graph already put back what it didn't change. The original is looked up now, so a
+    // picture deleted while the job ran counts as gone.
+    let keep = keep_untouched::plan(db, params, &manifest, &values);
     save_run_images(&run, &comfy, blueprint_id, check, keep.as_ref(), |image| {
         GalleryMetadata {
             prompt_id: comfy.prompt_id.clone(),

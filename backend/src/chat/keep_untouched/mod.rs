@@ -65,6 +65,9 @@
 //!   It sometimes ignores an instruction (pair 08); that is found as "couldn't find what
 //!   changed". It also redraws thin outlines near an edit (the robot's head under its
 //!   new hat), which counts as part of the change.
+//! - **`ideogram4-6`**: never runs. Its graph ends with `Ideogram46Snapback`, which already
+//!   puts back what the edit didn't change against the picture it edited
+//!   (`generate::keep_untouched::plan`).
 //! - No other Edit Blueprint has pairs yet.
 
 mod align;

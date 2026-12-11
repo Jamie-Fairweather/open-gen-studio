@@ -23,7 +23,7 @@ pub struct PinnedFile {
 /// expand it. A bump changes this line and each portable's `sha256`.
 macro_rules! comfy_version {
     () => {
-        "v0.46.0"
+        "v0.48.0"
     };
 }
 
@@ -45,25 +45,25 @@ pub const COMFY_PINNED_VERSION: &str = comfy_version!();
 /// ComfyUI portable for current NVIDIA cards. Hashes are the GitHub release's asset digests.
 pub const COMFY_NVIDIA_PORTABLE: PinnedFile = PinnedFile {
     url: comfy_portable_url!("ComfyUI_windows_portable_nvidia.7z"),
-    sha256: "6a5255c7ec01fdc54bdbd8e4507073cf6acda2fbeea74ae1829a50681af5fac6",
+    sha256: "66356e4e1bf2271f1198c52c6b4260ed6efbc7b606c951aac53df21ab41d3d08",
 };
 
 /// ComfyUI portable for older NVIDIA cards and drivers (CUDA 12.6).
 pub const COMFY_NVIDIA_CU126_PORTABLE: PinnedFile = PinnedFile {
     url: comfy_portable_url!("ComfyUI_windows_portable_nvidia_cu126.7z"),
-    sha256: "06ef2069702a7d7db7262e29a70ec524207f86c7bc4212f9dfcb7c977bf3e9ed",
+    sha256: "0b30c6538e235521bf38e0cf751c45fb4bc756a1e8aaae4e3115cfd8c7e50684",
 };
 
 /// ComfyUI portable for AMD cards.
 pub const COMFY_AMD_PORTABLE: PinnedFile = PinnedFile {
     url: comfy_portable_url!("ComfyUI_windows_portable_amd.7z"),
-    sha256: "00f42ed58381e194892b74e9085d4d5666fac1aab8f021094c3a745e9b52ad97",
+    sha256: "72721d29634412516af8823a3b1ba1888495dab18eee9466fc92489433d17d84",
 };
 
 /// ComfyUI portable for Intel cards.
 pub const COMFY_INTEL_PORTABLE: PinnedFile = PinnedFile {
     url: comfy_portable_url!("ComfyUI_windows_portable_intel.7z"),
-    sha256: "db902d46c7ccf9627e4e0b7a45d52a2fc2b0b4d5dccb7052acfbc3d6124dc4d8",
+    sha256: "78121e8b251452916fdfce5ad9d80804891f77530f677d7d0385455a916abad5",
 };
 
 /// Microsoft VC++ Redistributable (x64) — needed on clean PCs for portable Python.

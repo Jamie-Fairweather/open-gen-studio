@@ -1,6 +1,6 @@
 import type { PinStatus, RuntimeInstall } from "@/lib/host"
 
-/** The version half of a ComfyUI pin marker (`v0.46.0|nvidia` → `v0.46.0`). */
+/** The version half of a ComfyUI pin marker (`v0.48.0|nvidia` → `v0.48.0`). */
 export function pinVersion(pin: string | null | undefined): string | null {
   const version = pin?.split("|")[0]?.trim()
   return version || null

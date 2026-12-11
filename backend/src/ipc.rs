@@ -573,9 +573,9 @@ pub struct ComfyUpdateCheck {
     /// A working ComfyUI is installed but this release pins another build. Launch no longer
     /// replaces it by itself; the screens ask first.
     pub update_ready: bool,
-    /// Pin of the installed build (`v0.28.0|nvidia`), when known.
+    /// Pin of the installed build (`v0.46.0|nvidia`), when known.
     pub installed: Option<String>,
-    /// Pin this release wants (`v0.46.0|nvidia`).
+    /// Pin this release wants (`v0.48.0|nvidia`).
     pub expected: String,
     /// Why the drives can't hold the update right now (in plain words), if they can't.
     pub space_problem: Option<String>,

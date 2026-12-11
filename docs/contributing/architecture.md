@@ -129,7 +129,7 @@ Everything that decides lives in Rust: the screens show the thread and send mess
 
 ### Raw-mode prompt format
 
-ComfyUI's built-in `TextGenerateV2` node runs the agent in **raw mode**. When its `prompt` input starts with `<|im_start|>`, ComfyUI's tokenizer skips its own chat template and reads the text as it is, so the host writes the whole conversation in Qwen3.5's own format. The fixed text is copied word for word from the chat template bundled with ComfyUI v0.46.0 (`qwen35_tokenizer/tokenizer_config.json`), and the raw-mode gate test proved the format ([#392](https://github.com/Jamie-Fairweather/open-gen-studio/issues/392)). The renderer is [`backend/src/chat/agent/render.rs`](../../backend/src/chat/agent/render.rs); its tests compare our text with conversations the template itself rendered (`chat/agent/fixtures/render/`).
+ComfyUI's built-in `TextGenerateV2` node runs the agent in **raw mode**. When its `prompt` input starts with `<|im_start|>`, ComfyUI's tokenizer skips its own chat template and reads the text as it is, so the host writes the whole conversation in Qwen3.5's own format. The fixed text is copied word for word from the chat template bundled with ComfyUI v0.46.0 (`qwen35_tokenizer/tokenizer_config.json`, unchanged in v0.48.0), and the raw-mode gate test proved the format ([#392](https://github.com/Jamie-Fairweather/open-gen-studio/issues/392)). The renderer is [`backend/src/chat/agent/render.rs`](../../backend/src/chat/agent/render.rs); its tests compare our text with conversations the template itself rendered (`chat/agent/fixtures/render/`).
 
 ```
 <|im_start|>system

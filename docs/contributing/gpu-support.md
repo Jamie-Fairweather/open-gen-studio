@@ -2,7 +2,7 @@
 
 How Open Gen Studio picks the ComfyUI Windows Portable build for the user's graphics card, what Chat mode costs in graphics memory, and what is still untested. The rest of the runtime install is in [How the app is built](./architecture.md#comfyui-runtime).
 
-## The four builds (ComfyUI `v0.46.0`)
+## The four builds (ComfyUI `v0.48.0`)
 
 The app pins one ComfyUI release (`COMFY_PINNED_VERSION` in [`backend/src/pins.rs`](../../backend/src/pins.rs)) and one archive per GPU build, each with its SHA-256. Never `/latest`.
 

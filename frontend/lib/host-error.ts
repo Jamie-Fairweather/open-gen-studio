@@ -81,6 +81,8 @@ export function errorActions(error: ExplainedError): ToastAction[] {
   actions.push({
     label: "Copy diagnostics",
     onClick: () => void copyDiagnostics(error),
+    // Stays up, so Open logs can be pressed after it.
+    keepOpen: true,
   })
   return actions
 }

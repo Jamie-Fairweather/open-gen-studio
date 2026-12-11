@@ -51,7 +51,11 @@ describe("notifyHostError", () => {
       type: "error",
       actions: [
         { label: "Open logs", onClick: expect.any(Function) },
-        { label: "Copy diagnostics", onClick: expect.any(Function) },
+        {
+          label: "Copy diagnostics",
+          onClick: expect.any(Function),
+          keepOpen: true,
+        },
       ],
       timeout: HOST_ERROR_TIMEOUT_MS,
     })

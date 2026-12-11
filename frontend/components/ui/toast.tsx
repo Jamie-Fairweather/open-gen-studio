@@ -31,10 +31,25 @@ type ToastData = {
   actions?: ToastAction[]
 }
 
-/** A button under a toast's text (e.g. "Copy diagnostics"); clicking it leaves the toast open. */
-export type ToastAction = { label: string; onClick: () => void }
+/**
+ * A button under a toast's text (e.g. "Open logs"). Clicking it runs `onClick` and closes the
+ * toast, unless `keepOpen` is set: use that for a button the user may want to press before
+ * another one on the same toast (e.g. "Copy diagnostics", then "Open logs").
+ */
+export type ToastAction = {
+  label: string
+  onClick: () => void
+  keepOpen?: boolean
+}
 
-function ToastActions({ actions }: { actions?: ToastAction[] }) {
+function ToastActions({
+  actions,
+  onDone,
+}: {
+  actions?: ToastAction[]
+  /** Closes the toast after an action without `keepOpen`. */
+  onDone: () => void
+}) {
   if (!actions?.length) return null
   return (
     <div className="mt-1.5 flex flex-wrap gap-1.5" data-slot="toast-actions">
@@ -43,7 +58,10 @@ function ToastActions({ actions }: { actions?: ToastAction[] }) {
           key={action.label}
           type="button"
           className={buttonVariants({ size: "xs", variant: "outline" })}
-          onClick={action.onClick}
+          onClick={() => {
+            action.onClick()
+            if (!action.keepOpen) onDone()
+          }}
         >
           {action.label}
         </button>
@@ -93,7 +111,7 @@ function Toasts({
   position: ToastPosition
   portalProps?: React.ComponentProps<typeof Toast.Portal>
 }): React.ReactElement {
-  const { toasts } = Toast.useToastManager()
+  const { toasts, close } = Toast.useToastManager()
   const swipeDirection = getSwipeDirection(position)
 
   return (
@@ -194,13 +212,18 @@ function Toasts({
                       className="text-muted-foreground"
                       data-slot="toast-description"
                     />
-                    <ToastActions actions={toastData?.actions} />
+                    <ToastActions
+                      actions={toastData?.actions}
+                      onDone={() => close(toast.id)}
+                    />
                   </div>
                 </div>
                 {toast.actionProps && (
                   <Toast.Action
                     className={buttonVariants({ size: "xs" })}
                     data-slot="toast-action"
+                    // Base UI runs the toast's own onClick too; then the toast goes away.
+                    onClick={() => close(toast.id)}
                   >
                     {toast.actionProps.children}
                   </Toast.Action>
@@ -219,7 +242,7 @@ function AnchoredToasts({
 }: {
   portalProps?: React.ComponentProps<typeof Toast.Portal>
 }): React.ReactElement {
-  const { toasts } = Toast.useToastManager()
+  const { toasts, close } = Toast.useToastManager()
 
   return (
     <Toast.Portal data-slot="toast-portal-anchored" {...portalProps}>
@@ -296,6 +319,8 @@ function AnchoredToasts({
                       <Toast.Action
                         className={buttonVariants({ size: "xs" })}
                         data-slot="toast-action"
+                        // Base UI runs the toast's own onClick too; then the toast goes away.
+                        onClick={() => close(toast.id)}
                       >
                         {toast.actionProps.children}
                       </Toast.Action>

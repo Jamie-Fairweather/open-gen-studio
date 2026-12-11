@@ -12,6 +12,12 @@ pub fn vram_bytes(gpu: &GpuInfo) -> Option<u64> {
         .or_else(|| parse_memory_to_bytes(gpu.memory_total.as_deref()))
 }
 
+/// [`vram_bytes`] in GB (GiB, as the app's VRAM figures count them), for comparing with a
+/// Blueprint's `minimumVramGb`. `None` when no memory could be read.
+pub fn vram_gb(gpu: &GpuInfo) -> Option<f64> {
+    vram_bytes(gpu).map(|bytes| bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+}
+
 fn parse_memory_to_bytes(raw: Option<&str>) -> Option<u64> {
     let raw = raw?.trim();
     if raw.is_empty() {

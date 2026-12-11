@@ -12,6 +12,8 @@
 //! The rows are in `db/chat.rs`; this module adds the files and the view the screens read.
 //! Pictures a thread made are ordinary gallery rows and outlive it.
 
+use super::choice::picker;
+use crate::blueprints::Blueprint;
 use crate::db::{AssetRole, ChatAsset, ChatMessage, ChatThread, Db, GalleryItem};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -40,6 +42,10 @@ pub(crate) const MESSAGE_GONE: &str = "That chat message no longer exists.";
 /// `"true"` or `"false"`. Unset means on.
 pub(crate) const SETTING_CHAT_THINKING: &str = "chat_thinking";
 
+/// The setting that holds the last model picked in Chat's composer (#494): the Blueprint id
+/// a new thread starts with, while it can still edit ([`new_thread_blueprint`]).
+pub(crate) const SETTING_CHAT_BLUEPRINT: &str = "chat_blueprint";
+
 /// A thread's settings (`chat_threads.settings_json`), stored as
 /// `{"blueprintId": "…" | null, "keepUntouched": true | false}`. A field the stored JSON
 /// lacks (a thread an older build made, or `{}`) takes its default, and JSON that can't be
@@ -47,8 +53,10 @@ pub(crate) const SETTING_CHAT_THINKING: &str = "chat_thinking";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatThreadSettings {
-    /// The Blueprint the thread makes new pictures with: the Image tab's active one when the
-    /// thread was made. `None` when there was none; the agent then picks one.
+    /// The Blueprint the thread makes and edits pictures with: the one picked in the
+    /// composer, else the one it started with (the last model picked in Chat while it can
+    /// edit, else the Image tab's when it can, else the first that can). `None` when there
+    /// was none; the agent then picks one.
     pub blueprint_id: Option<String>,
     /// Run "keep untouched areas" after each Edit. On by default.
     pub keep_untouched: bool,
@@ -291,8 +299,65 @@ pub(crate) fn set_thinking(db: &Db, on: bool) -> Result<(), String> {
     db.set_setting(SETTING_CHAT_THINKING, if on { "true" } else { "false" })
 }
 
-/// Start an empty thread that makes pictures with `blueprint_id` (the Image tab's active
-/// Blueprint, when there is one), with the other settings at their defaults.
+/// The last model picked in Chat's composer ([`SETTING_CHAT_BLUEPRINT`]); `None` before the
+/// first pick.
+///
+/// # Errors
+/// When the DB can't be read.
+pub(crate) fn last_blueprint(db: &Db) -> Result<Option<String>, String> {
+    Ok(db
+        .get_setting(SETTING_CHAT_BLUEPRINT)?
+        .filter(|id| !id.trim().is_empty()))
+}
+
+/// The Blueprint a new thread starts with ([`picker::new_thread_blueprint`]): the last model
+/// picked in Chat, else the Image tab's (`image_tab`) when it can edit, else the first
+/// installed one of `blueprints` that can.
+///
+/// # Errors
+/// When the DB can't be read.
+pub(crate) fn new_thread_blueprint(
+    db: &Db,
+    blueprints: &[Blueprint],
+    image_tab: Option<&str>,
+) -> Result<Option<String>, String> {
+    let last = last_blueprint(db)?;
+    Ok(picker::new_thread_blueprint(
+        last.as_deref(),
+        image_tab,
+        blueprints,
+    ))
+}
+
+/// Pick `blueprint_id` in the composer's model picker: thread `thread_id` makes and edits
+/// pictures with it from its next message on, and new threads start with it. With no
+/// thread (`None`: no chat open) only new threads do. Its other settings stay.
+///
+/// # Errors
+/// When the Blueprint isn't an installed image Blueprint of `blueprints` that can edit
+/// ([`picker::check_pick`]), the thread is gone, or the DB can't be written.
+pub(crate) fn set_thread_blueprint(
+    db: &Db,
+    thread_id: Option<&str>,
+    blueprint_id: &str,
+    blueprints: &[Blueprint],
+) -> Result<(), String> {
+    let bp = picker::check_pick(blueprint_id, blueprints)?;
+    if let Some(thread_id) = thread_id {
+        let thread = db.get_chat_thread(thread_id)?.ok_or(THREAD_GONE)?;
+        let settings = ChatThreadSettings {
+            blueprint_id: Some(bp.id.clone()),
+            ..ChatThreadSettings::parse(&thread.settings_json)
+        };
+        if !db.set_chat_thread_settings(thread_id, &settings.to_json())? {
+            return Err(THREAD_GONE.into());
+        }
+    }
+    db.set_setting(SETTING_CHAT_BLUEPRINT, &bp.id)
+}
+
+/// Start an empty thread that makes pictures with `blueprint_id` (from
+/// [`new_thread_blueprint`]), with the other settings at their defaults.
 ///
 /// # Errors
 /// When the DB can't be written.
@@ -561,6 +626,136 @@ mod tests {
             None
         );
         assert_eq!(thread_view(db, "gone").unwrap_err(), THREAD_GONE);
+    }
+
+    /// Installed image Blueprints: `z-image-turbo` can't edit, the two others can.
+    fn picker_blueprints() -> Vec<Blueprint> {
+        use crate::chat::choice::test_blueprint;
+        vec![
+            test_blueprint("z-image-turbo", "z-image", "txt2img"),
+            test_blueprint("flux2-klein-4b", "flux2", "txt2img"),
+            test_blueprint("qwen-image-edit-2511", "qwen-image", "edit"),
+        ]
+    }
+
+    #[test]
+    fn picking_a_model_saves_it_to_the_thread_and_for_new_threads() {
+        let t = temp_db();
+        let db = &t.db;
+        let bps = picker_blueprints();
+        let thread = create_thread(db, Some("flux2-klein-4b".into())).unwrap();
+        let mut keep_off = ChatThreadSettings::parse(&thread.settings_json);
+        keep_off.keep_untouched = false;
+        db.set_chat_thread_settings(&thread.id, &keep_off.to_json())
+            .unwrap();
+        let listed_before = list_threads(db).unwrap();
+
+        set_thread_blueprint(db, Some(&thread.id), "qwen-image-edit-2511", &bps).unwrap();
+        let view = thread_view(db, &thread.id).unwrap();
+        assert_eq!(
+            view.settings,
+            ChatThreadSettings {
+                blueprint_id: Some("qwen-image-edit-2511".into()),
+                // The other settings stay.
+                keep_untouched: false,
+            }
+        );
+        assert_eq!(
+            last_blueprint(db).unwrap().as_deref(),
+            Some("qwen-image-edit-2511")
+        );
+        // A setting isn't activity: the thread keeps its place in the list.
+        assert_eq!(
+            list_threads(db).unwrap()[0].updated_at,
+            listed_before[0].updated_at
+        );
+
+        // With no chat open, only new threads take it.
+        set_thread_blueprint(db, None, "flux2-klein-4b", &bps).unwrap();
+        assert_eq!(
+            last_blueprint(db).unwrap().as_deref(),
+            Some("flux2-klein-4b")
+        );
+        assert_eq!(
+            thread_view(db, &thread.id)
+                .unwrap()
+                .settings
+                .blueprint_id
+                .as_deref(),
+            Some("qwen-image-edit-2511")
+        );
+    }
+
+    #[test]
+    fn a_pick_that_cant_edit_or_isnt_there_is_refused_and_nothing_changes() {
+        let t = temp_db();
+        let db = &t.db;
+        let mut bps = picker_blueprints();
+        bps[1].models_ready = 0;
+        let thread = create_thread(db, Some("qwen-image-edit-2511".into())).unwrap();
+        for (id, why) in [
+            (
+                "z-image-turbo",
+                "z-image-turbo can't edit pictures, so Chat can't use it.",
+            ),
+            (
+                "flux2-klein-4b",
+                "flux2-klein-4b isn't installed yet. Install it first.",
+            ),
+            ("gone", picker::PICK_GONE),
+        ] {
+            assert_eq!(
+                set_thread_blueprint(db, Some(&thread.id), id, &bps).unwrap_err(),
+                why
+            );
+        }
+        assert_eq!(
+            thread_view(db, &thread.id)
+                .unwrap()
+                .settings
+                .blueprint_id
+                .as_deref(),
+            Some("qwen-image-edit-2511")
+        );
+        assert_eq!(last_blueprint(db).unwrap(), None);
+        assert_eq!(
+            set_thread_blueprint(db, Some("gone"), "qwen-image-edit-2511", &bps).unwrap_err(),
+            THREAD_GONE
+        );
+        assert_eq!(last_blueprint(db).unwrap(), None);
+    }
+
+    #[test]
+    fn a_new_thread_starts_with_the_last_pick_while_it_can_edit() {
+        let t = temp_db();
+        let db = &t.db;
+        let mut bps = picker_blueprints();
+        let start = |bps: &[Blueprint], image_tab| {
+            let id = new_thread_blueprint(db, bps, image_tab).unwrap();
+            let thread = create_thread(db, id).unwrap();
+            ChatThreadSettings::parse(&thread.settings_json).blueprint_id
+        };
+        // No pick yet: the Image tab's when it can edit, else the first that can.
+        assert_eq!(
+            start(&bps, Some("qwen-image-edit-2511")).as_deref(),
+            Some("qwen-image-edit-2511")
+        );
+        assert_eq!(
+            start(&bps, Some("z-image-turbo")).as_deref(),
+            Some("flux2-klein-4b")
+        );
+        // The last pick wins over the Image tab's.
+        set_thread_blueprint(db, None, "qwen-image-edit-2511", &bps).unwrap();
+        assert_eq!(
+            start(&bps, Some("flux2-klein-4b")).as_deref(),
+            Some("qwen-image-edit-2511")
+        );
+        // Uninstalled since: the Image tab's again.
+        bps[2].models_ready = 0;
+        assert_eq!(
+            start(&bps, Some("flux2-klein-4b")).as_deref(),
+            Some("flux2-klein-4b")
+        );
     }
 
     #[test]

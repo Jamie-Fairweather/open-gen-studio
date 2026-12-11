@@ -1,7 +1,7 @@
 //! Chat mode: a local agent that makes and changes pictures with the app's tools.
 
 mod agent;
-mod choice;
+pub(crate) mod choice;
 pub(crate) mod events;
 pub(crate) mod job;
 pub(crate) mod keep_untouched;

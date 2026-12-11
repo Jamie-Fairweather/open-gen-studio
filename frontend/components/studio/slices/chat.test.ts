@@ -48,6 +48,10 @@ const host = await vi.hoisted(async () => {
     stopChatTurn: vi.fn(async (_threadId: string) => {}),
     getChatThinking: vi.fn(async () => true),
     setChatThinking: vi.fn(async (_on: boolean) => {}),
+    getChatLastBlueprint: vi.fn(async (): Promise<string | null> => null),
+    setChatThreadBlueprint: vi.fn(
+      async (_threadId: string | null, _blueprintId: string) => {}
+    ),
   }
 })
 
@@ -358,6 +362,8 @@ describe("chat slice: send and stop", () => {
       threadId: null,
       text: "a fox",
       images: [],
+      // No Image tab Blueprint to fall back on.
+      imageBlueprintId: null,
     })
     expect(store.getState().activeChatThreadId).toBe("new")
     expect(host.getChatThread).toHaveBeenCalledWith("new")
@@ -813,6 +819,78 @@ describe("chat slice: thinking switch", () => {
       expect.any(Error),
       "Couldn't change Thinking"
     )
+  })
+})
+
+describe("chat slice: model picker", () => {
+  it("reads the last model picked from the host", async () => {
+    host.getChatLastBlueprint.mockResolvedValueOnce("flux2-klein-4b")
+    const store = createTestStudioStore()
+    expect(store.getState().chatLastBlueprintId).toBeNull()
+    await store.getState().loadChatLastBlueprint()
+    expect(store.getState().chatLastBlueprintId).toBe("flux2-klein-4b")
+  })
+
+  it("saves a pick to the open thread and for new chats", async () => {
+    const store = createTestStudioStore()
+    await store.getState().openChatThread("t1")
+    await store.getState().pickChatBlueprint("qwen-image-edit-2511")
+    expect(host.setChatThreadBlueprint).toHaveBeenCalledWith(
+      "t1",
+      "qwen-image-edit-2511"
+    )
+    const s = store.getState()
+    expect(s.chatThreadView?.settings.blueprintId).toBe("qwen-image-edit-2511")
+    expect(s.chatLastBlueprintId).toBe("qwen-image-edit-2511")
+  })
+
+  it("with no thread open, a pick only sets what new chats start with", async () => {
+    const store = createTestStudioStore()
+    await store.getState().pickChatBlueprint("flux2-klein-4b")
+    expect(host.setChatThreadBlueprint).toHaveBeenCalledWith(
+      null,
+      "flux2-klein-4b"
+    )
+    expect(store.getState().chatLastBlueprintId).toBe("flux2-klein-4b")
+    expect(store.getState().chatThreadView).toBeNull()
+  })
+
+  it("keeps the thread's model when the host refuses the pick, and says so", async () => {
+    host.setChatThreadBlueprint.mockRejectedValueOnce(
+      new Error("Chat is still answering in this thread.")
+    )
+    const store = createTestStudioStore()
+    await store.getState().openChatThread("t1")
+    const was = store.getState().chatThreadView?.settings.blueprintId
+    await store.getState().pickChatBlueprint("flux2-klein-4b")
+    expect(store.getState().chatThreadView?.settings.blueprintId).toBe(was)
+    expect(store.getState().chatLastBlueprintId).toBeNull()
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Couldn't change the model"
+    )
+  })
+
+  it("a send with no thread open names the Image tab's Blueprint to fall back on", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      blueprints: [makeBlueprint({ id: "img1", category: "image" })],
+      selectedId: "img1",
+    })
+    await store.getState().submitChatMessage({ text: "a fox", images: [] })
+    expect(host.sendChatMessage).toHaveBeenCalledWith({
+      threadId: null,
+      text: "a fox",
+      images: [],
+      imageBlueprintId: "img1",
+    })
+    // A thread that exists has its own.
+    await store.getState().submitChatMessage({ text: "again", images: [] })
+    expect(host.sendChatMessage).toHaveBeenLastCalledWith({
+      threadId: "new",
+      text: "again",
+      images: [],
+    })
   })
 })
 

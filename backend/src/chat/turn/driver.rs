@@ -52,6 +52,7 @@ use super::machine::{
     Action, CallReason, Input, ModelCall, Outcome, Rules, TurnEnd, TurnMachine, INTERRUPTED_LINE,
 };
 use super::parts::{parts_json, ChatPart, InstallModelPart, ToolResultPart};
+use crate::blueprints::Blueprint;
 use crate::chat::agent::context::{build_conversation, estimate_tokens, sampling, ContextInput};
 use crate::chat::agent::conversation::ToolCall;
 use crate::chat::agent::handles::PictureRef;
@@ -87,6 +88,11 @@ pub(crate) const BLOCKED_RESULT: &str = "Blocked by a safety check.";
 /// Why a thread or a branch can't be deleted: a turn of its thread is running.
 pub(crate) const DELETE_WHILE_RUNNING: &str =
     "Chat is still answering in this thread. Stop it first, then delete.";
+
+/// Why the model picker can't change a thread's Blueprint: a turn of the thread is running,
+/// and it keeps the Blueprint it started with.
+pub(crate) const PICK_WHILE_RUNNING: &str =
+    "Chat is still answering in this thread. Wait for it to finish, or Stop it, then pick a model.";
 
 /// What a `<tool_response>` says when the user stopped the step.
 const STOPPED_RESULT: &str = "Stopped by the user.";
@@ -325,6 +331,27 @@ impl Driver {
             .thread_id;
         self.refuse_while_running(&thread_id)?;
         store::delete_branch(host.db(), &host.library()?, message_id)
+    }
+
+    /// Pick `blueprint_id` in the composer's model picker for thread `thread_id` (`None`:
+    /// no chat open, so only new threads take it), from the Blueprints the app lists
+    /// (`blueprints`): [`store::set_thread_blueprint`]. Runs under the driver's lock, so no
+    /// turn of the thread starts meanwhile; the next one runs on it.
+    ///
+    /// # Errors
+    /// [`PICK_WHILE_RUNNING`] while a turn of the thread runs; else as
+    /// [`store::set_thread_blueprint`].
+    pub(crate) fn set_thread_blueprint(
+        &self,
+        host: &impl DriverHost,
+        thread_id: Option<&str>,
+        blueprint_id: &str,
+        blueprints: &[Blueprint],
+    ) -> Result<(), String> {
+        if thread_id.is_some_and(|id| self.is_running(id)) {
+            return Err(PICK_WHILE_RUNNING.into());
+        }
+        store::set_thread_blueprint(&*lock(host.db())?, thread_id, blueprint_id, blueprints)
     }
 
     /// [`DELETE_WHILE_RUNNING`] while a turn of thread `thread_id` runs. The screens grey out

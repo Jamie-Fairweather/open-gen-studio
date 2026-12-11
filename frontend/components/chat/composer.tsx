@@ -48,6 +48,7 @@ import { notifyError, notifyInfo } from "@/lib/notify"
 import { THIN_SCROLLBAR } from "@/lib/thin-scrollbar"
 import { cn } from "@/lib/utils"
 import { ContinueFromNote } from "./continue-from-note"
+import { ChatModelInstall, ChatModelPicker } from "./model-picker"
 
 /** One toast for picture problems, so a new one replaces the last. */
 const PICTURE_TOAST_ID = "chat-picture"
@@ -110,8 +111,10 @@ export type ComposerProps = {
  * Where the user writes to Chat: words, plus pictures dropped on it, pasted (Ctrl+V or
  * Paste), uploaded or picked from the Gallery. Enter sends and Shift+Enter starts a new
  * line. While a turn runs, Stop ends it (the chat model thinking or a picture being made).
- * The Thinking switch is Chat's one setting for every thread; the host keeps it. A
- * picture's Edit pill puts "Edit this picture: " in an empty composer and focuses it.
+ * The Thinking switch is Chat's one setting for every thread; the host keeps it. Beside it,
+ * the model picker ({@link ChatModelPicker}) shows and changes the chat's Blueprint; with
+ * none installed that can edit, an Install card offers one. A picture's Edit pill puts
+ * "Edit this picture: " in an empty composer and focuses it.
  *
  * Each thread keeps its own draft in the store (the words, the pictures and Continue from
  * here), so opening another thread, or restarting the app, brings it back.
@@ -344,6 +347,8 @@ export function Composer({ running, onSend, onStop }: ComposerProps) {
           </div>
         ) : null}
 
+        <ChatModelInstall />
+
         <ContinueFromNote />
 
         {pictures.length > 0 ? (
@@ -442,7 +447,8 @@ export function Composer({ running, onSend, onStop }: ComposerProps) {
             </Button>
           </WithTooltip>
 
-          <div className="ms-auto me-2 flex items-center gap-2">
+          <div className="ms-auto me-2 flex min-w-0 items-center gap-2">
+            <ChatModelPicker running={running} />
             <span
               id={thinkingId}
               className="text-xs text-muted-foreground select-none"

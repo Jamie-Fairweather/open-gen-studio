@@ -333,6 +333,9 @@ export {
   stopChatTurn,
   getChatThinking,
   setChatThinking,
+  getChatLastBlueprint,
+  setChatThreadBlueprint,
+  getChatEditInstall,
   onChatThreadUpdated,
   onChatMessageUpdated,
 } from "./host/chat"

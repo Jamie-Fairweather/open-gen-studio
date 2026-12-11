@@ -75,6 +75,9 @@ pub(crate) struct SendRequest {
     pub(crate) continue_from: Option<ChatPictureRef>,
     /// The Blueprint the user said yes to, when the message answers a licence question.
     pub(crate) approved_blueprint_id: Option<String>,
+    /// The Blueprint a new thread (`thread_id` `None`) starts with, as
+    /// [`store::new_thread_blueprint`] chose it. Unused for a thread that exists.
+    pub(crate) new_thread_blueprint_id: Option<String>,
 }
 
 /// The messages a started turn wrote.
@@ -111,7 +114,13 @@ pub(crate) fn send_message(
             lock(host.db())?.get_chat_thread(id)?.ok_or(THREAD_GONE)?;
             (id.clone(), false)
         }
-        None => (store::create_thread(&*lock(host.db())?, None)?.id, true),
+        None => {
+            let blueprint = req.new_thread_blueprint_id.clone();
+            (
+                store::create_thread(&*lock(host.db())?, blueprint)?.id,
+                true,
+            )
+        }
     };
     if driver.is_running(&thread_id) {
         return Err(BUSY.into());

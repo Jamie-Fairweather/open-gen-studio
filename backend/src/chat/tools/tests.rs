@@ -755,7 +755,25 @@ fn a_thread_without_a_blueprint_uses_the_first_installed_and_a_gone_one_says_so(
         gone.plan(&host, "generate_image", &[("prompt", "a fox")])
             .unwrap(),
     );
-    assert!(msg.contains("no longer in the Catalog"), "{msg}");
+    assert_eq!(
+        msg,
+        "This chat's Blueprint is no longer in the Catalog. Pick another model in the menu \
+         next to Thinking, under the message box."
+    );
+
+    // One that makes something else points at the picker too.
+    let mut host = FakeHost::default();
+    host.blueprints[0].category = crate::media::MediaCategory::Video;
+    let video = Thread::on(Some("z-image-turbo"));
+    let msg = message(
+        video
+            .plan(&host, "generate_image", &[("prompt", "a fox")])
+            .unwrap(),
+    );
+    assert_eq!(
+        msg,
+        format!("z-image-turbo doesn't make pictures. {PICK_IN_PICKER}")
+    );
 }
 
 #[test]

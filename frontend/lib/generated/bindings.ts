@@ -512,9 +512,10 @@ export const commands = {
   runPromptEnhance: (args: RunPromptEnhanceArgs) =>
     __TAURI_INVOKE<Job>("run_prompt_enhance", { args }),
   /**
-   *  Start an empty chat thread. `blueprint_id` is the Image tab's active Blueprint, which the
-   *  thread makes new pictures with; `None` (or blank) when there is none. The thread is
-   *  untitled until its first message names it.
+   *  Start an empty chat thread. It makes and edits pictures with the last model picked in
+   *  Chat's composer while that can edit, else with `blueprint_id` (the Image tab's active
+   *  Blueprint; `None` or blank when there is none) when it can, else with the first
+   *  installed Blueprint that can. The thread is untitled until its first message names it.
    */
   chatCreateThread: (blueprintId: string | null) =>
     __TAURI_INVOKE<ChatThread>("chat_create_thread", { blueprintId }),
@@ -556,11 +557,12 @@ export const commands = {
     __TAURI_INVOKE<ChatThreadView>("chat_delete_branch", { messageId }),
   /**
    *  Send a message and start the turn that answers it. `thread_id` `None` starts a new
-   *  thread. The message follows `parent_id`, else the thread's head; with `continue_from`
-   *  ("Continue from here") it follows the message listing that picture, and the picture
-   *  becomes the latest one. Dropped or pasted `images` are copied into the thread's folder.
-   *  `approved_blueprint_id` answers a licence question. Returns at once: the turn runs in
-   *  the background and reports on `chat://message-updated`.
+   *  thread, on the Blueprint [`chat_create_thread`] would pick with `image_blueprint_id` (the
+   *  Image tab's active Blueprint). The message follows `parent_id`, else the thread's head;
+   *  with `continue_from` ("Continue from here") it follows the message listing that picture,
+   *  and the picture becomes the latest one. Dropped or pasted `images` are copied into the
+   *  thread's folder. `approved_blueprint_id` answers a licence question. Returns at once:
+   *  the turn runs in the background and reports on `chat://message-updated`.
    */
   chatSendMessage: (
     threadId: string | null,
@@ -573,7 +575,8 @@ export const commands = {
       /**  Its place in that message's list (`ChatAssetView.idx`). */
       idx: number
     } | null,
-    approvedBlueprintId: string | null
+    approvedBlueprintId: string | null,
+    imageBlueprintId: string | null
   ) =>
     __TAURI_INVOKE<ChatTurnStarted>("chat_send_message", {
       threadId,
@@ -582,6 +585,7 @@ export const commands = {
       images,
       continueFrom,
       approvedBlueprintId,
+      imageBlueprintId,
     }),
   /**
    *  Retry reply `message_id`: a new reply beside it answers the same message again, and
@@ -615,6 +619,45 @@ export const commands = {
    */
   chatSetThinking: (on: boolean) =>
     __TAURI_INVOKE<null>("chat_set_thinking", { on }),
+  /**
+   *  The last model picked in Chat's composer, which new threads start with while it can
+   *  edit; `None` before the first pick.
+   */
+  chatGetLastBlueprint: () =>
+    __TAURI_INVOKE<string | null>("chat_get_last_blueprint"),
+  /**
+   *  Pick `blueprint_id` in the composer's model picker: thread `thread_id` makes and edits
+   *  pictures with it from its next message on, and new threads start with it. `thread_id`
+   *  `None` (no chat open) only sets what new threads start with. Refused unless it is an
+   *  installed image Blueprint that can edit, and while a turn of the thread runs.
+   */
+  chatSetThreadBlueprint: (threadId: string | null, blueprintId: string) =>
+    __TAURI_INVOKE<null>("chat_set_thread_blueprint", {
+      threadId,
+      blueprintId,
+    }),
+  /**
+   *  The Blueprint the composer offers to install when no installed one can edit, for thread
+   *  `thread_id` (`None`: no chat open): the one an Edit would offer, picked with the same
+   *  licence and VRAM rules (`picker::edit_install`). `None` when one that can edit is
+   *  installed, or the Catalog lists none.
+   */
+  chatEditBlueprintToInstall: (threadId: string | null) =>
+    __TAURI_INVOKE<{
+      /**
+       *  The Catalog list it installs from: the `kind` of the `DownloadSpec` its install asks
+       *  for.
+       */
+      kind: ModelKind
+      /**  Its id in that list, as the Catalog's install takes it. */
+      id: string
+      /**  Its name when the turn ran, for when the list no longer has it. */
+      name: string
+      /**  Its download size in bytes when the turn ran, when the app knew it. */
+      sizeBytes: number | null
+      /**  What the tool needed it for. */
+      purpose: ModelPurpose
+    } | null>("chat_edit_blueprint_to_install", { threadId }),
   /**  Where this copy gets its updates. Only `direct` (a release NSIS install) checks the feed. */
   getUpdateChannel: () => __TAURI_INVOKE<UpdateChannel>("get_update_channel"),
   /**  What a running GPU job or download means for installing an update now. */
@@ -1342,8 +1385,10 @@ export type ChatThread = {
  */
 export type ChatThreadSettings = {
   /**
-   *  The Blueprint the thread makes new pictures with: the Image tab's active one when the
-   *  thread was made. `None` when there was none; the agent then picks one.
+   *  The Blueprint the thread makes and edits pictures with: the one picked in the
+   *  composer, else the one it started with (the last model picked in Chat while it can
+   *  edit, else the Image tab's when it can, else the first that can). `None` when there
+   *  was none; the agent then picks one.
    */
   blueprintId: string | null
   /**  Run "keep untouched areas" after each Edit. On by default. */

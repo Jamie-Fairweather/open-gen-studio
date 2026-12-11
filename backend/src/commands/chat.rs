@@ -27,24 +27,19 @@ fn emit_updated(app: &AppHandle, thread_id: &str, deleted: bool) {
     .emit(app);
 }
 
-/// The Blueprints the app lists, for the model picker's rules. A list that can't be read
-/// is logged and counts as empty: a new thread then starts on the Image tab's Blueprint, as
-/// it did before the picker.
-fn picker_blueprints(app: &AppHandle) -> Vec<Blueprint> {
-    crate::blueprints::list_blueprints(app, false).unwrap_or_else(|e| {
-        log::warn!("chat: couldn't list the Blueprints for the model picker: {e}");
-        Vec::new()
-    })
-}
-
 /// The Blueprint a new thread starts with ([`store::new_thread_blueprint`]): the last model
 /// picked in Chat, else the Image tab's (`image_blueprint_id`) when it can edit, else the
-/// first installed one that can.
+/// first installed one that can. A Blueprint list that can't be read is logged and counts
+/// as empty, so the thread still starts, on the Image tab's Blueprint as before the picker.
 fn new_thread_blueprint(
     app: &AppHandle,
     image_blueprint_id: Option<&str>,
 ) -> Result<Option<String>, String> {
-    let blueprints = picker_blueprints(app);
+    let blueprints: Vec<Blueprint> =
+        crate::blueprints::list_blueprints(app, false).unwrap_or_else(|e| {
+            log::warn!("chat: couldn't list the Blueprints for a new thread: {e}");
+            Vec::new()
+        });
     let state = app.state::<AppState>();
     let db = state.db.lock().map_err(|e| e.to_string())?;
     store::new_thread_blueprint(&db, &blueprints, image_blueprint_id)
@@ -307,7 +302,8 @@ pub async fn chat_set_thread_blueprint(
     blueprint_id: String,
 ) -> Result<(), String> {
     run_blocking(move || {
-        let blueprints = picker_blueprints(&app);
+        // A list that can't be read is the error to show, not "no longer in the Catalog".
+        let blueprints = crate::blueprints::list_blueprints(&app, false)?;
         let host = AppDriverHost::new(&app);
         with_driver(|driver| {
             driver.set_thread_blueprint(&host, thread_id.as_deref(), &blueprint_id, &blueprints)

@@ -118,6 +118,7 @@ vi.mock("@/components/ui/slider", () => ({
   ),
 }))
 
+import { BlueprintButton } from "@/components/catalog/blueprint-button"
 import { PromptBar, StudioPromptBar } from "./prompt-bar"
 import type { GenerateLaneView } from "@/lib/generate-lane"
 
@@ -633,6 +634,40 @@ describe("PromptBar", () => {
       negative: "",
     })
     expect(useStudioStore.getState().prompt).toBe("from the library")
+  })
+
+  it("shows the shared Blueprint button, which opens the Blueprint picker", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const onOpenBlueprintPicker = vi.fn()
+    const { rerender } = render(
+      <PromptBar
+        {...barProps()}
+        onOpenBlueprintPicker={onOpenBlueprintPicker}
+      />
+    )
+    const button = screen.getByRole("button", { name: "BP" })
+    // The same button Chat's composer shows.
+    const shared = render(<BlueprintButton name="BP" onClick={() => {}} />)
+    expect(button.outerHTML).toBe(shared.container.innerHTML)
+    shared.unmount()
+    await user.click(button)
+    expect(onOpenBlueprintPicker).toHaveBeenCalledTimes(1)
+    rerender(
+      <PromptBar
+        {...barProps()}
+        canGenerate={false}
+        onOpenBlueprintPicker={onOpenBlueprintPicker}
+      />
+    )
+    expect(screen.getByRole("button", { name: "BP" })).toBeDisabled()
+  })
+
+  it("StudioPromptBar's Blueprint button opens Studio's picker", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const { useStudioStore } = await import("@/components/studio/store")
+    render(<StudioPromptBar />)
+    await user.click(screen.getByRole("button", { name: "BP" }))
+    expect(useStudioStore.getState().setPickerOpen).toHaveBeenCalledWith(true)
   })
 
   it("StudioPromptBar handles missing blueprint name", () => {

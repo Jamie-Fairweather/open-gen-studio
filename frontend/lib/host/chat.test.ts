@@ -30,7 +30,6 @@ const { commands, events, listen, listenMessage } = vi.hoisted(() => {
       chatSetThinking: vi.fn(async () => null),
       chatGetLastBlueprint: vi.fn(async () => "flux2-klein-4b"),
       chatSetThreadBlueprint: vi.fn(async () => null),
-      chatEditBlueprintToInstall: vi.fn(async () => null),
     },
     events: {
       chatThreadUpdated: { listen },
@@ -46,7 +45,6 @@ import {
   deleteChatBranch,
   deleteChatThread,
   editChatMessage,
-  getChatEditInstall,
   getChatLastBlueprint,
   getChatThinking,
   getChatThread,
@@ -135,7 +133,7 @@ describe("chat host calls", () => {
     expect(commands.chatSetThinking).toHaveBeenCalledWith(false)
   })
 
-  it("reads and picks the chat's model, and asks what to install", async () => {
+  it("reads and picks the chat's model", async () => {
     await expect(getChatLastBlueprint()).resolves.toBe("flux2-klein-4b")
     await expect(
       setChatThreadBlueprint("t1", "qwen-image-edit-2511")
@@ -149,8 +147,6 @@ describe("chat host calls", () => {
       null,
       "flux2-klein-4b"
     )
-    await expect(getChatEditInstall(null)).resolves.toBeNull()
-    expect(commands.chatEditBlueprintToInstall).toHaveBeenCalledWith(null)
   })
 
   it("hands chat://thread-updated payloads to the handler", async () => {

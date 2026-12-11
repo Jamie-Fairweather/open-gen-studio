@@ -556,8 +556,8 @@ fn apply_plan(
 
 /// Where the user changes the chat's Blueprint (#494), for the system text: the model can't
 /// change it itself.
-const PICKER_LINE: &str = "The user picks this chat's Blueprint in the menu next to Thinking, \
-under the message box; you can't change it.";
+const PICKER_LINE: &str = "The user picks this chat's Blueprint with the Blueprint button next \
+to Thinking, under the message box; you can't change it.";
 
 /// Our part of the system turn for `input`: role, context, rules and prompt guidance.
 /// `tools` are the names of the tools the model may call; `left_out` says old turns were
@@ -1248,8 +1248,8 @@ mod tests {
         let blueprints = [test_blueprint("flux2-klein-4b", "flux2", "txt2img")];
         let handles = HandleTable::new();
         let pictures = HashMap::new();
-        let picker = "The user picks this chat's Blueprint in the menu next to Thinking, under \
-                      the message box; you can't change it.";
+        let picker = "The user picks this chat's Blueprint with the Blueprint button next to \
+                      Thinking, under the message box; you can't change it.";
         let mut context = input(Vec::new(), &blueprints, &handles, &pictures);
         let system = build_conversation(context.clone()).system;
         assert!(

@@ -335,7 +335,6 @@ export {
   setChatThinking,
   getChatLastBlueprint,
   setChatThreadBlueprint,
-  getChatEditInstall,
   onChatThreadUpdated,
   onChatMessageUpdated,
 } from "./host/chat"

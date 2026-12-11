@@ -312,7 +312,6 @@ function defaultImpls() {
     setChatThinking: async () => {},
     getChatLastBlueprint: async () => null,
     setChatThreadBlueprint: async () => {},
-    getChatEditInstall: async () => null,
     onChatThreadUpdated: unlisten,
     onChatMessageUpdated: unlisten,
   } satisfies Partial<HostFns>

@@ -89,7 +89,7 @@ pub(crate) const BLOCKED_RESULT: &str = "Blocked by a safety check.";
 pub(crate) const DELETE_WHILE_RUNNING: &str =
     "Chat is still answering in this thread. Stop it first, then delete.";
 
-/// Why the model picker can't change a thread's Blueprint: a turn of the thread is running,
+/// Why the Blueprint button can't change a thread's Blueprint: a turn of the thread is running,
 /// and it keeps the Blueprint it started with.
 pub(crate) const PICK_WHILE_RUNNING: &str =
     "Chat is still answering in this thread. Wait for it to finish, or Stop it, then pick a model.";
@@ -333,7 +333,7 @@ impl Driver {
         store::delete_branch(host.db(), &host.library()?, message_id)
     }
 
-    /// Pick `blueprint_id` in the composer's model picker for thread `thread_id` (`None`:
+    /// Pick `blueprint_id` with the composer's Blueprint button for thread `thread_id` (`None`:
     /// no chat open, so only new threads take it), from the Blueprints the app lists
     /// (`blueprints`): [`store::set_thread_blueprint`]. Runs under the driver's lock, so no
     /// turn of the thread starts meanwhile; the next one runs on it.

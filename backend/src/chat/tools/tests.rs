@@ -757,8 +757,8 @@ fn a_thread_without_a_blueprint_uses_the_first_installed_and_a_gone_one_says_so(
     );
     assert_eq!(
         msg,
-        "This chat's Blueprint is no longer in the Catalog. Pick another model in the menu \
-         next to Thinking, under the message box."
+        "This chat's Blueprint is no longer in the Catalog. Pick another Blueprint with the \
+         Blueprint button next to Thinking, under the message box."
     );
 
     // One that makes something else points at the picker too.

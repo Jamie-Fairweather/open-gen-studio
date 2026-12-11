@@ -68,10 +68,10 @@ use host::ToolHost;
 pub(crate) const NO_IMAGE_BLUEPRINT: &str =
     "No image Blueprint is installed. Install one from the Catalog, such as Flux.2 [klein] 4B.";
 
-/// Where the user changes the chat's Blueprint (#494): the model picker in the composer,
-/// in plain words for a message the user reads.
+/// Where the user changes the chat's Blueprint (#494, #496): the Blueprint button in the
+/// composer, in plain words for a message the user reads.
 pub(crate) const PICK_IN_PICKER: &str =
-    "Pick another model in the menu next to Thinking, under the message box.";
+    "Pick another Blueprint with the Blueprint button next to Thinking, under the message box.";
 
 /// What a tool call does, from [`plan`].
 #[derive(Debug, Clone, PartialEq)]

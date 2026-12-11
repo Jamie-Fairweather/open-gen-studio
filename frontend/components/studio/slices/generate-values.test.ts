@@ -90,7 +90,7 @@ describe("buildGenerateValues", () => {
     })
   })
 
-  it.each(["flux2", "ideogram4"])(
+  it.each(["flux2", "ideogram4", "ideogram4.6"])(
     "sends usdu steps/denoise for guider arch %s",
     (arch) => {
       const v = buildGenerateValues({

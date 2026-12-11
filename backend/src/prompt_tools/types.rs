@@ -401,6 +401,7 @@ mod tests {
             ("illustrious", PromptTarget::StableDiffusion),
             ("sd3.5", PromptTarget::StableDiffusion),
             ("ideogram4", PromptTarget::Ideogram),
+            ("ideogram4.6", PromptTarget::Ideogram),
             ("qwen-image", PromptTarget::QwenImage),
             ("qwen-image-2.1", PromptTarget::QwenImage),
             ("moss-image", PromptTarget::Flux),

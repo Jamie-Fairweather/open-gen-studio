@@ -184,6 +184,20 @@ pub const fn arch_defaults(arch: RecipeArch) -> ArchDefaults {
             size_caps: caps16(4.2, 2048),
             ..base
         },
+        // image_ideogram_4_6_text_to_image: Ideogram4Scheduler 12 steps, euler, BasicGuider
+        // (no CFG: `cfg` is never sent). The template opens at 2 megapixels, 1440² square.
+        // Caps: at most 4096 × 4096, each side 256-8192 on a 16 px grid. Its 6:1 aspect
+        // limit has no cap of its own: every shape Image mode and Chat offer is 21:9 or
+        // narrower.
+        RecipeArch::Ideogram46 => ArchDefaults {
+            size: 1440,
+            steps: 12,
+            cfg: 1.0,
+            scheduler: "simple",
+            usdu_denoise: 0.2,
+            size_caps: caps16(16.78, 4096),
+            ..base
+        },
         RecipeArch::Sdxl => ArchDefaults {
             size_caps: SDXL_SIZE_CAPS,
             ..base
@@ -460,6 +474,15 @@ mod tests {
             stock(RecipeArch::QwenImage21),
             (25, 1.0, "euler", "simple", None)
         );
+        // image_ideogram_4_6_text_to_image: 12 steps of euler, no CFG, 2 megapixels.
+        assert_eq!(
+            stock(RecipeArch::Ideogram46),
+            (12, 1.0, "euler", "simple", None)
+        );
+        let ideogram46 = arch_defaults(RecipeArch::Ideogram46);
+        assert_eq!(ideogram46.size, 1440);
+        assert!(ideogram46.size_caps.fits(4096, 4096));
+        assert!(!ideogram46.size_caps.fits(4096 + 16, 4096));
         assert_eq!(arch_defaults(RecipeArch::Sd15).size, 512);
     }
 

@@ -22,6 +22,7 @@ Legend: ✅ supported · ☐ candidate · — covered by an existing arch (no se
 | ✅  | `flux2`          | `arch/flux2.rs` (custom sampling / guider USDU; klein variant: CFGGuider 1) | `flux2-dev`, `flux2-klein-4b`                                |
 | ✅  | `flux3`          | `arch/flux3.rs` (KSampler; edit: ReferenceMultiLatent)                      | `flux3-image-klein`                                          |
 | ✅  | `ideogram4`      | `arch/ideogram4.rs`                                                         | `ideogram4`                                                  |
+| ✅  | `ideogram4.6`    | `arch/ideogram46.rs` (BasicGuider, no CFG; Ideogram4Scheduler 4.6 profile)  | `ideogram4-6`                                                |
 | ✅  | `sdxl`           | shared `arch/checkpoint.rs`                                                 | `sdxl-base`, `animagine-xl-4`                                |
 | ✅  | `sd15`           | shared `arch/checkpoint.rs`                                                 | none (user checkpoints)                                      |
 | ✅  | `pony`           | `checkpoint.rs` + `CLIPSetLastLayer` (−2)                                   | `pony-v6`                                                    |
@@ -45,6 +46,7 @@ From each arch's profile row. Inpaint (`inpaint`) is on for every arch, so it ha
 | `flux2`          | ✅ (klein: none) | —        | `ReferenceLatent`                          | —                   | —                         | —                   |
 | `flux3`          | ✅               | —        | `ReferenceMultiLatent`                     | `Flux3LayoutPrompt` | —                         | —                   |
 | `ideogram4`      | ✅               | —        | —                                          | —                   | —                         | —                   |
+| `ideogram4.6`    | ✅               | —        | —                                          | —                   | —                         | —                   |
 | `sdxl`           | ✅               | ✅       | —                                          | —                   | SDXL                      | IP-Adapter (SDXL)   |
 | `sd15`           | ✅               | ✅       | —                                          | —                   | SD 1.5                    | IP-Adapter (SD 1.5) |
 | `pony`           | ✅ (SDXL family) | ✅       | —                                          | —                   | SDXL                      | IP-Adapter (SDXL)   |

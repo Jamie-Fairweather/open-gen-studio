@@ -1,0 +1,64 @@
+{
+  "id": "ideogram4-6",
+  "name": "Ideogram 4.6",
+  "category": "image",
+  "description": "Ideogram's newest open model: especially good at readable text in pictures and clean layouts, in 12 steps. Free for commercial use only while your yearly revenue is under US$1M. Needs a capable GPU (about 16GB+ recommended).",
+  "license": {
+    "name": "Ideogram Non-Commercial Model Agreement",
+    "url": "https://github.com/ideogram-oss/ideogram4.6/blob/8d4685de27e2ba222dee8c757842c923f4cbb67d/model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL",
+    "commercialUse": "revenueCap",
+    "terms": "Free commercial use only while your yearly revenue (with your affiliates') is under US$1M, and never by offering the model itself as an API or hosted service. Where the law asks, say that pictures were made with AI."
+  },
+  "runtime": "comfyui",
+  "minimumVramGb": 16,
+  "flowType": "txt2img",
+  "arch": "ideogram4.6",
+  "sampler": "euler",
+  "scheduler": "simple",
+  "capabilities": {
+    "negative": false,
+    "loras": true
+  },
+  "size": { "maxMegapixels": 16.78, "maxSide": 4096, "step": 16 },
+  "defaults": {
+    "width": 1440,
+    "height": 1440,
+    "steps": 12,
+    "cfg": 1,
+    "seed": 0,
+    "clipType": "ideogram4",
+    "weightDtype": "default",
+    "mu": 1.25,
+    "std": 2.25,
+    "alpha": 0.25
+  },
+  "models": [
+    {
+      "role": "unet",
+      "filename": "ideogram_4.6_int8_convrot.safetensors",
+      "path": "diffusion_models",
+      "url": "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/resolve/d93b2476272e07ca999f8931ed950b7d8691c2ac/diffusion_models/ideogram_4.6_int8_convrot.safetensors",
+      "sha256": "065b12b2ccd96cf7a79a89d8bb8bd932e7fd756b24ed249c980d1a712042d5af",
+      "acceptance": {
+        "hfPage": "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy",
+        "checkRepo": "ideogram-ai/Ideogram-4.6-dev-Comfy",
+        "checkRevision": "d93b2476272e07ca999f8931ed950b7d8691c2ac",
+        "checkFile": "model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL"
+      }
+    },
+    {
+      "role": "text_encoder",
+      "filename": "qwen3vl_8b_int8_convrot.safetensors",
+      "path": "text_encoders",
+      "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/aacf31a6d48e707f352ecba714cee0680da3479b/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+      "sha256": "8bfd0f6e12abf2d2d697ecc888e5e90b0d6741d6708f05799f53afa560452e8f"
+    },
+    {
+      "role": "vae",
+      "filename": "flux2-vae.safetensors",
+      "path": "vae",
+      "url": "https://huggingface.co/Comfy-Org/Flux-2-Dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/vae/flux2-vae.safetensors",
+      "sha256": "d64f3a68e1cc4f9f4e29b6e0da38a0204fe9a49f2d4053f0ec1fa1ca02f9c4b5"
+    }
+  ]
+}

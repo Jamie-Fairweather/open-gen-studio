@@ -58,7 +58,8 @@ export function deriveRefineState(opts: {
       arch === "flux" ||
       arch === "flux2" ||
       arch === "flux3" ||
-      arch === "ideogram4")
+      arch === "ideogram4" ||
+      arch === "ideogram4.6")
   const modelInstalling =
     selected != null &&
     (opts.installingId === selected.id ||

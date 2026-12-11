@@ -12,6 +12,7 @@ const KNOWN_GATED_IDS = [
   "krea2-raw",
   "krea2-turbo",
   "ideogram4",
+  "ideogram4-6",
   "flux3-image-klein",
 ] as const
 
@@ -69,6 +70,24 @@ describe("official gated manifests", () => {
     const checkUrl = gate?.checkUrl ?? ""
     const checkDir = checkUrl.slice(0, checkUrl.lastIndexOf("/") + 1)
     expect(unet?.url?.startsWith(checkDir), unet?.url).toBe(true)
+  })
+
+  it("gates Ideogram 4.6 on Ideogram's ComfyUI repo it downloads from", () => {
+    // That repo has a gate of its own: accepting on the model card's repo alone would
+    // pass a check made there and still have the download refused.
+    const repo = "ideogram-ai/Ideogram-4.6-dev-Comfy"
+    const unet = (readManifest("ideogram4-6").models ?? []).find(
+      (m) => m.role === "unet"
+    )
+    const gate = unet ? gateOf(unet) : null
+    expect(gate).toMatchObject({
+      repo,
+      pageUrl: `https://huggingface.co/${repo}`,
+    })
+    // Checked at the very commit the file downloads from.
+    const commit = `https://huggingface.co/${repo}/resolve/${unet?.acceptance?.checkRevision}/`
+    expect(gate?.checkUrl.startsWith(commit), gate?.checkUrl).toBe(true)
+    expect(unet?.url?.startsWith(commit), unet?.url).toBe(true)
   })
 })
 

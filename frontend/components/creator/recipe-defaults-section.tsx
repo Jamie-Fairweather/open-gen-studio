@@ -28,6 +28,13 @@ import type { ArchDef, ArchId } from "@/lib/creator-arches"
 
 const fieldLabel = "text-2xs font-medium text-muted-foreground"
 
+/** The scheduler node an arch samples with in place of a named scheduler pick. */
+const BUILT_IN_SCHEDULERS: Partial<Record<ArchId, string>> = {
+  flux2: "Flux2Scheduler",
+  ideogram4: "Ideogram4Scheduler",
+  "ideogram4.6": "Ideogram4Scheduler",
+}
+
 /** Sampler, scheduler, steps, and CFG or guidance defaults for the chosen architecture. */
 export type RecipeDefaultsSectionProps = {
   archId: ArchId
@@ -65,14 +72,13 @@ export function RecipeDefaultsSection({
   setAllowNegative,
 }: RecipeDefaultsSectionProps) {
   const shown = editedDefaultKeys(arch)
+  const builtInScheduler = BUILT_IN_SCHEDULERS[archId]
   return (
     <section className="space-y-2.5 rounded-xl border border-border/50 bg-muted/10 p-4">
       <SectionLabel as="h2">Generate defaults</SectionLabel>
       <div
         className={
-          archId === "flux2" || archId === "ideogram4"
-            ? "grid gap-2.5"
-            : "grid gap-2.5 sm:grid-cols-2"
+          builtInScheduler ? "grid gap-2.5" : "grid gap-2.5 sm:grid-cols-2"
         }
       >
         <div className="flex flex-col gap-1">
@@ -96,13 +102,9 @@ export function RecipeDefaultsSection({
             </SelectPopup>
           </Select>
         </div>
-        {archId === "flux2" ? (
+        {builtInScheduler ? (
           <p className="text-2xs leading-snug text-muted-foreground">
-            Scheduler: Flux2Scheduler (built-in)
-          </p>
-        ) : archId === "ideogram4" ? (
-          <p className="text-2xs leading-snug text-muted-foreground">
-            Scheduler: Ideogram4Scheduler (built-in)
+            Scheduler: {builtInScheduler} (built-in)
           </p>
         ) : (
           <div className="flex flex-col gap-1">

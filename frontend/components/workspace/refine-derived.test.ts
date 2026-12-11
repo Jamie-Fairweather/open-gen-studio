@@ -126,6 +126,19 @@ describe("deriveRefineState", () => {
     })
     expect(flux3.turboArch).toBe(true)
 
+    // Ideogram 4.6 samples in 12 turbo steps.
+    const ideogram46 = deriveRefineState({
+      models,
+      modelId: "sr4",
+      usduEnabled: true,
+      usduScale: 2,
+      arch: "ideogram4.6",
+      installingId: null,
+      queuedIds: [],
+      pendingIds: [],
+    })
+    expect(ideogram46.turboArch).toBe(true)
+
     const missing = deriveRefineState({
       models: [],
       modelId: "missing",

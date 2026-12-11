@@ -27,7 +27,7 @@ Related: [`architecture-catalog.md`](./architecture-catalog.md) (shipped vs cand
 | **LoRA variants**          | Packs declare per-arch files; a model loads its own or its LoRA family's (SDXL / Pony) |
 | **Prompt Tools**           | `promptTarget` in the profile (read by `PromptTarget::resolve`)                        |
 
-Supported today: `z-image`, `krea2`, `flux`, `flux2`, `flux3`, `ideogram4`, `sdxl`, `sd15`, `pony`, `qwen-image`, `illustrious`, `sd3.5`, `chroma`, `moss-image`, `ernie-image`, `qwen-image-2.1`.
+Supported today: `z-image`, `krea2`, `flux`, `flux2`, `flux3`, `ideogram4`, `ideogram4.6`, `sdxl`, `sd15`, `pony`, `qwen-image`, `illustrious`, `sd3.5`, `chroma`, `moss-image`, `ernie-image`, `qwen-image-2.1`.
 
 Flow types are `txt2img`, `img2img`, `inpaint` and `edit` (`RecipeFlow` in `recipe/img2img.rs`). Any recipe can start from an image (a Vary): a job that sends `values.img2img` compiles as img2img, and `finish_recipe` does the work for every arch, so a new arch only has to name its empty latent and its sampler in `RecipeWiring`. A Blueprint whose `flowType` is `img2img` always needs a start image.
 
@@ -138,7 +138,8 @@ If the arch uses a **guider** path for Ultimate SD Upscale, use `UsduSampling::G
 - Compilers read steps / CFG / guidance / size through `steps_val`, `cfg_val`, `guidance_val` and `size_val` (live value, else the Blueprint's `defaults`, else the table). Don't hard-code fallbacks in a compiler.
 - `synthetic_controls` (`controls.rs`) shows **Guidance** instead of CFG when the row has `guidance`.
 - `sampler_name` / `scheduler_name` (`values.rs`) take the Studio's Sampler / Scheduler pick (`values.sampler` / `values.scheduler`), else the manifest's, else the row. Always call them with `values`, never read `manifest.sampler` in a compiler.
-- `synthetic_controls` offers a **Scheduler** pick only when the profile's `named_scheduler` is true. An arch with its own scheduler node (Flux.2, Ideogram 4) sets it to `false`.
+- `synthetic_controls` offers a **Scheduler** pick only when the profile's `named_scheduler` is true. An arch with its own scheduler node (Flux.2, Ideogram 4 and 4.6) sets it to `false`.
+- It offers a **CFG** control only when the profile's `has_cfg` is true. An arch with no CFG at all (Ideogram 4.6, one pass per step through a `BasicGuider`) sets it to `false`, and the Creator shows no CFG field for it either.
 - The upscale tail reads `usdu_steps`, `usdu_denoise` and `size` (tile edge) from the row.
 - `bun run ipc:types` writes the table to `bindings.ts` as `RECIPE_ARCH_DEFAULTS`; the Creator (`frontend/lib/creator-arches.ts`) and `frontend/lib/host/upscale.ts` read it from there.
 
@@ -161,6 +162,7 @@ Only touch `frontend/lib/comfy-samplers.ts` if Comfy exposes a **new** sampler/s
 | `layout`                                       | How it reads layout boxes (`LayoutMethod`); `None` hides the Layout button                 |
 | `prompt_target`                                | Prompt Tools "Auto"                                                                        |
 | `named_scheduler`, `clip_skip`, `v_prediction` | Studio Scheduler control; checkpoint graph nodes                                           |
+| `has_cfg`                                      | Studio and Creator CFG control (`false`: the graph has no CFG)                             |
 | `tuning`                                       | Arch settings (`clipType`, `auraShift`, …): compiler fallback, written into new Blueprints |
 | `variants`                                     | A `defaults` entry that changes stock steps or drops guidance (Flux.1 Schnell)             |
 

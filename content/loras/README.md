@@ -8,7 +8,7 @@ The Official LoRA packs `age-slider`, `cinematic-shot` and `lenovo-ultrareal` we
 
 Each folder is one logical LoRA with **per-arch variants** (`manifest.json`). Files download into the shared `models/loras/` library on install/use - manifests are metadata only.
 
-Supported `arch` values match recipe compilers: `krea2`, `z-image`, `flux`, `flux2`, `flux3`, `ideogram4`, `sdxl`, `sd15`, `pony`, `qwen-image`, `illustrious`, `sd3.5`, `chroma`, `moss-image`, `ernie-image`, `qwen-image-2.1`.
+Supported `arch` values match recipe compilers: `krea2`, `z-image`, `flux`, `flux2`, `flux3`, `ideogram4`, `ideogram4.6`, `sdxl`, `sd15`, `pony`, `qwen-image`, `illustrious`, `sd3.5`, `chroma`, `moss-image`, `ernie-image`, `qwen-image-2.1`.
 
 **LoRA families:** Pony and Illustrious are SDXL finetunes, so an `sdxl` variant also runs on Pony and Illustrious Blueprints (and a `pony` or `illustrious` variant on the other two) when the pack has no variant of their own. The family of each arch is `loraFamily` in `recipe::arch_profile` (`backend/src/recipe/profile.rs`). A stacked LoRA with no variant for the Blueprint's family is left out, and the LoRA panel says so.
 

@@ -5,7 +5,7 @@
 ### **Make images on your own PC, without the science project.**
 
 <p>
-  <img src="https://img.shields.io/badge/status-0.4.0--rc.1-orange?style=for-the-badge" />
+  <img src="https://img.shields.io/badge/status-0.4.0-orange?style=for-the-badge" />
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-blue?style=for-the-badge" />
   <img src="https://img.shields.io/badge/license-Elastic%202.0-lightgrey?style=for-the-badge" />
 </p>
@@ -20,7 +20,7 @@
 
 Open Gen Studio is a desktop app for making AI images on your own graphics card. You pick a model, it installs everything that model needs, and you start making pictures. No Python, no node graphs, no hunting for files.
 
-> **Early development (`0.4.0-rc.1`). Images only for now; audio, video and 3D may come later.**
+> **Early development (`0.4.0`). Images only for now; audio, video and 3D may come later.**
 
 ## Why use it
 

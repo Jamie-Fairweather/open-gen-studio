@@ -8,6 +8,7 @@ import type {
   ChatThreadUpdated,
   ChatThreadView,
   ChatTurnStarted,
+  InstallModelPart,
 } from "./types"
 
 /** What one Send carries to `chat_send_message`. */
@@ -24,12 +25,18 @@ export type ChatSendRequest = {
   continueFrom?: ChatPictureRef | null
   /** The Blueprint this message approves, when it answers a licence question. */
   approvedBlueprintId?: string | null
+  /**
+   * The Image tab's active Blueprint, for a new thread (`threadId` null) to fall back on
+   * when the last model picked in Chat can't be used.
+   */
+  imageBlueprintId?: string | null
 }
 
 /**
- * Start an empty chat thread via `chat_create_thread`. `blueprintId` is the Image tab's
- * active Blueprint, which the thread makes new pictures with; null when there is none.
- * The thread stays untitled until its first message names it.
+ * Start an empty chat thread via `chat_create_thread`. It starts on the last model picked
+ * in Chat while that can edit, else on `blueprintId` (the Image tab's active Blueprint;
+ * null when there is none) when it can, else on the first installed one that can. The
+ * thread stays untitled until its first message names it.
  */
 export async function createChatThread(
   blueprintId: string | null
@@ -93,7 +100,8 @@ export async function sendChatMessage(
     req.text,
     req.images,
     req.continueFrom ?? null,
-    req.approvedBlueprintId ?? null
+    req.approvedBlueprintId ?? null,
+    req.imageBlueprintId ?? null
   )
 }
 
@@ -129,6 +137,35 @@ export async function getChatThinking(): Promise<boolean> {
 /** Turn Chat's thinking on or off; the host keeps it across restarts. */
 export async function setChatThinking(on: boolean): Promise<void> {
   await commands.chatSetThinking(on)
+}
+
+/** The last model picked in Chat's composer, which new chats start with; null before any. */
+export async function getChatLastBlueprint(): Promise<string | null> {
+  return commands.chatGetLastBlueprint()
+}
+
+/**
+ * Pick `blueprintId` in the composer's model picker (`chat_set_thread_blueprint`): thread
+ * `threadId` uses it from its next message on, and new chats start with it. With
+ * `threadId` null (no chat open) only new chats do. The host refuses a Blueprint that
+ * isn't installed or can't edit, and a thread whose turn is running.
+ */
+export async function setChatThreadBlueprint(
+  threadId: string | null,
+  blueprintId: string
+): Promise<void> {
+  await commands.chatSetThreadBlueprint(threadId, blueprintId)
+}
+
+/**
+ * The Blueprint the composer offers to install when no installed one can edit, for thread
+ * `threadId` (null: no chat open), picked like an Edit's Install card; null when one that
+ * can edit is installed or the Catalog lists none.
+ */
+export async function getChatEditInstall(
+  threadId: string | null
+): Promise<InstallModelPart | null> {
+  return commands.chatEditBlueprintToInstall(threadId)
 }
 
 /**

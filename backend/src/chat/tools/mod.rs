@@ -68,6 +68,11 @@ use host::ToolHost;
 pub(crate) const NO_IMAGE_BLUEPRINT: &str =
     "No image Blueprint is installed. Install one from the Catalog, such as Flux.2 [klein] 4B.";
 
+/// Where the user changes the chat's Blueprint (#494): the model picker in the composer,
+/// in plain words for a message the user reads.
+pub(crate) const PICK_IN_PICKER: &str =
+    "Pick another model in the menu next to Thinking, under the message box.";
+
 /// What a tool call does, from [`plan`].
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ToolStep {
@@ -342,14 +347,13 @@ pub(crate) fn thread_blueprint<'a>(
     match settings.blueprint_id.as_deref() {
         Some(id) => {
             let Some(bp) = blueprints.iter().find(|bp| bp.id == id) else {
-                return Err(Stop::message(
-                    "This chat's Blueprint is no longer in the Catalog. Pick another one for \
-                     the chat.",
-                ));
+                return Err(Stop::message(format!(
+                    "This chat's Blueprint is no longer in the Catalog. {PICK_IN_PICKER}"
+                )));
             };
             if bp.category != MediaCategory::Image {
                 return Err(Stop::message(format!(
-                    "{} doesn't make pictures. Pick another Blueprint for the chat.",
+                    "{} doesn't make pictures. {PICK_IN_PICKER}",
                     bp.name
                 )));
             }

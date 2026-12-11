@@ -5,12 +5,14 @@ import {
   deleteGalleryItems,
   deleteChatThread,
   editChatMessage,
+  getChatLastBlueprint,
   getChatThinking,
   getChatThread,
   listChatThreads,
   retryChatMessage,
   sendChatMessage,
   setChatThinking,
+  setChatThreadBlueprint,
   stopChatTurn,
   switchChatBranch,
   type ChatImageInput,
@@ -72,6 +74,19 @@ export function selectChatContinueFrom(s: {
   chatDrafts: Record<string, ChatComposerDraft>
 }): ChatPictureRef | null {
   return selectOpenChatDraft(s).continueFrom
+}
+
+/**
+ * The Image tab's active Blueprint, whichever tab is on screen: what a new chat falls back
+ * on when the last model picked in Chat can't be used.
+ */
+export function selectImageTabBlueprintId(
+  s: Pick<StudioStore, "blueprints" | "selectedId">
+): string | null {
+  return computeActiveSelectedId(
+    computeTabBlueprints(s.blueprints, "image"),
+    s.selectedId
+  )
 }
 
 /** `drafts` with `key`'s draft changed by `change`; an emptied draft is dropped. */
@@ -151,6 +166,11 @@ export type ChatSlice = {
   /** Chat's thinking switch, as the host keeps it; null until it has been read. */
   chatThinking: boolean | null
   /**
+   * The last model picked in the composer's model picker, as the host keeps it: new chats
+   * start with it while it can edit. Null before the first pick, or until it has been read.
+   */
+  chatLastBlueprintId: string | null
+  /**
    * What the composer holds for each thread until it is sent, by `chatDraftKey` (the
    * thread's id, or `NEW_CHAT_DRAFT` with no thread open): the words, the pictures waiting
    * and "Continue from here". Opening another thread keeps each one, and a restart brings
@@ -212,6 +232,15 @@ export type ChatSlice = {
    * refuses (shown as a toast).
    */
   changeChatThinking: (on: boolean) => Promise<void>
+  /** Read the last model picked in Chat from the host. Shows its own failure. */
+  loadChatLastBlueprint: () => Promise<void>
+  /**
+   * Pick Blueprint `blueprintId` in the composer's model picker: the open thread uses it
+   * from its next message on, and new chats start with it (with no thread open, only new
+   * chats). The host refuses one that can't edit, and a thread whose turn is running (shown
+   * as a toast); nothing changes then.
+   */
+  pickChatBlueprint: (blueprintId: string) => Promise<void>
   /**
    * Send `draft` in the open thread, or in a new thread (then opened) when none is open.
    * Resolves to true once the turn started; false when the host refused (shown as a
@@ -228,8 +257,10 @@ export type ChatSlice = {
    */
   openChatThread: (id: string | null) => Promise<void>
   /**
-   * Start a thread with the Image tab's active Blueprint and open it. Resolves to the new
-   * thread, or null when the host refused (shown as a toast).
+   * Start a thread and open it. The host starts it on the last model picked in Chat while
+   * that can edit, else on the Image tab's active Blueprint when it can, else on the first
+   * installed one that can. Resolves to the new thread, or null when the host refused
+   * (shown as a toast).
    */
   startChatThread: () => Promise<ChatThread | null>
   /**
@@ -293,6 +324,7 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
   let listSeq = 0
   let viewSeq = 0
   let thinkingSeq = 0
+  let blueprintSeq = 0
 
   /** Thread `id` with its threads row first in the list, or added at the top. */
   function withThread(threads: ChatThread[], thread: ChatThread): ChatThread[] {
@@ -370,6 +402,7 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
     chatThreadView: null,
     chatJobs: {},
     chatThinking: null,
+    chatLastBlueprintId: null,
     chatDrafts: {},
     chatSessionLoaded: false,
     chatComposerFill: null,
@@ -470,6 +503,41 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
       }
     },
 
+    loadChatLastBlueprint: async () => {
+      const seq = ++blueprintSeq
+      try {
+        const id = await getChatLastBlueprint()
+        if (seq === blueprintSeq) set({ chatLastBlueprintId: id })
+      } catch (e) {
+        if (seq === blueprintSeq) {
+          notifyHostError(e, "Couldn't read the chat's model")
+        }
+      }
+    },
+
+    pickChatBlueprint: async (blueprintId) => {
+      const threadId = get().activeChatThreadId
+      const seq = ++blueprintSeq
+      try {
+        await setChatThreadBlueprint(threadId, blueprintId)
+      } catch (e) {
+        notifyHostError(e, "Couldn't change the model")
+        return
+      }
+      if (seq === blueprintSeq) set({ chatLastBlueprintId: blueprintId })
+      // The open thread shows the pick at once; its thread event reads it again.
+      set((s) => {
+        const view = s.chatThreadView
+        if (threadId === null || view?.thread.id !== threadId) return {}
+        return {
+          chatThreadView: {
+            ...view,
+            settings: { ...view.settings, blueprintId },
+          },
+        }
+      })
+    },
+
     submitChatMessage: async (draft) => {
       const threadId = get().activeChatThreadId
       // The picture picked with Continue from here, unless the draft names its own.
@@ -480,6 +548,10 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
           threadId,
           ...draft,
           ...(continueFrom ? { continueFrom } : {}),
+          // A new thread falls back on it when the last model picked can't be used.
+          ...(threadId === null
+            ? { imageBlueprintId: selectImageTabBlueprintId(get()) }
+            : {}),
         })
       } catch (e) {
         notifyHostError(e, "Couldn't send the message")
@@ -546,12 +618,8 @@ export const createChatSlice: StateCreator<StudioStore, [], [], ChatSlice> = (
     },
 
     startChatThread: async () => {
-      const s = get()
-      // The Image tab's active Blueprint, whichever tab asks.
-      const blueprintId = computeActiveSelectedId(
-        computeTabBlueprints(s.blueprints, "image"),
-        s.selectedId
-      )
+      // The host starts it on the last model picked in Chat, falling back on this one.
+      const blueprintId = selectImageTabBlueprintId(get())
       let thread: ChatThread
       try {
         thread = await createChatThread(blueprintId)

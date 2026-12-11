@@ -4,8 +4,11 @@
 
 use super::util::run_blocking;
 use super::AppState;
+use crate::blueprints::Blueprint;
+use crate::chat::choice::picker;
 use crate::chat::store::{self, ChatThreadView};
 use crate::chat::turn::driver::{with_driver, AppDriverHost};
+use crate::chat::turn::parts::InstallModelPart;
 use crate::chat::turn::start::{
     self, ChatImageInput, ChatPictureRef, ChatTurnStarted, SendRequest,
 };
@@ -24,9 +27,33 @@ fn emit_updated(app: &AppHandle, thread_id: &str, deleted: bool) {
     .emit(app);
 }
 
-/// Start an empty chat thread. `blueprint_id` is the Image tab's active Blueprint, which the
-/// thread makes new pictures with; `None` (or blank) when there is none. The thread is
-/// untitled until its first message names it.
+/// The Blueprints the app lists, for the model picker's rules. A list that can't be read
+/// is logged and counts as empty: a new thread then starts on the Image tab's Blueprint, as
+/// it did before the picker.
+fn picker_blueprints(app: &AppHandle) -> Vec<Blueprint> {
+    crate::blueprints::list_blueprints(app, false).unwrap_or_else(|e| {
+        log::warn!("chat: couldn't list the Blueprints for the model picker: {e}");
+        Vec::new()
+    })
+}
+
+/// The Blueprint a new thread starts with ([`store::new_thread_blueprint`]): the last model
+/// picked in Chat, else the Image tab's (`image_blueprint_id`) when it can edit, else the
+/// first installed one that can.
+fn new_thread_blueprint(
+    app: &AppHandle,
+    image_blueprint_id: Option<&str>,
+) -> Result<Option<String>, String> {
+    let blueprints = picker_blueprints(app);
+    let state = app.state::<AppState>();
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    store::new_thread_blueprint(&db, &blueprints, image_blueprint_id)
+}
+
+/// Start an empty chat thread. It makes and edits pictures with the last model picked in
+/// Chat's composer while that can edit, else with `blueprint_id` (the Image tab's active
+/// Blueprint; `None` or blank when there is none) when it can, else with the first
+/// installed Blueprint that can. The thread is untitled until its first message names it.
 #[tauri::command]
 #[specta::specta]
 pub async fn chat_create_thread(
@@ -34,6 +61,7 @@ pub async fn chat_create_thread(
     blueprint_id: Option<String>,
 ) -> Result<ChatThread, String> {
     run_blocking(move || {
+        let blueprint_id = new_thread_blueprint(&app, blueprint_id.as_deref())?;
         let thread = {
             let state = app.state::<AppState>();
             let db = state.db.lock().map_err(|e| e.to_string())?;
@@ -132,13 +160,15 @@ pub async fn chat_delete_branch(
 }
 
 /// Send a message and start the turn that answers it. `thread_id` `None` starts a new
-/// thread. The message follows `parent_id`, else the thread's head; with `continue_from`
-/// ("Continue from here") it follows the message listing that picture, and the picture
-/// becomes the latest one. Dropped or pasted `images` are copied into the thread's folder.
-/// `approved_blueprint_id` answers a licence question. Returns at once: the turn runs in
-/// the background and reports on `chat://message-updated`.
+/// thread, on the Blueprint [`chat_create_thread`] would pick with `image_blueprint_id` (the
+/// Image tab's active Blueprint). The message follows `parent_id`, else the thread's head;
+/// with `continue_from` ("Continue from here") it follows the message listing that picture,
+/// and the picture becomes the latest one. Dropped or pasted `images` are copied into the
+/// thread's folder. `approved_blueprint_id` answers a licence question. Returns at once:
+/// the turn runs in the background and reports on `chat://message-updated`.
 #[tauri::command]
 #[specta::specta]
+#[allow(clippy::too_many_arguments)] // Each is one IPC argument the screens send.
 pub async fn chat_send_message(
     app: AppHandle,
     thread_id: Option<String>,
@@ -147,8 +177,13 @@ pub async fn chat_send_message(
     images: Vec<ChatImageInput>,
     continue_from: Option<ChatPictureRef>,
     approved_blueprint_id: Option<String>,
+    image_blueprint_id: Option<String>,
 ) -> Result<ChatTurnStarted, String> {
     run_blocking(move || {
+        let new_thread_blueprint_id = match thread_id {
+            Some(_) => None,
+            None => new_thread_blueprint(&app, image_blueprint_id.as_deref())?,
+        };
         let req = SendRequest {
             thread_id,
             parent_id,
@@ -156,6 +191,7 @@ pub async fn chat_send_message(
             images,
             continue_from,
             approved_blueprint_id,
+            new_thread_blueprint_id,
         };
         // A turn started now could only wait: its first step is held until the move ends.
         relocating::ensure_not_relocating()?;
@@ -242,6 +278,75 @@ pub async fn chat_set_thinking(app: AppHandle, on: bool) -> Result<(), String> {
         let state = app.state::<AppState>();
         let db = state.db.lock().map_err(|e| e.to_string())?;
         store::set_thinking(&db, on)
+    })
+    .await
+}
+
+/// The last model picked in Chat's composer, which new threads start with while it can
+/// edit; `None` before the first pick.
+#[tauri::command]
+#[specta::specta]
+pub async fn chat_get_last_blueprint(app: AppHandle) -> Result<Option<String>, String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        store::last_blueprint(&db)
+    })
+    .await
+}
+
+/// Pick `blueprint_id` in the composer's model picker: thread `thread_id` makes and edits
+/// pictures with it from its next message on, and new threads start with it. `thread_id`
+/// `None` (no chat open) only sets what new threads start with. Refused unless it is an
+/// installed image Blueprint that can edit, and while a turn of the thread runs.
+#[tauri::command]
+#[specta::specta]
+pub async fn chat_set_thread_blueprint(
+    app: AppHandle,
+    thread_id: Option<String>,
+    blueprint_id: String,
+) -> Result<(), String> {
+    run_blocking(move || {
+        let blueprints = picker_blueprints(&app);
+        let host = AppDriverHost::new(&app);
+        with_driver(|driver| {
+            driver.set_thread_blueprint(&host, thread_id.as_deref(), &blueprint_id, &blueprints)
+        })?;
+        if let Some(thread_id) = &thread_id {
+            emit_updated(&app, thread_id, false);
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// The Blueprint the composer offers to install when no installed one can edit, for thread
+/// `thread_id` (`None`: no chat open): the one an Edit would offer, picked with the same
+/// licence and VRAM rules (`picker::edit_install`). `None` when one that can edit is
+/// installed, or the Catalog lists none.
+#[tauri::command]
+#[specta::specta]
+pub async fn chat_edit_blueprint_to_install(
+    app: AppHandle,
+    thread_id: Option<String>,
+) -> Result<Option<InstallModelPart>, String> {
+    run_blocking(move || {
+        let blueprints = crate::blueprints::list_blueprints(&app, false)?;
+        let current = match &thread_id {
+            Some(id) => {
+                let state = app.state::<AppState>();
+                let db = state.db.lock().map_err(|e| e.to_string())?;
+                db.get_chat_thread(id)?.and_then(|thread| {
+                    store::ChatThreadSettings::parse(&thread.settings_json).blueprint_id
+                })
+            }
+            None => None,
+        };
+        let vram_gb = crate::gpu::vram_gb(&crate::gpu::detect_gpus());
+        Ok(
+            picker::edit_install(current.as_deref(), &blueprints, vram_gb)
+                .map(InstallModelPart::from),
+        )
     })
     .await
 }

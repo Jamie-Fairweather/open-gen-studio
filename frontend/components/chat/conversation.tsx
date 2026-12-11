@@ -31,6 +31,7 @@ export function Conversation({ hasThread }: ConversationProps) {
   const view = useStudioStore((s) => s.chatThreadView)
   const thinking = useStudioStore((s) => s.chatThinking)
   const loadChatThinking = useStudioStore((s) => s.loadChatThinking)
+  const loadChatLastBlueprint = useStudioStore((s) => s.loadChatLastBlueprint)
   const submitChatMessage = useStudioStore((s) => s.submitChatMessage)
   const stopChat = useStudioStore((s) => s.stopChat)
   // The ScrollArea's viewport: the element that scrolls.
@@ -57,6 +58,8 @@ export function Conversation({ hasThread }: ConversationProps) {
   useEffect(() => {
     // loadChatThinking shows its own failure.
     if (thinking === null) loadChatThinking().catch(() => {})
+    // The model a new chat starts with, for the picker. Shows its own failure.
+    loadChatLastBlueprint().catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per visit
   }, [])
 

@@ -5,7 +5,9 @@
 //! running them. A test plays the GPU worker: it ends a job by sending its
 //! [`ChatJobEnded`], after adding the gallery rows a real run would save.
 
-use super::driver::{open_turn_jobs, Driver, DriverHost, CHAT_JOB_LABEL, DELETE_WHILE_RUNNING};
+use super::driver::{
+    open_turn_jobs, Driver, DriverHost, CHAT_JOB_LABEL, DELETE_WHILE_RUNNING, PICK_WHILE_RUNNING,
+};
 use super::history::History;
 use super::machine::uninstalled_line;
 use super::parts::{parse_parts, ChatPart, InstallModelPart, ReplyPart, ToolResultPart};
@@ -1559,6 +1561,75 @@ fn a_thread_or_branch_is_not_deleted_while_its_turn_runs() {
     assert_eq!(
         driver.delete_branch(&fake, &user),
         Err(store::MESSAGE_GONE.to_string())
+    );
+}
+
+#[test]
+fn the_model_picked_runs_the_next_turn_and_waits_while_one_runs() {
+    let fake = Fake::new();
+    let mut driver = Driver::default();
+    let blueprints = fake.install.blueprints.clone();
+    // A thread an older build started on a Blueprint that can't edit.
+    let thread = fake.thread(Some("z-image-turbo"));
+    let other = fake.thread(Some("z-image-turbo"));
+    driver
+        .set_thread_blueprint(&fake, Some(&thread), "flux2-klein-4b", &blueprints)
+        .unwrap();
+
+    let started = send(&mut driver, &fake, &thread, "Make a fox");
+    // While the turn runs its thread keeps the model it started with; others can change.
+    assert_eq!(
+        driver.set_thread_blueprint(&fake, Some(&thread), "flux2-klein-4b", &blueprints),
+        Err(PICK_WHILE_RUNNING.to_string())
+    );
+    assert_eq!(
+        driver.set_thread_blueprint(&fake, Some(&other), "flux2-klein-4b", &blueprints),
+        Ok(())
+    );
+    assert_eq!(
+        driver.set_thread_blueprint(&fake, None, "flux2-klein-4b", &blueprints),
+        Ok(())
+    );
+    answer(
+        &mut driver,
+        &fake,
+        &started,
+        &call("Making a fox.", "generate_image", &[("prompt", "a fox")]),
+    );
+    // The new picture comes from the model picked.
+    match fake.tool_specs().as_slice() {
+        [JobSpec::Generate(spec)] => assert_eq!(spec.blueprint_id, "flux2-klein-4b"),
+        other => panic!("{other:?}"),
+    }
+
+    // Once the turn is stopped the thread can change again.
+    driver.stop(&fake, &thread);
+    assert_eq!(
+        driver.set_thread_blueprint(&fake, Some(&thread), "flux2-klein-4b", &blueprints),
+        Ok(())
+    );
+}
+
+#[test]
+fn a_send_with_no_thread_starts_one_on_the_blueprint_chosen_for_it() {
+    let fake = Fake::new();
+    let mut driver = Driver::default();
+    let req = SendRequest {
+        text: "Make a fox".into(),
+        new_thread_blueprint_id: Some("flux2-klein-4b".into()),
+        ..SendRequest::default()
+    };
+    let started = start::send_message(&mut driver, &fake, req).unwrap();
+    let thread = fake
+        .db()
+        .get_chat_thread(&started.thread_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        store::ChatThreadSettings::parse(&thread.settings_json)
+            .blueprint_id
+            .as_deref(),
+        Some("flux2-klein-4b")
     );
 }
 

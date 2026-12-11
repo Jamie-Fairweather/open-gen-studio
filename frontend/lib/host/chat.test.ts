@@ -28,6 +28,9 @@ const { commands, events, listen, listenMessage } = vi.hoisted(() => {
       chatStop: vi.fn(async () => null),
       chatGetThinking: vi.fn(async () => true),
       chatSetThinking: vi.fn(async () => null),
+      chatGetLastBlueprint: vi.fn(async () => "flux2-klein-4b"),
+      chatSetThreadBlueprint: vi.fn(async () => null),
+      chatEditBlueprintToInstall: vi.fn(async () => null),
     },
     events: {
       chatThreadUpdated: { listen },
@@ -43,6 +46,8 @@ import {
   deleteChatBranch,
   deleteChatThread,
   editChatMessage,
+  getChatEditInstall,
+  getChatLastBlueprint,
   getChatThinking,
   getChatThread,
   listChatThreads,
@@ -51,6 +56,7 @@ import {
   retryChatMessage,
   sendChatMessage,
   setChatThinking,
+  setChatThreadBlueprint,
   stopChatTurn,
   switchChatBranch,
 } from "./chat"
@@ -91,6 +97,7 @@ describe("chat host calls", () => {
       "a fox",
       [{ kind: "gallery", id: "g1" }],
       null,
+      null,
       null
     )
     await sendChatMessage({
@@ -100,6 +107,7 @@ describe("chat host calls", () => {
       images: [],
       continueFrom: { messageId: "m0", idx: 1 },
       approvedBlueprintId: "bp2",
+      imageBlueprintId: "bp3",
     })
     expect(commands.chatSendMessage).toHaveBeenLastCalledWith(
       "t1",
@@ -107,7 +115,8 @@ describe("chat host calls", () => {
       "yes",
       [],
       { messageId: "m0", idx: 1 },
-      "bp2"
+      "bp2",
+      "bp3"
     )
   })
 
@@ -124,6 +133,24 @@ describe("chat host calls", () => {
     await expect(getChatThinking()).resolves.toBe(true)
     await expect(setChatThinking(false)).resolves.toBeUndefined()
     expect(commands.chatSetThinking).toHaveBeenCalledWith(false)
+  })
+
+  it("reads and picks the chat's model, and asks what to install", async () => {
+    await expect(getChatLastBlueprint()).resolves.toBe("flux2-klein-4b")
+    await expect(
+      setChatThreadBlueprint("t1", "qwen-image-edit-2511")
+    ).resolves.toBeUndefined()
+    expect(commands.chatSetThreadBlueprint).toHaveBeenCalledWith(
+      "t1",
+      "qwen-image-edit-2511"
+    )
+    await setChatThreadBlueprint(null, "flux2-klein-4b")
+    expect(commands.chatSetThreadBlueprint).toHaveBeenLastCalledWith(
+      null,
+      "flux2-klein-4b"
+    )
+    await expect(getChatEditInstall(null)).resolves.toBeNull()
+    expect(commands.chatEditBlueprintToInstall).toHaveBeenCalledWith(null)
   })
 
   it("hands chat://thread-updated payloads to the handler", async () => {

@@ -16,9 +16,6 @@ use crate::recipe::{value_i64, SizeCaps};
 use crate::upscale::{UpscaleModelInfo, UpscaleRequest};
 use tauri::{AppHandle, Manager};
 
-/// Bytes in a GB, as the app's VRAM figures count them.
-const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
-
 /// What a Gallery lookup says when the item is gone.
 const GALLERY_ITEM_GONE: &str = "That picture is no longer in your Gallery.";
 
@@ -187,7 +184,7 @@ impl ToolHost for AppToolHost<'_> {
     }
 
     fn vram_gb(&self) -> Option<f64> {
-        crate::gpu::vram_bytes(&crate::gpu::detect_gpus()).map(|bytes| bytes as f64 / GIB)
+        crate::gpu::vram_gb(&crate::gpu::detect_gpus())
     }
 
     fn upscalers(&self) -> Result<Vec<UpscaleModelInfo>, String> {

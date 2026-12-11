@@ -145,8 +145,11 @@ export function InstallModel({ message }: InstallModelProps) {
   return part ? <InstallModelCard part={part} /> : null
 }
 
-/** The card for `part`, live from the store. */
-function InstallModelCard({ part }: { part: InstallModelPart }) {
+/**
+ * The Install card for `part`, live from the store: a reply's (via {@link InstallModel}),
+ * or the composer's when no installed Blueprint can edit (`ChatModelInstall`).
+ */
+export function InstallModelCard({ part }: { part: InstallModelPart }) {
   const install = useStudioStore((s) => s.installCatalogRow)
   const [starting, setStarting] = useState(false)
   const row = useCatalogRow(part)

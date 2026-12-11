@@ -554,6 +554,11 @@ fn apply_plan(
 // System text
 // ---------------------------------------------------------------------------------------
 
+/// Where the user changes the chat's Blueprint (#494), for the system text: the model can't
+/// change it itself.
+const PICKER_LINE: &str = "The user picks this chat's Blueprint in the menu next to Thinking, \
+under the message box; you can't change it.";
+
 /// Our part of the system turn for `input`: role, context, rules and prompt guidance.
 /// `tools` are the names of the tools the model may call; `left_out` says old turns were
 /// left out.
@@ -570,8 +575,12 @@ fn system_text(input: &ContextInput<'_>, tools: &HashSet<&str>, left_out: bool) 
     let mut out = format!("{ROLE}\n\nContext:\n");
     match (input.thread_blueprint, thread) {
         (_, Some(bp)) => out.push_str(&format!("- This chat makes pictures with {}.\n", bp.name)),
-        (Some(_), None) => out.push_str("- This chat's Blueprint is not installed any more.\n"),
-        (None, None) => out.push_str("- This chat has no Blueprint chosen yet.\n"),
+        (Some(_), None) => out.push_str(&format!(
+            "- This chat's Blueprint is not installed any more. {PICKER_LINE}\n"
+        )),
+        (None, None) => out.push_str(&format!(
+            "- This chat has no Blueprint chosen yet. {PICKER_LINE}\n"
+        )),
     }
     out.push_str(&blueprint_lines(&installed, thread));
     out.push_str(if input.keep_untouched {
@@ -1232,6 +1241,34 @@ mod tests {
         // 19 installed, 12 listed.
         assert_eq!(lines[BLUEPRINT_LIST_MAX], "  - and 7 more");
         assert!(system.contains("- This chat makes pictures with sdxl-15."));
+    }
+
+    #[test]
+    fn a_chat_without_its_blueprint_points_the_user_at_the_model_picker() {
+        let blueprints = [test_blueprint("flux2-klein-4b", "flux2", "txt2img")];
+        let handles = HandleTable::new();
+        let pictures = HashMap::new();
+        let picker = "The user picks this chat's Blueprint in the menu next to Thinking, under \
+                      the message box; you can't change it.";
+        let mut context = input(Vec::new(), &blueprints, &handles, &pictures);
+        let system = build_conversation(context.clone()).system;
+        assert!(
+            system.contains(&format!(
+                "- This chat has no Blueprint chosen yet. {picker}\n"
+            )),
+            "{system}"
+        );
+        context.thread_blueprint = Some("gone");
+        let system = build_conversation(context.clone()).system;
+        assert!(
+            system.contains(&format!(
+                "- This chat's Blueprint is not installed any more. {picker}\n"
+            )),
+            "{system}"
+        );
+        context.thread_blueprint = Some("flux2-klein-4b");
+        let system = build_conversation(context).system;
+        assert!(!system.contains(picker), "{system}");
     }
 
     #[test]

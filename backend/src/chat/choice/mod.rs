@@ -8,6 +8,8 @@
 //! - [`upscaler`]: the installed upscaler that suits an upscale, with or without refine.
 //! - [`missing`]: the model a tool needs that isn't installed, which the chat offers with
 //!   an Install card (#476).
+//! - [`picker`]: the composer's model picker (#494): what it offers, what a new thread
+//!   starts with, and the check a pick passes.
 //!
 //! Nothing here reads the app: the callers pass the Blueprint list, the VRAM and the
 //! upscale catalog in.
@@ -15,6 +17,7 @@
 pub(crate) mod blueprint;
 pub(crate) mod edit;
 pub(crate) mod missing;
+pub(crate) mod picker;
 pub(crate) mod upscaler;
 
 /// An installed Official image Blueprint `id` of `arch` and `flow_type`, with one model, no

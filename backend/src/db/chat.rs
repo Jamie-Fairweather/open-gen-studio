@@ -414,6 +414,20 @@ impl Db {
         Ok(changed > 0)
     }
 
+    /// Store thread `id`'s settings (`settings_json`, as `ChatThreadSettings` writes it).
+    /// Its place in the list stays: changing a setting isn't activity. Returns whether
+    /// there was such a thread.
+    pub fn set_chat_thread_settings(&self, id: &str, settings_json: &str) -> Result<bool, String> {
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE chat_threads SET settings_json = ?2 WHERE id = ?1",
+                params![id, settings_json],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(changed > 0)
+    }
+
     /// Add a message, dated now, and mark its thread active. Fails when the thread doesn't
     /// exist or the parent isn't a message of that thread.
     pub fn insert_chat_message(&self, new: &NewChatMessage<'_>) -> Result<ChatMessage, String> {

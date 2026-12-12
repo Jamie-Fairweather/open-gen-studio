@@ -83,7 +83,7 @@ sevenz-rust2 = "0.21"
 # `common-controls-v6`: custom-labelled buttons (Retry / Use default folder / Choose
 # folder) on the startup recovery dialog. Windows needs comctl32 v6 for that, which
 # build.rs embeds in every linked target.
-rfd = { version = "0.15", features = ["common-controls-v6"] }
+rfd = { version = "0.18", features = ["common-controls-v6"] }
 tungstenite = { version = "0.26", default-features = false, features = ["handshake"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 arboard = "3"

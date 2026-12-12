@@ -18,42 +18,16 @@ use crate::user_packs::{official_ref, split_ref};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use tauri::{path::BaseDirectory, AppHandle, Manager};
+use tauri::AppHandle;
 
 use super::types::{BrokenLoraPack, LoraManifestFile, LoraPack, LoraVariant, LoraVariantInfo};
 
+/// The Official LoRA packs folder (bundled resources; the repo's `content/` in dev builds).
+///
+/// # Errors
+/// When the folder can't be found.
 pub fn official_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-
-    #[cfg(debug_assertions)]
-    {
-        candidates.push(
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("..")
-                .join("content")
-                .join("loras"),
-        );
-    }
-
-    for rel in ["loras", "_up_/loras"] {
-        if let Ok(p) = app.path().resolve(rel, BaseDirectory::Resource) {
-            candidates.push(p);
-        }
-    }
-    if let Ok(resource) = app.path().resource_dir() {
-        candidates.push(resource.join("_up_").join("loras"));
-        candidates.push(resource.join("loras"));
-    }
-
-    // Intentionally no release fallback to CARGO_MANIFEST_DIR — that path only
-    // exists on the build machine and masked empty Store packages in certification.
-
-    for path in candidates {
-        if path.is_dir() {
-            return Ok(path);
-        }
-    }
-    Err("Official LoRAs directory not found".into())
+    crate::official_catalogs::official_dir(app, crate::official_catalogs::Catalog::Loras)
 }
 
 pub fn user_dir(app: &AppHandle) -> Result<PathBuf, String> {

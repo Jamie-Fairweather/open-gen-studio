@@ -10,6 +10,9 @@
 //! - Tauri's own folders named after the bundle id (logs, WebView data, window state);
 //! - the Hugging Face and CivitAI tokens in the OS credential store.
 //!
+//! Never the app itself: the default library is the install folder, so nothing that is or
+//! holds the install folder or the catalogs shipped in it is deleted ([`Bases::kept`]).
+//!
 //! The app can't delete most of it while it runs (the database, ComfyUI and the WebView hold
 //! files open), so the work is done by a second copy of the executable started with
 //! [`REMOVE_APP_DATA_ARG`] ([`run_from_command_line`]): from Settings it waits for the app to
@@ -42,6 +45,10 @@ pub(crate) struct Bases {
     pub(crate) local: PathBuf,
     /// `%USERPROFILE%\.ogs`, where short ComfyUI trees live (`None` off Windows).
     pub(crate) short_home: Option<PathBuf>,
+    /// Folders never deleted, nor anything holding one: the user's own folders and the
+    /// app's install folder with the catalogs it ships ([`app_paths::kept_folders`]). The
+    /// default library is the install folder.
+    pub(crate) kept: Vec<PathBuf>,
 }
 
 /// Every place to delete, worked out before anything is deleted (the pointer and the
@@ -99,8 +106,9 @@ pub(crate) fn plan(bases: &Bases) -> Plan {
     let library = app_paths::resolve_data_dir(&locator);
     let library_entries = MIGRATE_NAMES
         .iter()
-        // A library picked as the home folder must never lose the user's Downloads.
-        .filter_map(|name| app_paths::library_entry(&library, name))
+        // A library picked as the home folder must never lose the user's Downloads, nor
+        // one in the install folder the app or its shipped catalogs.
+        .filter_map(|name| app_paths::library_entry_keeping(&library, name, &bases.kept))
         .filter(|p| p.symlink_metadata().is_ok())
         .collect();
     let short_home = bases.short_home.clone();
@@ -108,7 +116,10 @@ pub(crate) fn plan(bases: &Bases) -> Plan {
         &library.join("runtimes").join(comfy::ENGINE),
         short_home.clone(),
     );
-    let leftovers = app_paths::move_leftovers(&locator, &library);
+    let leftovers = app_paths::move_leftovers(&locator, &library)
+        .into_iter()
+        .filter(|p| !app_paths::holds_any(p, &bases.kept))
+        .collect();
     let pointer = app_paths::pointer_path(&locator);
     let mut owned_dirs: Vec<PathBuf> = Vec::new();
     for dir in short_trees
@@ -120,7 +131,10 @@ pub(crate) fn plan(bases: &Bases) -> Plan {
             bases.local.join(BUNDLE_ID),
         ])
     {
-        if owned_dir_is_safe(&dir, short_home.as_deref()) && !owned_dirs.contains(&dir) {
+        if owned_dir_is_safe(&dir, short_home.as_deref())
+            && !app_paths::holds_any(&dir, &bases.kept)
+            && !owned_dirs.contains(&dir)
+        {
             owned_dirs.push(dir);
         }
     }
@@ -198,6 +212,7 @@ fn os_bases() -> Option<Bases> {
         roaming: dirs::data_dir()?,
         local: dirs::data_local_dir()?,
         short_home: comfy::short_tree_home(),
+        kept: app_paths::kept_folders(),
     })
 }
 
@@ -331,6 +346,7 @@ mod tests {
             roaming: base.join("Roaming"),
             local: base.join("Local"),
             short_home: Some(base.join("home").join(".ogs")),
+            kept: Vec::new(),
         };
         let locator = bases.roaming.join(APP_DATA_FOLDER);
         // The user keeps their library inside a folder of their own.
@@ -376,6 +392,7 @@ mod tests {
             roaming: base.join("Roaming"),
             local: base.join("Local"),
             short_home: None,
+            kept: Vec::new(),
         };
         let locator = bases.roaming.join(APP_DATA_FOLDER);
         let library = base.join("D").join(APP_DATA_FOLDER);
@@ -428,6 +445,125 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    /// A per-user install whose folder is also the library (the Windows default): the app,
+    /// the catalogs it ships, and the library's own entries beside them. Returns the base,
+    /// the bases (keeping what [`app_paths::app_folders`] gives for that install) and the
+    /// install folder.
+    fn install_folder_library(name: &str) -> (PathBuf, Bases, PathBuf) {
+        use crate::official_catalogs::Catalog;
+        let base = tmp(name);
+        let local = base.join("Local");
+        let install = local.join(APP_DATA_FOLDER);
+        let kept = Catalog::ALL
+            .iter()
+            .map(|catalog| catalog.bundled_dir(&install))
+            .chain([install.clone()])
+            .collect();
+        let bases = Bases {
+            roaming: base.join("Roaming"),
+            local,
+            short_home: None,
+            kept,
+        };
+        let locator = bases.roaming.join(APP_DATA_FOLDER);
+        fs::create_dir_all(&locator).unwrap();
+        fs::write(
+            locator.join("data-root.json"),
+            serde_json::json!({ "path": install }).to_string(),
+        )
+        .unwrap();
+        put(&install.join("open-gen-studio.exe"));
+        put(&install.join("uninstall.exe"));
+        put(&install.join("open-gen-studio.db"));
+        put(&install.join("models").join("a.safetensors"));
+        put(&install
+            .join("blueprints")
+            .join("user")
+            .join("mine")
+            .join("manifest.json"));
+        put(&install
+            .join("loras")
+            .join("user")
+            .join("mine")
+            .join("manifest.json"));
+        (base, bases, install)
+    }
+
+    #[test]
+    fn removing_an_install_folder_library_keeps_the_shipped_catalogs() {
+        use crate::official_catalogs::Catalog;
+        let (base, bases, install) = install_folder_library("install");
+        for catalog in Catalog::ALL {
+            put(&catalog
+                .bundled_dir(&install)
+                .join("pack")
+                .join("manifest.json"));
+        }
+
+        let plan = plan(&bases);
+        assert_eq!(plan.library, install);
+        let failed = execute(&plan, |p| {
+            app_paths::remove_path(p).map_err(|e| e.to_string())
+        });
+        assert!(failed.is_empty(), "{failed:?}");
+
+        // The library's own entries went, the user's packs with them.
+        for name in ["open-gen-studio.db", "models", "blueprints", "loras"] {
+            assert!(!install.join(name).exists(), "{name} left");
+        }
+        // The app and its catalogs stay, so the next launch finds the Official packs.
+        assert!(install.join("open-gen-studio.exe").is_file());
+        assert!(install.join("uninstall.exe").is_file());
+        for catalog in Catalog::ALL {
+            let shipped = catalog.bundled_dir(&install).join("pack");
+            assert!(shipped.join("manifest.json").is_file(), "{catalog:?}");
+        }
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn library_entries_holding_the_apps_own_folders_are_never_removed() {
+        // A layout that lines the shipped catalogs up with the library's names again.
+        let (base, mut bases, install) = install_folder_library("install-lined-up");
+        let catalogs = [install.join("blueprints"), install.join("loras")];
+        for catalog in &catalogs {
+            put(&catalog.join("pack").join("manifest.json"));
+        }
+        bases.kept = catalogs.iter().cloned().chain([install.clone()]).collect();
+        // An old copy a move left behind that is now the install folder's catalog.
+        fs::write(
+            bases
+                .roaming
+                .join(APP_DATA_FOLDER)
+                .join("move-leftovers.json"),
+            serde_json::json!({ "paths": [base.join("old").join("loras")] }).to_string(),
+        )
+        .unwrap();
+        put(&base
+            .join("old")
+            .join("loras")
+            .join("pack")
+            .join("manifest.json"));
+        bases.kept.push(base.join("old").join("loras").join("pack"));
+
+        let plan = plan(&bases);
+        for catalog in &catalogs {
+            assert!(!plan.library_entries.contains(catalog), "{plan:?}");
+        }
+        assert!(plan.leftovers.is_empty(), "{plan:?}");
+        let failed = execute(&plan, |p| {
+            app_paths::remove_path(p).map_err(|e| e.to_string())
+        });
+        assert!(failed.is_empty(), "{failed:?}");
+
+        assert!(!install.join("models").exists());
+        for catalog in &catalogs {
+            assert!(catalog.join("pack").join("manifest.json").is_file());
+        }
+        assert!(base.join("old").join("loras").join("pack").is_dir());
+        let _ = fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn removes_the_default_library_folder_when_it_empties() {
         let base = tmp("default");
@@ -435,6 +571,7 @@ mod tests {
             roaming: base.join("Roaming"),
             local: base.join("Local"),
             short_home: Some(base.join("home").join(".ogs")),
+            kept: Vec::new(),
         };
         // An older install: the library lives under the locator.
         let locator = bases.roaming.join(APP_DATA_FOLDER);
@@ -458,6 +595,7 @@ mod tests {
             roaming: base.join("Roaming"),
             local: base.join("Local"),
             short_home: Some(home.clone()),
+            kept: Vec::new(),
         };
         let locator = bases.roaming.join(APP_DATA_FOLDER);
         put(&locator.join("open-gen-studio.db"));

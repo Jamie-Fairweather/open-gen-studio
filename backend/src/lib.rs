@@ -31,6 +31,7 @@ mod media;
 mod model_assets;
 mod model_uninstall;
 mod notify;
+mod official_catalogs;
 mod pins;
 mod process_cmd;
 mod prompt_tools;
@@ -238,6 +239,10 @@ pub fn run() {
 
             // Only the image folders (and Official pack thumbnails), never the DB.
             asset_scope::allow_app_assets(app.handle(), &data_dir);
+            // Catalog copies an older version installed where the library keeps its own
+            // `blueprints` and `loras`; a few small files, off the startup path.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || official_catalogs::remove_old_install_copies(&handle));
 
             // Stale live-preview frames from crashed/interrupted jobs.
             generate::clear_live_previews(app.handle());

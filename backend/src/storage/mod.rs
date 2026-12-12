@@ -178,6 +178,7 @@ fn app_bases(app: &AppHandle) -> Result<wipe::Bases, String> {
         roaming: path.data_dir().map_err(|e| e.to_string())?,
         local: path.local_data_dir().map_err(|e| e.to_string())?,
         short_home: comfy::short_tree_home(),
+        kept: app_paths::kept_folders(),
     })
 }
 

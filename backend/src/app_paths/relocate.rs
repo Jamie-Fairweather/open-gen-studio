@@ -7,7 +7,9 @@
 //! half-written ones) and the new folder are removed, and the old library is left as
 //! it was.
 
-use super::{library_entry, paths_equal, DataDirProgress, DataDirStage, MIGRATE_NAMES};
+use super::{
+    kept_folders, library_entry_keeping, paths_equal, DataDirProgress, DataDirStage, MIGRATE_NAMES,
+};
 use crate::blueprints::format_bytes;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -80,6 +82,12 @@ enum Done {
 /// a folder that already holds a library, a OneDrive folder, a FAT32 drive, and a
 /// drive without enough free space.
 pub(super) fn plan_move(from: &Path, to: &Path) -> Result<MovePlan, String> {
+    plan_move_keeping(from, to, &kept_folders())
+}
+
+/// [`plan_move`] that leaves behind any entry that is, or holds, one of `kept`: the user's
+/// own folders and the app's install folders never move, whatever the library holds.
+fn plan_move_keeping(from: &Path, to: &Path, kept: &[PathBuf]) -> Result<MovePlan, String> {
     if !to.is_absolute() {
         return Err("Data directory must be an absolute path".into());
     }
@@ -101,8 +109,9 @@ pub(super) fn plan_move(from: &Path, to: &Path) -> Result<MovePlan, String> {
 
     let mut entries = Vec::new();
     for &name in MIGRATE_NAMES {
-        // Never the user's own folders (a home-folder library's `downloads`).
-        let Some(path) = library_entry(from, name) else {
+        // Never the user's own folders (a home-folder library's `downloads`), nor the
+        // app's install folders.
+        let Some(path) = library_entry_keeping(from, name, kept) else {
             continue;
         };
         let Ok(meta) = fs::metadata(&path) else {
@@ -1017,6 +1026,85 @@ mod tests {
         assert_eq!(plan.total_bytes, 2 + 2 + 1000 + 2000 + 7);
         let _ = fs::remove_dir_all(&from);
         let _ = fs::remove_dir_all(&to);
+    }
+
+    /// The default library: the install folder, with the app and the catalogs it ships.
+    /// Returns the folder and what [`super::super::app_folders`] gives for it.
+    fn install_folder_library(name: &str) -> (PathBuf, Vec<PathBuf>) {
+        use crate::official_catalogs::Catalog;
+        let install = library(name);
+        write(&install.join("open-gen-studio.exe"), b"exe");
+        write(
+            &install
+                .join("blueprints")
+                .join("user")
+                .join("mine")
+                .join("manifest.json"),
+            b"{}",
+        );
+        for catalog in Catalog::ALL {
+            write(
+                &catalog
+                    .bundled_dir(&install)
+                    .join("pack")
+                    .join("manifest.json"),
+                b"{}",
+            );
+        }
+        let kept = Catalog::ALL
+            .iter()
+            .map(|catalog| catalog.bundled_dir(&install))
+            .chain([install.clone()])
+            .collect();
+        (install, kept)
+    }
+
+    #[test]
+    fn moving_a_library_out_of_the_install_folder_leaves_the_shipped_catalogs() {
+        use crate::official_catalogs::Catalog;
+        let (install, kept) = install_folder_library("install");
+        let to = tmp("install-dest").join("lib");
+        let plan = plan_move_keeping(&install, &to, &kept).unwrap();
+        let result = run_move(&plan, &RealFs, &mut |_| {}, &mut |_| Ok(()));
+        assert!(result.unwrap().migrated);
+
+        assert_library_intact(&to);
+        assert!(to
+            .join("blueprints")
+            .join("user")
+            .join("mine")
+            .join("manifest.json")
+            .is_file());
+        assert!(!install.join("blueprints").exists());
+        // The app and its catalogs stay where the app reads them.
+        assert!(install.join("open-gen-studio.exe").is_file());
+        for catalog in Catalog::ALL {
+            let shipped = catalog.bundled_dir(&install).join("pack");
+            assert!(shipped.join("manifest.json").is_file(), "{catalog:?}");
+        }
+        assert!(!to.join(crate::official_catalogs::RESOURCE_FOLDER).exists());
+        let _ = fs::remove_dir_all(&install);
+        let _ = fs::remove_dir_all(to.parent().unwrap());
+    }
+
+    #[test]
+    fn a_library_entry_holding_the_apps_own_folders_never_moves() {
+        // A layout that lines the shipped catalogs up with a library name again: the
+        // install-folder library's `blueprints` is the Official catalog.
+        let install = library("install-lined-up");
+        let catalog = install.join("blueprints");
+        write(&catalog.join("flux-dev").join("manifest.json"), b"{}");
+        let kept = vec![install.clone(), catalog.clone()];
+        let to = tmp("install-lined-up-dest").join("lib");
+        let plan = plan_move_keeping(&install, &to, &kept).unwrap();
+        assert!(plan.entries.iter().all(|e| e.name != "blueprints"));
+        run_move(&plan, &OtherDrive::new(None), &mut |_| {}, &mut |_| Ok(())).unwrap();
+
+        assert_library_intact(&to);
+        assert!(catalog.join("flux-dev").join("manifest.json").is_file());
+        assert!(!to.join("blueprints").exists());
+        let _ = fs::remove_dir_all(&install);
+        let _ = fs::remove_dir_all(to.parent().unwrap());
     }
 
     #[test]

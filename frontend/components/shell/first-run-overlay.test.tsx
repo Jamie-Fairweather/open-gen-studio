@@ -804,11 +804,21 @@ describe("FirstRunOverlay", () => {
 
   describe("recommended picks and the account step", () => {
     /** The three featured picks (FLUX 3 Klein and Krea 2 need a token) plus another. */
-    function useFeaturedPicks(fluxVramGb: number | null = null) {
+    function useFeaturedPicks(
+      fluxVramGb: number | null = null,
+      ideogramVramGb: number | null = null
+    ) {
       const [krea, other] = store.blueprints
       store.blueprints = [
         { ...krea!, id: "z-image-turbo", name: "Z-Image Turbo" },
         { ...krea!, requiresHfToken: true },
+        {
+          ...krea!,
+          id: "ideogram4-6",
+          name: "Ideogram 4.6",
+          requiresHfToken: true,
+          minimumVramGb: ideogramVramGb,
+        },
         {
           ...krea!,
           id: "flux3-image-klein",
@@ -824,7 +834,7 @@ describe("FirstRunOverlay", () => {
       return screen.getByText(name).closest("button")!
     }
 
-    it("lists FLUX 3 Image Klein, Krea 2 Turbo and Z-Image Turbo in order, FLUX 3 picked", async () => {
+    it("lists Ideogram 4.6, FLUX 3 Image Klein and Krea 2 Turbo in order, Ideogram picked", async () => {
       useFeaturedPicks()
       render(<FirstRunOverlay />)
       const recommended = (await screen.findByText("Recommended")).closest(
@@ -834,17 +844,14 @@ describe("FirstRunOverlay", () => {
         (b) => b.querySelector(".font-medium")?.textContent
       )
       expect(names).toEqual([
+        "Ideogram 4.6",
         "FLUX 3 Image Klein",
         "Krea 2 Turbo",
-        "Z-Image Turbo",
       ])
-      expect(cardNamed("FLUX 3 Image Klein")).toHaveAttribute(
-        "aria-pressed",
-        "true"
-      )
+      expect(cardNamed("Ideogram 4.6")).toHaveAttribute("aria-pressed", "true")
       // Token-needing picks are shown, with a note saying what they need.
       expect(
-        within(cardNamed("FLUX 3 Image Klein")).getByText(
+        within(cardNamed("Ideogram 4.6")).getByText(
           "Needs a free Hugging Face account"
         )
       ).toBeInTheDocument()
@@ -853,9 +860,9 @@ describe("FirstRunOverlay", () => {
       ).toBeNull()
     })
 
-    it("picks the first featured Blueprint that fits when FLUX 3 Image Klein doesn't", async () => {
-      // 12 GB detected; FLUX 3 Klein needs 16 GB here.
-      useFeaturedPicks(16)
+    it("picks the first featured Blueprint that fits when Ideogram 4.6 and FLUX 3 Image Klein don't", async () => {
+      // 12 GB detected; both need 16 GB here.
+      useFeaturedPicks(16, 16)
       render(<FirstRunOverlay />)
       await screen.findByText("Recommended")
       expect(cardNamed("Krea 2 Turbo")).toHaveAttribute("aria-pressed", "true")
@@ -881,7 +888,7 @@ describe("FirstRunOverlay", () => {
 
       expect(store.passInstallGates).toHaveBeenCalledWith({
         kind: "blueprint",
-        id: "flux3-image-klein",
+        id: "ideogram4-6",
       })
       // Still on the picks while the dialogs are open: nothing installs yet.
       expect(screen.getByRole("button", { name: "Checking…" })).toBeDisabled()
@@ -897,7 +904,7 @@ describe("FirstRunOverlay", () => {
         "ui_first_run_v1",
         JSON.stringify({
           step: "install",
-          blueprintId: "flux3-image-klein",
+          blueprintId: "ideogram4-6",
           specsBypassed: false,
           chatModelId: null,
           startMode: null,

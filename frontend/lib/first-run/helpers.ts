@@ -72,16 +72,16 @@ export const FIRST_RUN_RECOMMENDED: {
   blurb: string
 }[] = [
   {
+    id: "ideogram4-6",
+    blurb: "Crisp, readable text and clean layouts. Needs 16 GB.",
+  },
+  {
     id: "flux3-image-klein",
     blurb: "Top quality in a small model. Runs from 8 GB.",
   },
   {
     id: "krea2-turbo",
     blurb: "Fast, with a natural photo look.",
-  },
-  {
-    id: "z-image-turbo",
-    blurb: "Open licence. No Hugging Face account needed.",
   },
 ]
 
@@ -459,9 +459,16 @@ export function needsAccount(
 }
 
 /**
+ * Suggested when the user won't set up an account and no featured pick works without one.
+ * Without it the suggestion would be the first such Blueprint by name, which is rarely a
+ * good place to start.
+ */
+export const FIRST_RUN_NO_ACCOUNT_PICK = "z-image-turbo"
+
+/**
  * The pick to suggest when the user won't set up an account: the best featured pick that
- * needs no token and fits `vramGb`, else the first other such pick (name order); null when
- * there is none.
+ * needs no token and fits `vramGb`, else {@link FIRST_RUN_NO_ACCOUNT_PICK}, else the first
+ * other such pick (name order); null when there is none.
  */
 export function noAccountPick(
   blueprints: Blueprint[],
@@ -471,7 +478,13 @@ export function noAccountPick(
   const fits = (bp: Blueprint) =>
     !needsAccount(bp) &&
     blueprintVramFit(bp.minimumVramGb, vramGb) !== "needs-more"
-  return recommended.find(fits) ?? rest.find(fits) ?? null
+  const fallback = rest.find((bp) => bp.id === FIRST_RUN_NO_ACCOUNT_PICK)
+  return (
+    recommended.find(fits) ??
+    (fallback && fits(fallback) ? fallback : undefined) ??
+    rest.find(fits) ??
+    null
+  )
 }
 
 /**

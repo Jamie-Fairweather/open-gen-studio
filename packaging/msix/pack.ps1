@@ -7,8 +7,7 @@
   Builds (unless -SkipBuild), copies open-gen-studio.exe and the bundle resources listed in
   backend/tauri.conf.json (official/blueprints, official/loras) into a clean staging
   folder, applies Partner Center identity from identity.json, and runs `winapp pack`
-  without a production
-  certificate (the Store signs on submission).
+  without a production certificate (the Store signs on submission).
 
   The package version comes from the app version (scripts/release-version.mjs --msix), so
   it always matches the build. Store packs refuse a pre-release version.

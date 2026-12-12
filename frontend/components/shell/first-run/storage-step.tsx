@@ -155,7 +155,10 @@ export function StorageStep({
         <Button
           type="button"
           disabled={busy || stageBusy || (mode === "custom" && !customPath)}
-          onClick={() => void confirm()}
+          onClick={() => {
+            // confirm shows its own failure.
+            confirm().catch(() => {})
+          }}
         >
           {busy ? "Saving…" : "Continue"}
         </Button>
@@ -187,7 +190,10 @@ export function StorageStep({
           <OptionCard
             selected={mode === "custom"}
             disabled={busy}
-            onSelect={() => void pickCustom()}
+            onSelect={() => {
+              // pickCustom shows its own failure.
+              pickCustom().catch(() => {})
+            }}
           >
             <span className="font-medium">Custom location</span>
             <span className="text-xs break-all text-muted-foreground">

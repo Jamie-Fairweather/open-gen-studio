@@ -113,8 +113,9 @@ export function StudioDialogs() {
         vramGb={bytesToGb(vramBytesFromGpu(gpu))}
         soleOfficialId={soleOfficialId}
         onSelect={picker.onSelect}
-        onInstall={(id) => void picker.onInstall(id)}
-        onUninstall={(id) => void picker.onUninstall(id)}
+        // The install and the uninstall each show their own failure.
+        onInstall={(id) => picker.onInstall(id).catch(() => {})}
+        onUninstall={(id) => picker.onUninstall(id).catch(() => {})}
       />
 
       <LoraPickerDialog

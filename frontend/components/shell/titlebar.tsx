@@ -313,7 +313,10 @@ export function Titlebar({ leading, children, trailing }: TitlebarProps) {
         <div className="flex shrink-0">
           <CaptionButton
             label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
-            onClick={() => void toggleFullscreen()}
+            onClick={() => {
+              // toggleFullscreen shows its own failure.
+              toggleFullscreen().catch(() => {})
+            }}
           >
             {fullscreen ? (
               <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>
@@ -335,7 +338,16 @@ export function Titlebar({ leading, children, trailing }: TitlebarProps) {
               </svg>
             )}
           </CaptionButton>
-          <CaptionButton label="Minimize" onClick={() => void win().minimize()}>
+          <CaptionButton
+            label="Minimize"
+            onClick={() => {
+              win()
+                .minimize()
+                .catch((e: unknown) =>
+                  notifyHostError(e, "Couldn't minimize the window")
+                )
+            }}
+          >
             <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>
               <path d="M1 5h8" stroke="currentColor" strokeWidth="1.2" />
             </svg>

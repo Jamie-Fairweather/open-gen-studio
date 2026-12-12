@@ -123,8 +123,9 @@ export function PromptToolsPanel({
               status={status}
               error={error}
               progress={progress}
-              onRun={() => void run()}
-              onCancel={() => void cancel()}
+              // The run and the cancel each show their own failure.
+              onRun={() => run().catch(() => {})}
+              onCancel={() => cancel().catch(() => {})}
             />
           </div>
         </ToolSurface>

@@ -76,11 +76,16 @@ export async function copyDiagnostics(
 export function errorActions(error: ExplainedError): ToastAction[] {
   const actions: ToastAction[] = []
   if (isTauri()) {
-    actions.push({ label: "Open logs", onClick: () => void openLogs() })
+    actions.push({
+      label: "Open logs",
+      // openLogs shows its own failure.
+      onClick: () => openLogs().catch(() => {}),
+    })
   }
   actions.push({
     label: "Copy diagnostics",
-    onClick: () => void copyDiagnostics(error),
+    // copyDiagnostics shows its own failure.
+    onClick: () => copyDiagnostics(error).catch(() => {}),
     // Stays up, so Open logs can be pressed after it.
     keepOpen: true,
   })

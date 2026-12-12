@@ -106,7 +106,10 @@ export function SettingsModelsCard({
               size="sm"
               variant="outline"
               disabled={busy}
-              onClick={() => void openFolder()}
+              onClick={() => {
+                // openFolder shows its own failure.
+                openFolder().catch(() => {})
+              }}
             >
               <FolderOpenIcon />
               Open folder
@@ -116,7 +119,10 @@ export function SettingsModelsCard({
               size="sm"
               variant="outline"
               disabled={busy}
-              onClick={() => void changeLocation()}
+              onClick={() => {
+                // changeLocation shows its own failure.
+                changeLocation().catch(() => {})
+              }}
             >
               {busy ? "Working…" : "Change location…"}
             </Button>

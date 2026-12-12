@@ -90,7 +90,10 @@ export function CreatorLoraVariantsSection({
                   variant="outline"
                   disabled={busy || loadingEdit || expanding}
                   title="Add a download link for every model family this CivitAI model has. Rows that already have a link are kept."
-                  onClick={() => void fillFromCivitai(row.key)}
+                  onClick={() => {
+                    // fillFromCivitai shows its own failure.
+                    fillFromCivitai(row.key).catch(() => {})
+                  }}
                 >
                   <WandSparklesIcon className="size-3.5" />
                   {expanding ? "Filling…" : "Fill"}

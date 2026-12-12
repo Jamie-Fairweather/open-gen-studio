@@ -61,7 +61,10 @@ export function RecipeModelsSection({
                 <Input
                   value={row.url}
                   onChange={(e) => updateModelUrl(index, e.target.value)}
-                  onBlur={() => void resolveModelRow(index, row.url)}
+                  onBlur={() => {
+                    // resolveModelRow shows its own failure.
+                    resolveModelRow(index, row.url).catch(() => {})
+                  }}
                   placeholder="https://…/model.safetensors or CivitAI page"
                   className="font-mono text-xs"
                   required={slot.required}

@@ -143,7 +143,9 @@ export function useToolModelGate() {
   useEffect(() => {
     // Defer so setState in refresh() is not synchronous in the effect body. refresh()
     // shows its own failure (installError), so it never rejects.
-    queueMicrotask(() => void refresh())
+    queueMicrotask(() => {
+      refresh().catch(() => {})
+    })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one check per mount
   }, [])
 
@@ -160,7 +162,10 @@ export function useToolModelGate() {
       return
     }
     if (!matched && !checking) {
-      queueMicrotask(() => void refresh())
+      // refresh shows its own failure.
+      queueMicrotask(() => {
+        refresh().catch(() => {})
+      })
     }
     // Re-check readiness when the shared prompt-tools job leaves the queue.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -275,8 +280,9 @@ export function ToolModelGate({ toolLabel, children }: ToolModelGateProps) {
       job={gate.job}
       speedBps={gate.speedBps}
       installError={gate.installError}
-      onInstall={(model) => void gate.install(model)}
-      onRetryCheck={() => void gate.refresh()}
+      // Install and the check each show their own failure (installError).
+      onInstall={(model) => gate.install(model).catch(() => {})}
+      onRetryCheck={() => gate.refresh().catch(() => {})}
     />
   )
 }
@@ -569,7 +575,8 @@ function InstalledToolModels({
             model={model}
             vramBytes={gate.vramBytes}
             place={gate.place}
-            onInstall={() => void gate.install(model.id)}
+            // The install shows its own failure (installError).
+            onInstall={() => gate.install(model.id).catch(() => {})}
           />
         ))}
         {gate.installError ? (

@@ -63,7 +63,10 @@ export function GpuStep({
         <Button
           type="button"
           disabled={!choice || busy || stageBusy}
-          onClick={() => void confirm()}
+          onClick={() => {
+            // confirm shows its own failure.
+            confirm().catch(() => {})
+          }}
         >
           {busy ? "Saving…" : "Continue"}
         </Button>

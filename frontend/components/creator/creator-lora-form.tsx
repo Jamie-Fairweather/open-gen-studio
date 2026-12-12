@@ -105,7 +105,10 @@ export function CreatorLoraForm({
             type="button"
             size="sm"
             disabled={form.busy || form.loadingEdit || form.expanding}
-            onClick={() => void form.handleSave()}
+            onClick={() => {
+              // handleSave shows its own failure.
+              form.handleSave().catch(() => {})
+            }}
           >
             {form.busy
               ? "Saving…"

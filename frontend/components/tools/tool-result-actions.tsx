@@ -24,7 +24,10 @@ export function ToolResultActions({
         variant="ghost"
         className="min-h-9 gap-1.5"
         disabled={copyDisabled}
-        onClick={() => void copyToClipboard(copyText)}
+        onClick={() => {
+          // copyText shows its own failure.
+          copyToClipboard(copyText).catch(() => {})
+        }}
       >
         <CopyIcon className="size-3.5" />
         Copy

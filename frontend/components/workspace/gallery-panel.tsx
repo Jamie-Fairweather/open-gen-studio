@@ -386,7 +386,12 @@ const GalleryTile = memo(function GalleryTile({
               !item.favorite && TILE_ACTIONS_VISIBLE
             )}
             tabIndex={actionTabIndex}
-            onClick={() => void onFavorite([item.id], !item.favorite)}
+            onClick={() => {
+              // The store shows its own failure.
+              Promise.resolve(onFavorite([item.id], !item.favorite)).catch(
+                () => {}
+              )
+            }}
             aria-label="Favourite"
             aria-pressed={item.favorite}
           >
@@ -486,7 +491,10 @@ export function RevealInExplorerButton({
           "bg-popover shadow-md before:hidden dark:bg-popover",
           className
         )}
-        onClick={() => void onReveal()}
+        onClick={() => {
+          // The store shows its own failure.
+          Promise.resolve(onReveal()).catch(() => {})
+        }}
         aria-label="Reveal in Explorer"
       >
         <FolderOpenIcon />
@@ -1077,7 +1085,12 @@ export function GalleryBrowser({
                 allFavorite ? "Remove from favourites" : "Add to favourites"
               }
               disabled={picked.length === 0}
-              onClick={() => void onFavorite(picked, !allFavorite)}
+              onClick={() => {
+                // The store shows its own failure.
+                Promise.resolve(onFavorite(picked, !allFavorite)).catch(
+                  () => {}
+                )
+              }}
             >
               <StarIcon
                 className={cn(allFavorite && "fill-warning text-warning")}
@@ -1088,7 +1101,10 @@ export function GalleryBrowser({
             <PickAction
               label="Export to folder"
               disabled={picked.length === 0}
-              onClick={() => void onExport(picked)}
+              onClick={() => {
+                // The store shows its own failure.
+                Promise.resolve(onExport(picked)).catch(() => {})
+              }}
             >
               <FolderDownIcon />
             </PickAction>

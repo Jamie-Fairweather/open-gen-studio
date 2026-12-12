@@ -70,9 +70,10 @@ export function StudioUpscaleDialog() {
       installingId={installingId}
       queuedIds={queuedIds}
       pendingIds={pendingIds}
-      onInstallModel={(id) => void s.beginUpscaleInstall(id)}
-      onEnsureUsdu={() => void s.beginUsduInstall()}
-      onUpscale={(item, request) => void s.upscale(item, request)}
+      // The installs and the upscale each show their own failure.
+      onInstallModel={(id) => s.beginUpscaleInstall(id).catch(() => {})}
+      onEnsureUsdu={() => s.beginUsduInstall().catch(() => {})}
+      onUpscale={(item, request) => s.upscale(item, request).catch(() => {})}
     />
   )
 }

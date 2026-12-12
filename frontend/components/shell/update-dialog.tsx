@@ -43,8 +43,12 @@ const BUSY_NAME: Record<UpdateBusy, string> = {
 }
 
 // The install actions never reject: a failure shows in the dialog as the `error` state.
-const install = () => void startUpdateInstall(flushBeforeExit)
-const installAfter = () => void installAfterCurrentWork(flushBeforeExit)
+const install = () => {
+  startUpdateInstall(flushBeforeExit).catch(() => {})
+}
+const installAfter = () => {
+  installAfterCurrentWork(flushBeforeExit).catch(() => {})
+}
 
 function skip() {
   skipUpdate().catch((e) => notifyHostError(e, "Couldn't skip this version"))

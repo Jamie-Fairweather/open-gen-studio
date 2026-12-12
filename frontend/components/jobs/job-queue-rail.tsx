@@ -209,7 +209,8 @@ export function JobQueueRail() {
         open={clearConfirmOpen}
         onOpenChange={setClearConfirmOpen}
         queue={jobQueue}
-        onClear={(waitingOnly) => void clearQueue(waitingOnly)}
+        // clearQueue shows its own failure.
+        onClear={(waitingOnly) => clearQueue(waitingOnly).catch(() => {})}
       />
     </div>
   )

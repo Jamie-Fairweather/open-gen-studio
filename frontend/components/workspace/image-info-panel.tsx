@@ -31,7 +31,10 @@ function CopyButton({ what, text }: { what: string; text: string }) {
         variant="ghost"
         className="size-7 shrink-0"
         aria-label={`Copy ${what}`}
-        onClick={() => void copyText(text)}
+        onClick={() => {
+          // copyText shows its own failure.
+          copyText(text).catch(() => {})
+        }}
       >
         <CopyIcon className="size-3.5" />
       </Button>
@@ -150,7 +153,10 @@ export function ImageInfoPanel({
           size="sm"
           variant="ghost"
           className="h-8 gap-1.5"
-          onClick={() => void copyText(imageInfoText(info))}
+          onClick={() => {
+            // copyText shows its own failure.
+            copyText(imageInfoText(info)).catch(() => {})
+          }}
         >
           <CopyIcon className="size-3.5" />
           Copy all

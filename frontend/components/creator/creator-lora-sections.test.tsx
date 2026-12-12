@@ -34,13 +34,21 @@ vi.mock("./creator-thumbnail-field", () => ({
     <div>
       <button
         type="button"
-        onClick={() =>
-          void onPick({ bytes: new Uint8Array([1]), previewUrl: "blob:n" })
-        }
+        onClick={() => {
+          // Like the real field, which awaits it: the form's handler shows its own failure.
+          Promise.resolve(
+            onPick({ bytes: new Uint8Array([1]), previewUrl: "blob:n" })
+          ).catch(() => {})
+        }}
       >
         pick
       </button>
-      <button type="button" onClick={() => void onClear()}>
+      <button
+        type="button"
+        onClick={() => {
+          Promise.resolve(onClear()).catch(() => {})
+        }}
+      >
         clear
       </button>
     </div>

@@ -138,7 +138,10 @@ export function SettingsAboutCard() {
             type="button"
             size="sm"
             variant="outline"
-            onClick={() => void openLogs()}
+            onClick={() => {
+              // openLogs shows its own failure.
+              openLogs().catch(() => {})
+            }}
           >
             <ScrollTextIcon />
             Open logs folder
@@ -147,7 +150,10 @@ export function SettingsAboutCard() {
             type="button"
             size="sm"
             variant="outline"
-            onClick={() => void copyDiagnostics()}
+            onClick={() => {
+              // copyDiagnostics shows its own failure.
+              copyDiagnostics().catch(() => {})
+            }}
           >
             <ClipboardCopyIcon />
             Copy diagnostics

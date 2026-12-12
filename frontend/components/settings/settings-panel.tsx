@@ -317,7 +317,8 @@ export function SettingsPanel({
             <SettingsStartModeCard
               startIn={startIn}
               saving={startInSaving || (isTauri() && !settingsLoaded)}
-              onChange={(next) => void saveStartIn(next)}
+              // Each save shows its own failure.
+              onChange={(next) => saveStartIn(next).catch(() => {})}
             />
           ) : null}
           <SettingsGpuCard
@@ -330,7 +331,10 @@ export function SettingsPanel({
             canChangeVendor={canChangeVendor}
             overrideBusy={overrideBusy}
             onChangeGpu={() => setChangeGpuOpen(true)}
-            onSaveNvidiaOverride={(next) => void saveNvidiaOverride(next)}
+            // Each save shows its own failure.
+            onSaveNvidiaOverride={(next) =>
+              saveNvidiaOverride(next).catch(() => {})
+            }
           />
           <SettingsModelsCard onBrowseModels={onBrowseModels} />
           <SettingsSwitchCard
@@ -338,7 +342,8 @@ export function SettingsPanel({
             description="On NVIDIA RTX 20-series cards and newer, some Blueprints download smaller versions of their model files (int8, and nvfp4 on RTX 50-series), which take less disk space and memory. Turn this off to always get the standard files. AMD and Intel cards always get the standard files, and files you already installed keep being used."
             enabled={smallerModelFiles}
             saving={smallerModelFilesSaving || (isTauri() && !settingsLoaded)}
-            onChange={(next) => void saveSmallerModelFiles(next)}
+            // Each save shows its own failure.
+            onChange={(next) => saveSmallerModelFiles(next).catch(() => {})}
           />
           <SettingsStorageCard
             onUploadsCleaned={onToolUploadsCleaned}
@@ -363,7 +368,8 @@ export function SettingsPanel({
               saving={launchSaving}
               runtimeBusy={runtimeBusy}
               activeJobCount={activeJobCount ?? 0}
-              onChange={(next) => void saveLaunch(next)}
+              // Each save shows its own failure.
+              onChange={(next) => saveLaunch(next).catch(() => {})}
               onRestart={onRestartComfy}
             />
           ) : null}
@@ -372,14 +378,16 @@ export function SettingsPanel({
             description="Shows a system notification when images or installs finish while Open Gen Studio is in the background."
             enabled={notifyWhenDone}
             saving={notifySaving || (isTauri() && !settingsLoaded)}
-            onChange={(next) => void saveNotifyWhenDone(next)}
+            // Each save shows its own failure.
+            onChange={(next) => saveNotifyWhenDone(next).catch(() => {})}
           />
           <SettingsSwitchCard
             title="Add prompt and settings to saved images"
             description="When you export, save as or drag out an image, its prompt, negative prompt, seed, steps and other settings go into the file, in the same form as Automatic1111. Sites like Civitai read them from there. Your gallery copy is never changed."
             enabled={exportParameters}
             saving={exportParametersSaving || (isTauri() && !settingsLoaded)}
-            onChange={(next) => void saveExportParameters(next)}
+            // Each save shows its own failure.
+            onChange={(next) => saveExportParameters(next).catch(() => {})}
           />
           <SettingsTokenCard
             title="Hugging Face"

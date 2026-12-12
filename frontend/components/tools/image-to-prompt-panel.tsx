@@ -393,7 +393,10 @@ export function ImageToPromptPanel() {
             variant="secondary"
             className="min-h-9 gap-1.5"
             disabled={busy || full}
-            onClick={() => void pasteFromClipboard()}
+            onClick={() => {
+              // The paste shows its own failure (error).
+              pasteFromClipboard().catch(() => {})
+            }}
           >
             <ClipboardPasteIcon className="size-3.5" />
             Paste
@@ -446,7 +449,10 @@ export function ImageToPromptPanel() {
                   variant="ghost"
                   className="min-h-9 w-full"
                   disabled={loadingMore}
-                  onClick={() => void showMore()}
+                  onClick={() => {
+                    // A page that fails to load shows its own failure.
+                    showMore().catch(() => {})
+                  }}
                 >
                   {loadingMore ? "Loading…" : "Show more"}
                 </Button>

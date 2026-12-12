@@ -70,7 +70,10 @@ export function RuntimeStartBanner() {
           <Button
             size="sm"
             variant="outline"
-            onClick={() => void copyDiagnostics(explained)}
+            onClick={() => {
+              // copyDiagnostics shows its own failure.
+              copyDiagnostics(explained).catch(() => {})
+            }}
           >
             Copy diagnostics
           </Button>
@@ -88,7 +91,10 @@ export function RuntimeStartBanner() {
           <Button
             size="sm"
             disabled={runtimeBusy}
-            onClick={() => void handleStartComfy()}
+            onClick={() => {
+              // handleStartComfy shows its own failure.
+              handleStartComfy().catch(() => {})
+            }}
           >
             Start again
           </Button>

@@ -248,6 +248,11 @@ export function FirstRunOverlay() {
     ).catch(() => {})
   }
 
+  /** {@link send} from a handler. It never rejects: a failed save of the step is ignored. */
+  function sendNow(...events: FirstRunWizardEvent[]) {
+    send(...events).catch(() => {})
+  }
+
   /**
    * Blueprint step's Continue. A pick that needs an account first runs the token and
    * licence dialogs here in setup; a cancel stays on the picks. A pick that needs no
@@ -291,7 +296,7 @@ export function FirstRunOverlay() {
     }
   }
 
-  const goBack = () => void send({ type: "back" })
+  const goBack = () => sendNow({ type: "back" })
   const hasBack =
     firstRunBackStep(
       { step: stage.stageStep, startMode: wizard.startMode },
@@ -326,7 +331,7 @@ export function FirstRunOverlay() {
           <SpecsStep
             systemSpecs={systemSpecs}
             gpuProblem={gpuUnsupportedReason(gpu)}
-            onContinue={() => void send({ type: "continue" })}
+            onContinue={() => sendNow({ type: "continue" })}
           />
         )
       case "mode":
@@ -334,9 +339,12 @@ export function FirstRunOverlay() {
           <StartModeStep
             selected={wizard.startMode}
             onSelect={(mode) =>
-              void send({ type: "select-start-mode", startMode: mode })
+              sendNow({ type: "select-start-mode", startMode: mode })
             }
-            onContinue={(mode) => void continueFromStartMode(mode)}
+            onContinue={(mode) => {
+              // It goes through send, which never rejects.
+              continueFromStartMode(mode).catch(() => {})
+            }}
             onBack={hasBack ? goBack : undefined}
           />
         )
@@ -380,10 +388,13 @@ export function FirstRunOverlay() {
               accountDeclinedId === wizard.blueprintId
             }
             onSelect={(id) =>
-              void send({ type: "select-blueprint", blueprintId: id })
+              sendNow({ type: "select-blueprint", blueprintId: id })
             }
             onRetryCatalog={retryCatalog}
-            onContinue={() => void continueFromBlueprint()}
+            onContinue={() => {
+              // The account checks show their own failure, and send never rejects.
+              continueFromBlueprint().catch(() => {})
+            }}
             onBack={goBack}
           />
         )
@@ -394,13 +405,13 @@ export function FirstRunOverlay() {
             loadError={chatModelsError}
             selectedId={wizard.chatModelId}
             onSelect={(id) =>
-              void send({ type: "select-chat-model", chatModelId: id })
+              sendNow({ type: "select-chat-model", chatModelId: id })
             }
             onRetry={retryChatModels}
             // The step shows the recommended model as picked until the user picks one,
             // so Continue records what it shows before moving on.
             onContinue={(id) =>
-              void send(
+              sendNow(
                 { type: "select-chat-model", chatModelId: id },
                 { type: "continue" }
               )
@@ -422,9 +433,12 @@ export function FirstRunOverlay() {
             onRetry={install.retry}
             setupJobStatus={install.status.setupJob?.status ?? null}
             controlBusy={install.controlBusy}
-            onPause={() => void install.pause()}
-            onResume={() => void install.resume()}
-            onChangeBlueprint={() => void install.changeBlueprint(goBack)}
+            // Pause, Resume and Change Blueprint each show their own failure.
+            onPause={() => install.pause().catch(() => {})}
+            onResume={() => install.resume().catch(() => {})}
+            onChangeBlueprint={() =>
+              install.changeBlueprint(goBack).catch(() => {})
+            }
           />
         )
     }

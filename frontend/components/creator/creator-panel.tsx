@@ -298,7 +298,10 @@ export function CreatorPanel({
               variant="outline"
               size="sm"
               className="before:hidden"
-              onClick={() => void handleReveal()}
+              onClick={() => {
+                // handleReveal shows its own failure.
+                handleReveal().catch(() => {})
+              }}
             >
               <FolderOpenIcon />
               Reveal folder
@@ -491,7 +494,10 @@ export function CreatorPanel({
             </AlertDialogClose>
             <AlertDialogClose
               render={<Button variant="destructive" />}
-              onClick={() => void confirmDelete()}
+              onClick={() => {
+                // confirmDelete shows its own failure.
+                confirmDelete().catch(() => {})
+              }}
             >
               Delete
             </AlertDialogClose>

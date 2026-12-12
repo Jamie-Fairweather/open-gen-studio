@@ -191,7 +191,7 @@ export async function checkForUpdates({
 export function scheduleLaunchUpdateCheck(): () => void {
   // checkForUpdates never rejects: the launch check's failures are silent by design.
   const timer = setTimeout(
-    () => void checkForUpdates({ manual: false }),
+    () => checkForUpdates({ manual: false }).catch(() => {}),
     LAUNCH_CHECK_DELAY_MS
   )
   return () => clearTimeout(timer)

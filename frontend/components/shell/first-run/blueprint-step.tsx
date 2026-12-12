@@ -165,7 +165,10 @@ export function BlueprintStep({
               type="button"
               variant="outline"
               disabled={retrying || stageBusy}
-              onClick={() => void retry()}
+              onClick={() => {
+                // The retry shows its own failure (catalogError).
+                retry().catch(() => {})
+              }}
             >
               {retrying ? "Retrying…" : "Retry"}
             </Button>

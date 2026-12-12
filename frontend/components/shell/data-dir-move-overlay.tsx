@@ -123,7 +123,15 @@ export function DataDirMoveOverlay() {
             <p className="text-sm break-words text-muted-foreground select-text">
               {message}
             </p>
-            <Button onClick={() => void getCurrentWindow().close()}>
+            <Button
+              onClick={() => {
+                getCurrentWindow()
+                  .close()
+                  .catch((e: unknown) =>
+                    notifyHostError(e, "Couldn't close the window")
+                  )
+              }}
+            >
               Close Open Gen Studio
             </Button>
           </div>

@@ -350,7 +350,10 @@ export function SettingsStorageCard({
               type="button"
               variant="destructive"
               disabled={removing}
-              onClick={() => void removeEverything()}
+              onClick={() => {
+                // removeEverything shows its own failure.
+                removeEverything().catch(() => {})
+              }}
             >
               {removing ? "Stopping…" : "Remove everything and quit"}
             </Button>

@@ -128,8 +128,10 @@ describe("BlueprintStep", () => {
   it("suggests the no-account pick after the user backs out of the token dialogs", async () => {
     const user = userEvent.setup()
     const onSelect = vi.fn()
-    const { rerender } = renderStep(24, false, {
-      selectedId: "flux3-image-klein",
+    // 8 GB: FLUX 3 Image Klein (16 GB here) doesn't fit, so the Z-Image Turbo backup is
+    // recommended, and it is the featured pick that needs no account.
+    const { rerender } = renderStep(8, false, {
+      selectedId: "krea2-turbo",
       onSelect,
     })
     // Nothing declined yet: no suggestion.
@@ -139,9 +141,9 @@ describe("BlueprintStep", () => {
       <BlueprintStep
         catalog={catalog}
         catalogError={null}
-        vramGb={24}
+        vramGb={8}
         sizesProbing={false}
-        selectedId="flux3-image-klein"
+        selectedId="krea2-turbo"
         accountDeclined
         onSelect={onSelect}
         onRetryCatalog={async () => {}}

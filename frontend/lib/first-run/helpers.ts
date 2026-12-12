@@ -72,6 +72,10 @@ export const FIRST_RUN_RECOMMENDED: {
   blurb: string
 }[] = [
   {
+    id: "ideogram4-6",
+    blurb: "Crisp, readable text and clean layouts. Needs 16 GB.",
+  },
+  {
     id: "flux3-image-klein",
     blurb: "Top quality in a small model. Runs from 8 GB.",
   },
@@ -79,9 +83,19 @@ export const FIRST_RUN_RECOMMENDED: {
     id: "krea2-turbo",
     blurb: "Fast, with a natural photo look.",
   },
+]
+
+/**
+ * Backup picks: they join Recommended, after the featured ones, only when a featured pick
+ * is too big for the detected GPU (`partitionRecommended`).
+ */
+export const FIRST_RUN_BACKUP: {
+  id: string
+  blurb: string
+}[] = [
   {
     id: "z-image-turbo",
-    blurb: "Open licence. No Hugging Face account needed.",
+    blurb: "Fast and light. Runs from 8 GB.",
   },
 ]
 
@@ -477,7 +491,8 @@ export function noAccountPick(
 /**
  * Split first-run packs into featured ids vs the rest (name-sorted). A featured pack that
  * needs more VRAM than `vramGb` drops into the rest, so an 8 GB user is never told to start
- * with a 16 GB model. Unknown VRAM keeps every featured pack.
+ * with a 16 GB model; the backup picks ({@link FIRST_RUN_BACKUP}) that fit then join the
+ * end of Recommended. Unknown VRAM keeps every featured pack and adds no backups.
  */
 export function partitionRecommended(
   blueprints: Blueprint[],
@@ -487,11 +502,14 @@ export function partitionRecommended(
   rest: Blueprint[]
 } {
   const byId = new Map(blueprints.map((bp) => [bp.id, bp]))
-  const recommended: Blueprint[] = []
-  for (const { id } of FIRST_RUN_RECOMMENDED) {
-    const bp = byId.get(id)
-    if (bp && blueprintVramFit(bp.minimumVramGb, vramGb) !== "needs-more") {
-      recommended.push(bp)
+  const fits = (bp: Blueprint) =>
+    blueprintVramFit(bp.minimumVramGb, vramGb) !== "needs-more"
+  const featured = FIRST_RUN_RECOMMENDED.flatMap(({ id }) => byId.get(id) ?? [])
+  const recommended = featured.filter(fits)
+  if (recommended.length < featured.length) {
+    for (const { id } of FIRST_RUN_BACKUP) {
+      const bp = byId.get(id)
+      if (bp && fits(bp)) recommended.push(bp)
     }
   }
   const recommendedIds = new Set(recommended.map((bp) => bp.id))
@@ -503,7 +521,10 @@ export function partitionRecommended(
 
 /** Marketing blurb for a featured first-run Blueprint id. */
 export function recommendedBlurb(id: string): string | null {
-  return FIRST_RUN_RECOMMENDED.find((r) => r.id === id)?.blurb ?? null
+  return (
+    [...FIRST_RUN_RECOMMENDED, ...FIRST_RUN_BACKUP].find((r) => r.id === id)
+      ?.blurb ?? null
+  )
 }
 
 /** Display GB for Hardware copy; floors so 15.6GB cannot look like 16. */

@@ -29,13 +29,13 @@ Keep the Partner Center product type as **MSIX or PWA app** (not EXE/MSI).
 bun run desktop:pack:msix
 ```
 
-This runs `tauri build` (with `packaging/tauri.unsigned.conf.json`: the Store updates MSIX installs, so no signed updater files and no signing key are needed), stages `open-gen-studio.exe`, the bundle resources listed in `backend/tauri.conf.json` (`blueprints/`, `loras/`) and Store logos, then `winapp pack` into:
+This runs `tauri build` (with `packaging/tauri.unsigned.conf.json`: the Store updates MSIX installs, so no signed updater files and no signing key are needed), stages `open-gen-studio.exe`, the bundle resources listed in `backend/tauri.conf.json` (`official/blueprints/`, `official/loras/`) and Store logos, then `winapp pack` into:
 
 `packaging/msix/out/OpenGenStudio_<version>_x64.msix`
 
 The resources are copied from their sources in `content/`, the same files `tauri build` bundles. They are never taken from `backend/target/release/`, which keeps files from earlier builds (a deleted Blueprint would ship again).
 
-The pack script **refuses to continue** if staged `blueprints/` or `loras/` have no `manifest.json` files (an empty catalog fails Store certification on the first-run Blueprint picker).
+The pack script **refuses to continue** if staged `official/blueprints/` or `official/loras/` have no `manifest.json` files (an empty catalog fails Store certification on the first-run Blueprint picker). The catalogs live under `official/` because the library keeps its own `blueprints/` and `loras/` folders: a library in the install folder must never share them, or Remove all app data and a data-folder move would take the catalogs along.
 
 The package version comes from the app version (`0.3.0` packs as `0.3.0.0`); set it with `bun run release:version`, never in `identity.json` or `Package.appxmanifest`. Store packs refuse a pre-release version. See [release version bumps](../../docs/contributing/release-version.md#version-format).
 

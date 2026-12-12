@@ -5,7 +5,7 @@
 //! A recorded path is only ever deleted while it is still safe to: a top-level library entry
 //! ([`MIGRATE_NAMES`]) that is neither the open library nor holds it.
 
-use super::{holds_user_folder, is_inside, read_json, write_file_atomic, MIGRATE_NAMES};
+use super::{holds_kept_folder, is_inside, read_json, write_file_atomic, MIGRATE_NAMES};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -47,7 +47,7 @@ pub(super) fn record_move_leftovers(locator: &Path, paths: &[String]) -> Result<
 
 /// True when `path` may be deleted as an old copy while `library` is the open library: an
 /// absolute path to a top-level library entry, not inside the library, not holding it, and not
-/// one of the user's own folders.
+/// holding one of the user's own folders or the app's ([`super::kept_folders`]).
 fn safe_to_delete(path: &Path, library: &Path) -> bool {
     let named_like_library_entry = path
         .file_name()
@@ -58,7 +58,7 @@ fn safe_to_delete(path: &Path, library: &Path) -> bool {
         && path.parent().is_some_and(|p| p.parent().is_some())
         && !is_inside(path, library)
         && !is_inside(library, path)
-        && !holds_user_folder(path)
+        && !holds_kept_folder(path)
 }
 
 /// Recorded old copies that are still on disk and safe to delete while `library` is open.

@@ -19,6 +19,7 @@ pub(crate) use relocate::{
     drive_space, is_inside, remove_path, space_shortfall, DriveSpace, SpaceNeed,
 };
 
+use crate::official_catalogs;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::fs;
@@ -436,26 +437,59 @@ fn user_folders() -> Vec<PathBuf> {
     .collect()
 }
 
+/// The app's own folders: the running executable's folder and the catalogs shipped in it
+/// ([`official_catalogs`]). On Windows, the only platform the app runs on, Tauri's resource
+/// folder is the executable's folder, so this needs no `AppHandle`: "Remove all app data"
+/// runs in a process of its own, before Tauri starts.
+pub(crate) fn app_folders() -> Vec<PathBuf> {
+    let Some(exe_dir) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+    else {
+        return Vec::new();
+    };
+    let mut folders: Vec<PathBuf> = official_catalogs::Catalog::ALL
+        .iter()
+        .map(|catalog| catalog.bundled_dir(&exe_dir))
+        .collect();
+    folders.push(exe_dir);
+    folders
+}
+
+/// Folders that library work (a move, "Remove all app data", the Storage count and
+/// clean-ups) never deletes or moves, nor any folder holding one: the user's own folders
+/// and the app's own ([`app_folders`]). The default library is the install folder, so its
+/// entries sit right beside the app and the catalogs it ships.
+pub(crate) fn kept_folders() -> Vec<PathBuf> {
+    user_folders().into_iter().chain(app_folders()).collect()
+}
+
 /// True when deleting `path` would delete one of `folders` (it is one, or holds one).
-fn holds_any(path: &Path, folders: &[PathBuf]) -> bool {
+pub(crate) fn holds_any(path: &Path, folders: &[PathBuf]) -> bool {
     folders.iter().any(|folder| is_inside(folder, path))
 }
 
-/// True when deleting `path` would take one of the user's own folders with it. A library
+/// True when deleting `path` would take one of the [`kept_folders`] with it. A library
 /// entry is never deleted then: a library picked as, say, the home folder has a
 /// `downloads` entry that is the user's Downloads folder.
-pub(crate) fn holds_user_folder(path: &Path) -> bool {
-    holds_any(path, &user_folders())
+pub(crate) fn holds_kept_folder(path: &Path) -> bool {
+    holds_any(path, &kept_folders())
 }
 
 /// `root/name` for one of the library's own entries ([`MIGRATE_NAMES`]), or `None` when
-/// that path is (or holds) one of the user's own folders. A library folder is refused when
-/// it holds them ([`library_folder_problem`]), but an older version let the library be the
-/// home folder, whose `downloads` entry is the user's Downloads: a move, the Storage count
-/// and clean-ups must never touch that.
+/// that path is (or holds) one of the [`kept_folders`]. A library folder is refused when
+/// it holds the user's folders ([`library_folder_problem`]), but an older version let the
+/// library be the home folder, whose `downloads` entry is the user's Downloads: a move, the
+/// Storage count and clean-ups must never touch that. Nor the app's own folders, which an
+/// install-folder library would hold if the shipped catalogs ever took a library name.
 pub(crate) fn library_entry(root: &Path, name: &str) -> Option<PathBuf> {
+    library_entry_keeping(root, name, &kept_folders())
+}
+
+/// [`library_entry`] with the folders to keep given.
+pub(crate) fn library_entry_keeping(root: &Path, name: &str, kept: &[PathBuf]) -> Option<PathBuf> {
     let path = root.join(name);
-    (!holds_user_folder(&path)).then_some(path)
+    (!holds_any(&path, kept)).then_some(path)
 }
 
 pub(crate) fn paths_equal(a: &Path, b: &Path) -> bool {
@@ -1192,7 +1226,7 @@ mod tests {
             &folders
         ));
         // The temp folder (inside the real home) holds none of the user's folders.
-        assert!(!holds_user_folder(&base.join("models")));
+        assert!(!holds_kept_folder(&base.join("models")));
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -1267,6 +1301,46 @@ mod tests {
         assert_eq!(set_data_dir_destination(&loc, Some(&sub)).unwrap(), sub);
         let _ = fs::remove_dir_all(&loc);
         let _ = fs::remove_dir_all(&stuff);
+    }
+
+    #[test]
+    fn the_shipped_catalogs_never_share_a_library_name() {
+        // The default library is the install folder: a bundled folder named like a library
+        // entry would be deleted by "Remove all app data" and moved by a data-folder move.
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let resources = conf["bundle"]["resources"].as_object().unwrap();
+        assert!(!resources.is_empty());
+        for target in resources.values() {
+            let target = Path::new(target.as_str().unwrap());
+            let top = target.components().next().unwrap().as_os_str();
+            let top = top.to_str().unwrap();
+            assert!(
+                !is_library_name(top),
+                "{} is a library name",
+                target.display()
+            );
+        }
+        assert!(!is_library_name(official_catalogs::RESOURCE_FOLDER));
+    }
+
+    #[test]
+    fn the_apps_own_folders_are_kept() {
+        let exe_dir = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let app = app_folders();
+        assert!(app.contains(&exe_dir));
+        for catalog in official_catalogs::Catalog::ALL {
+            assert!(app.contains(&catalog.bundled_dir(&exe_dir)), "{catalog:?}");
+        }
+        // A library entry holding the app's folder is never one of its entries.
+        let parent = exe_dir.parent().unwrap();
+        let name = exe_dir.file_name().unwrap().to_str().unwrap();
+        assert_eq!(library_entry(parent, name), None);
+        assert!(holds_kept_folder(&exe_dir));
     }
 
     #[test]

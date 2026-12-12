@@ -5,8 +5,9 @@
 
 .DESCRIPTION
   Builds (unless -SkipBuild), copies open-gen-studio.exe and the bundle resources listed in
-  backend/tauri.conf.json (blueprints, loras) into a clean staging folder, applies Partner
-  Center identity from identity.json, and runs `winapp pack` without a production
+  backend/tauri.conf.json (official/blueprints, official/loras) into a clean staging
+  folder, applies Partner Center identity from identity.json, and runs `winapp pack`
+  without a production
   certificate (the Store signs on submission).
 
   The package version comes from the app version (scripts/release-version.mjs --msix), so
@@ -317,8 +318,8 @@ Copy-Item -LiteralPath $exePath -Destination (Join-Path $StagingDir "open-gen-st
 Copy-BundleResources -Destination $StagingDir
 
 Write-Host "==> Validating staged catalogs"
-Assert-StagedCatalog -Dir (Join-Path $StagingDir "blueprints") -Label "blueprints"
-Assert-StagedCatalog -Dir (Join-Path $StagingDir "loras") -Label "loras"
+Assert-StagedCatalog -Dir (Join-Path $StagingDir "official\blueprints") -Label "official/blueprints"
+Assert-StagedCatalog -Dir (Join-Path $StagingDir "official\loras") -Label "official/loras"
 
 Stage-Assets -AssetsDest (Join-Path $StagingDir "Assets")
 Write-StagedManifest -TemplatePath $ManifestTemplate -DestinationPath (Join-Path $StagingDir "Package.appxmanifest") -Identity $identity -Version $version

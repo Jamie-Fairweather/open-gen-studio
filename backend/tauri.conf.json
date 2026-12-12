@@ -75,8 +75,8 @@
       }
     },
     "resources": {
-      "../content/blueprints/": "blueprints/",
-      "../content/loras/": "loras/"
+      "../content/blueprints/": "official/blueprints/",
+      "../content/loras/": "official/loras/"
     },
     "icon": [
       "icons/32x32.png",

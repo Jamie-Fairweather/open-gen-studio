@@ -1,43 +1,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use tauri::path::BaseDirectory;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
-/// Resolve the Official blueprints directory (bundled resources, with repo fallback in dev).
+/// The Official Blueprints folder (bundled resources; the repo's `content/` in dev builds).
+///
+/// # Errors
+/// When the folder can't be found.
 pub fn official_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-
-    // In dev, prefer the live repo folder so newly added files (e.g. thumbnail.png)
-    // show up without waiting for Tauri to re-copy bundled resources into target/.
-    #[cfg(debug_assertions)]
-    {
-        candidates.push(
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("..")
-                .join("content")
-                .join("blueprints"),
-        );
-    }
-
-    for rel in ["blueprints", "_up_/blueprints"] {
-        if let Ok(p) = app.path().resolve(rel, BaseDirectory::Resource) {
-            candidates.push(p);
-        }
-    }
-    if let Ok(resource) = app.path().resource_dir() {
-        candidates.push(resource.join("_up_").join("blueprints"));
-        candidates.push(resource.join("blueprints"));
-    }
-
-    // Intentionally no release fallback to CARGO_MANIFEST_DIR — that path only
-    // exists on the build machine and masked empty Store packages in certification.
-
-    for path in candidates {
-        if path.is_dir() {
-            return Ok(path);
-        }
-    }
-    Err("Official blueprints directory not found".into())
+    crate::official_catalogs::official_dir(app, crate::official_catalogs::Catalog::Blueprints)
 }
 
 /// User-created blueprints live under app data - never under Official.

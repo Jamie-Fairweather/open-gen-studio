@@ -318,8 +318,10 @@ export function MediaWorkspace() {
                       onModelChange: controlNet.setControlModel,
                       strength: controlNet.controlStrength,
                       onStrengthChange: controlNet.setControlStrength,
-                      onFile: (file) =>
-                        void controlNet.handleControlImageFile(file),
+                      onFile: (file) => {
+                        // The upload shows its own failure.
+                        controlNet.handleControlImageFile(file).catch(() => {})
+                      },
                       onPasteImage: () => {
                         // The paste shows its own failure.
                         controlNet.handleControlImagePaste().catch(() => {})
@@ -327,8 +329,10 @@ export function MediaWorkspace() {
                       onClear: () => controlNet.setControlImage(null),
                       // The store's own function: stable, so the frame's first-load effect runs once.
                       onRefreshModels: controlNet.loadControlNetModels,
-                      onOpenModelsFolder: () =>
-                        void controlNet.openControlNetModelsFolder(),
+                      onOpenModelsFolder: () => {
+                        // Opening the folder shows its own failure.
+                        controlNet.openControlNetModelsFolder().catch(() => {})
+                      },
                       preprocessors: installedNode("controlnet_aux"),
                     }
                   : undefined
@@ -347,8 +351,12 @@ export function MediaWorkspace() {
                       onStrengthChange: styleReference.setStyleStrength,
                       method: styleReference.styleMethod,
                       onMethodChange: styleReference.setStyleMethod,
-                      onFile: (file) =>
-                        void styleReference.handleStyleImageFile(file),
+                      onFile: (file) => {
+                        // The upload shows its own failure.
+                        styleReference
+                          .handleStyleImageFile(file)
+                          .catch(() => {})
+                      },
                       onPasteImage: () => {
                         // The paste shows its own failure.
                         styleReference.handleStyleImagePaste().catch(() => {})
@@ -416,11 +424,16 @@ export function MediaWorkspace() {
           open={stage.lightboxOpen}
           onOpenChange={stage.setLightboxOpen}
           src={stage.stageSrc}
+          // A page that fails to load while stepping shows its own failure.
           onPrevious={
-            stage.canStepBack ? () => void stage.stepStage(-1) : undefined
+            stage.canStepBack
+              ? () => stage.stepStage(-1).catch(() => {})
+              : undefined
           }
           onNext={
-            stage.canStepForward ? () => void stage.stepStage(1) : undefined
+            stage.canStepForward
+              ? () => stage.stepStage(1).catch(() => {})
+              : undefined
           }
           onDelete={
             stageItem ? () => stage.deleteGalleryItem(stageItem.id) : undefined

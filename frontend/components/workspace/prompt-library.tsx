@@ -147,7 +147,10 @@ export function PromptLibrary({
           size="xs"
           variant="outline"
           disabled={!current || currentSaved}
-          onClick={() => void saveCurrent()}
+          onClick={() => {
+            // saveCurrent shows its own failure.
+            saveCurrent().catch(() => {})
+          }}
         >
           <StarIcon className={cn(currentSaved && "fill-current")} />
           {currentSaved ? "Saved" : "Save prompt"}
@@ -211,7 +214,10 @@ export function PromptLibrary({
                     className="mt-1 shrink-0"
                     aria-label="Star prompt"
                     aria-pressed={saved}
-                    onClick={() => void toggleSaved(entry)}
+                    onClick={() => {
+                      // toggleSaved shows its own failure.
+                      toggleSaved(entry).catch(() => {})
+                    }}
                   >
                     <StarIcon
                       className={cn(saved && "fill-current text-primary")}
@@ -224,7 +230,10 @@ export function PromptLibrary({
                       variant="ghost"
                       className="mt-1 shrink-0 text-muted-foreground"
                       aria-label="Remove from recent"
-                      onClick={() => void forget(entry)}
+                      onClick={() => {
+                        // forget shows its own failure.
+                        forget(entry).catch(() => {})
+                      }}
                     >
                       <XIcon />
                     </Button>

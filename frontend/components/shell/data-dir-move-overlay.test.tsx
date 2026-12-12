@@ -70,6 +70,8 @@ import {
   markDataDirMoveRestartNeeded,
   updateDataDirMove,
 } from "@/lib/data-dir-move"
+import { notifyHostError } from "@/lib/host-error"
+import { withErrorText } from "@/test/mocks/host-error"
 import { DataDirMoveOverlay } from "./data-dir-move-overlay"
 
 describe("DataDirMoveOverlay", () => {
@@ -189,6 +191,24 @@ describe("DataDirMoveOverlay", () => {
       .setup()
       .click(screen.getByRole("button", { name: "Close Open Gen Studio" }))
     expect(win.close).toHaveBeenCalled()
+  })
+
+  it("says why when Close Open Gen Studio fails", async () => {
+    win.close.mockRejectedValueOnce(new Error("denied"))
+    beginDataDirMove()
+    render(<DataDirMoveOverlay />)
+    act(() => {
+      markDataDirMoveRestartNeeded("D:/Library")
+    })
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Close Open Gen Studio" }))
+    await waitFor(() =>
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("denied"),
+        "Couldn't close the window"
+      )
+    )
   })
 
   it("pulses while a stage has nothing to count yet", () => {

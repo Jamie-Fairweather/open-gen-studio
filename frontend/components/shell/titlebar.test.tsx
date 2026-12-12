@@ -118,6 +118,19 @@ describe("Titlebar", () => {
     expect(win.close).toHaveBeenCalled()
   })
 
+  it("says why when Minimize fails", async () => {
+    const user = userEvent.setup()
+    render(<Titlebar />)
+    win.minimize.mockRejectedValueOnce(new Error("denied"))
+    await user.click(screen.getByRole("button", { name: "Minimize" }))
+    await waitFor(() =>
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("denied"),
+        "Couldn't minimize the window"
+      )
+    )
+  })
+
   it("blocks close while a data folder move is in progress", async () => {
     const user = userEvent.setup()
     beginDataDirMove("Moving…")

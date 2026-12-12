@@ -41,7 +41,10 @@ export function SettingsGalleryCard({
           size="sm"
           variant="outline"
           disabled={scanning}
-          onClick={() => void rescan()}
+          onClick={() => {
+            // The rescan shows its own failure.
+            rescan().catch(() => {})
+          }}
         >
           <FolderSearchIcon />
           {scanning ? "Scanning…" : "Rescan gallery folder"}

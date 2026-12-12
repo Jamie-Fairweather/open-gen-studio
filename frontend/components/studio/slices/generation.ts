@@ -373,7 +373,11 @@ export const createGenerationSlice: StateCreator<
           type: "info",
           action: {
             label: "Install",
-            onClick: () => void get().beginMissingModelsInstall(missing),
+            // Each install shows its own failure.
+            onClick: () =>
+              get()
+                .beginMissingModelsInstall(missing)
+                .catch(() => {}),
           },
         })
         return
@@ -416,7 +420,11 @@ export const createGenerationSlice: StateCreator<
           type: "info",
           action: {
             label: "Download",
-            onClick: () => void get().beginControlModelInstall(row.id),
+            // The install shows its own failure.
+            onClick: () =>
+              get()
+                .beginControlModelInstall(row.id)
+                .catch(() => {}),
           },
         })
         return

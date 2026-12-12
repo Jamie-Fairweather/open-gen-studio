@@ -25,7 +25,10 @@ export function HostErrorActions({
           type="button"
           size="xs"
           variant="outline"
-          onClick={() => void openLogs()}
+          onClick={() => {
+            // openLogs shows its own failure.
+            openLogs().catch(() => {})
+          }}
         >
           <ScrollTextIcon className="size-3.5" />
           Open logs
@@ -35,7 +38,10 @@ export function HostErrorActions({
         type="button"
         size="xs"
         variant="outline"
-        onClick={() => void copyDiagnostics(error)}
+        onClick={() => {
+          // copyDiagnostics shows its own failure.
+          copyDiagnostics(error).catch(() => {})
+        }}
       >
         <ClipboardCopyIcon className="size-3.5" />
         Copy diagnostics

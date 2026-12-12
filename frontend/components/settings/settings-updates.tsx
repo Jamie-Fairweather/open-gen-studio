@@ -24,7 +24,9 @@ const NO_CHECK_TEXT: Record<Exclude<UpdateChannel, "direct">, string> = {
 }
 
 // Never rejects: a failed check shows in place as the `error` state.
-const check = () => void checkForUpdates({ manual: true })
+const check = () => {
+  checkForUpdates({ manual: true }).catch(() => {})
+}
 
 /**
  * Settings → About's updates line. A direct-download install gets "Check for updates" and
@@ -39,7 +41,9 @@ export function SettingsUpdates() {
   )
 
   // Never rejects (it answers `dev` when the host can't say); the answer lands in the snapshot.
-  useEffect(() => void updateChannel(), [])
+  useEffect(() => {
+    updateChannel().catch(() => {})
+  }, [])
 
   if (channel === null) return null
   if (channel !== "direct") {

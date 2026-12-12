@@ -185,7 +185,13 @@ vi.mock("@/components/dialogs", () => ({
   GpuVendorDialog: (p: NonNullable<typeof gpuDialog.props>) => {
     gpuDialog.props = p
     return (
-      <button type="button" onClick={() => void p.onConfirm("nvidia")}>
+      <button
+        type="button"
+        onClick={() => {
+          // The real dialog shows a failed save in place.
+          p.onConfirm("nvidia").catch(() => {})
+        }}
+      >
         gpu-ok
       </button>
     )

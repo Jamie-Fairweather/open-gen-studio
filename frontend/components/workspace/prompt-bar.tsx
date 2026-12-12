@@ -933,7 +933,10 @@ export function StudioPromptBar() {
       onUsePrompt={prompt.applyLibraryPrompt}
       onStartImageFile={
         prompt.canVary
-          ? (file) => void prompt.handleStartImageFile(file)
+          ? (file) => {
+              // The upload shows its own failure.
+              prompt.handleStartImageFile(file).catch(() => {})
+            }
           : undefined
       }
       onPasteStartImage={

@@ -144,7 +144,10 @@ function ChatModelMissing({
                 type="button"
                 size="sm"
                 className="min-h-9 gap-1.5"
-                onClick={() => void gate.install(model.id)}
+                onClick={() => {
+                  // The install shows its own failure (installError).
+                  gate.install(model.id).catch(() => {})
+                }}
               >
                 <DownloadIcon className="size-3.5" />
                 Install {model.name}
@@ -159,7 +162,10 @@ function ChatModelMissing({
               size="sm"
               variant="outline"
               className="min-h-9 gap-1.5"
-              onClick={() => void gate.refresh()}
+              onClick={() => {
+                // The check shows its own failure (installError).
+                gate.refresh().catch(() => {})
+              }}
             >
               <RotateCwIcon className="size-3.5" />
               Check again

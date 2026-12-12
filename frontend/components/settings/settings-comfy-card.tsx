@@ -98,7 +98,10 @@ export function SettingsComfyCard({
                   variant="ghost"
                   className="-my-1 size-6 shrink-0"
                   aria-label="Copy folder path"
-                  onClick={() => void copyText(folder)}
+                  onClick={() => {
+                    // copyText shows its own failure.
+                    copyText(folder).catch(() => {})
+                  }}
                 >
                   <CopyIcon className="size-3.5" />
                 </Button>

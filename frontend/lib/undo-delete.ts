@@ -104,7 +104,8 @@ export function scheduleUndoableDelete({
       committing.delete(sent)
     })
   }
-  const timer = setTimeout(() => void run(), delayMs)
+  // run never rejects: a failed commit shows its own error toast.
+  const timer = setTimeout(() => run().catch(() => {}), delayMs)
   pending.set(key, { timer, toastId, members, restore, run })
   holdMembers(members)
 

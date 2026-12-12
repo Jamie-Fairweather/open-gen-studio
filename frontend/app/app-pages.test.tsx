@@ -114,7 +114,9 @@ vi.mock("@/components/settings", () => ({
       </button>
       <button
         type="button"
-        onClick={() => void (p.onRescanGallery as () => Promise<void>)()}
+        onClick={() =>
+          (p.onRescanGallery as () => Promise<void>)().catch(() => {})
+        }
       >
         rescan
       </button>

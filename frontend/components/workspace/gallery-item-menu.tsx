@@ -217,17 +217,32 @@ function GalleryItemMenuItems({
       <MenuSeparator />
       <MenuGroup>
         <MenuGroupLabel>File</MenuGroupLabel>
-        <MenuItem onClick={() => void actions.onCopy(item.id)}>
+        <MenuItem
+          onClick={() => {
+            // The store shows its own failure.
+            Promise.resolve(actions.onCopy(item.id)).catch(() => {})
+          }}
+        >
           <ClipboardIcon aria-hidden />
           Copy to clipboard
         </MenuItem>
         {onSaveAs ? (
-          <MenuItem onClick={() => void onSaveAs(item.id)}>
+          <MenuItem
+            onClick={() => {
+              // The store shows its own failure.
+              Promise.resolve(onSaveAs(item.id)).catch(() => {})
+            }}
+          >
             <DownloadIcon aria-hidden />
             Save as…
           </MenuItem>
         ) : null}
-        <MenuItem onClick={() => void actions.onReveal(item.id)}>
+        <MenuItem
+          onClick={() => {
+            // The store shows its own failure.
+            Promise.resolve(actions.onReveal(item.id)).catch(() => {})
+          }}
+        >
           <FolderOpenIcon aria-hidden />
           Show in Explorer
         </MenuItem>

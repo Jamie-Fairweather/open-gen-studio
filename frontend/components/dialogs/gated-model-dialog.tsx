@@ -128,7 +128,10 @@ function GatedModelDialogContent({
         <Button
           type="button"
           disabled={busy}
-          onClick={() => void handleConfirm()}
+          onClick={() => {
+            // The confirm shows its own failure (the store toasts each step).
+            handleConfirm().catch(() => {})
+          }}
         >
           {busy ? "Continuing…" : "I've accepted - continue"}
         </Button>

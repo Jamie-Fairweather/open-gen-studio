@@ -147,7 +147,10 @@ export function RecipeBlueprintForm({
             size="sm"
             // A pack of an unknown arch is read-only; it can still be deleted.
             disabled={form.busy || form.loadingEdit || form.unknownArch != null}
-            onClick={() => void form.handleSave()}
+            onClick={() => {
+              // handleSave shows its own failure.
+              form.handleSave().catch(() => {})
+            }}
           >
             {form.busy
               ? "Saving…"

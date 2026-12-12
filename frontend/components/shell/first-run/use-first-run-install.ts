@@ -538,7 +538,8 @@ export function useFirstRunInstall({
   useEffect(() => {
     if (!blueprintWatchdogArmed) return
     const id = window.setTimeout(
-      () => void checkBlueprintJobStarted(),
+      // Never rejects: a failed read counts as "not started".
+      () => checkBlueprintJobStarted().catch(() => {}),
       BLUEPRINT_JOB_WATCHDOG_MS
     )
     return () => window.clearTimeout(id)

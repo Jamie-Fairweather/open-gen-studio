@@ -89,9 +89,10 @@ export default function SettingsStudioPage() {
         // The install explains its own failures with a toast (and opens the GPU picker
         // when one is needed); its rethrow is for callers that wait on it.
         onInstallComfy={() => void settings.onInstallComfy().catch(() => {})}
-        onStartComfy={() => void settings.onStartComfy()}
-        onStopComfy={() => void settings.onStopComfy()}
-        onRestartComfy={() => void settings.onRestartComfy()}
+        // Start, stop and restart each show their own failure.
+        onStartComfy={() => settings.onStartComfy().catch(() => {})}
+        onStopComfy={() => settings.onStopComfy().catch(() => {})}
+        onRestartComfy={() => settings.onRestartComfy().catch(() => {})}
         hasHfToken={settings.hasHfToken}
         hfToken={settings.hfToken}
         onHfTokenChange={(value) => {
@@ -100,8 +101,9 @@ export default function SettingsStudioPage() {
         }}
         hfTokenDirty={settings.hfTokenDirty}
         hfTokenSaving={settings.hfTokenSaving}
-        onSaveHfToken={() => void settings.onSaveHfToken()}
-        onClearHfToken={() => void settings.onClearHfToken()}
+        // Saving and clearing a key each show their own failure.
+        onSaveHfToken={() => settings.onSaveHfToken().catch(() => {})}
+        onClearHfToken={() => settings.onClearHfToken().catch(() => {})}
         hasCivitaiToken={settings.hasCivitaiToken}
         civitaiToken={settings.civitaiToken}
         onCivitaiTokenChange={(value) => {
@@ -110,8 +112,10 @@ export default function SettingsStudioPage() {
         }}
         civitaiTokenDirty={settings.civitaiTokenDirty}
         civitaiTokenSaving={settings.civitaiTokenSaving}
-        onSaveCivitaiToken={() => void settings.onSaveCivitaiToken()}
-        onClearCivitaiToken={() => void settings.onClearCivitaiToken()}
+        onSaveCivitaiToken={() => settings.onSaveCivitaiToken().catch(() => {})}
+        onClearCivitaiToken={() =>
+          settings.onClearCivitaiToken().catch(() => {})
+        }
         hfTokenEnvVar={settings.hfTokenEnvVar}
         hfTokenReadError={settings.hfTokenReadError}
         civitaiTokenEnvVar={settings.civitaiTokenEnvVar}

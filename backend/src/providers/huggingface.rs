@@ -29,16 +29,8 @@ const ENV_VARS: [&str; 2] = ["HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"];
 /// Matching the host (not the text) keeps the token away from lookalike URLs such as
 /// `https://evil.example/?src=huggingface.co`.
 pub fn is_url(url: &str) -> bool {
-    let Ok(parsed) = url::Url::parse(url.trim()) else {
-        return false;
-    };
-    if parsed.scheme() != "https" {
-        return false;
-    }
-    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
-    HOSTS
-        .iter()
-        .any(|h| host == *h || host.strip_suffix(h).is_some_and(|p| p.ends_with('.')))
+    url::Url::parse(url.trim())
+        .is_ok_and(|parsed| parsed.scheme() == "https" && super::host_on(&parsed, &HOSTS))
 }
 
 /// The first set token environment variable and its value.

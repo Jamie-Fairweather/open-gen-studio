@@ -1,3 +1,4 @@
+import { isCivitaiUrl } from "@/lib/civitai"
 import type { ArchDef, ModelSlotDef } from "@/lib/creator-arches"
 import {
   SAVED_DEFAULT_RANGES,
@@ -50,12 +51,9 @@ export function slotFilename(
 
 /** Page URLs (CivitAI, …) need a backend resolve for the real filename. */
 export function needsProviderResolve(url: string): boolean {
-  const u = url.trim().toLowerCase()
-  if (!u) return false
-  if (u.includes("civitai.com") || u.includes("civitai.red")) {
-    // Direct API download already has a version id - still resolve for filename.
-    return true
-  }
+  if (!url.trim()) return false
+  // Direct API download already has a version id - still resolve for filename.
+  if (isCivitaiUrl(url)) return true
   const guessed = filenameFromUrl(url)
   return !guessed.includes(".")
 }

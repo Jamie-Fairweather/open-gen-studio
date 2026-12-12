@@ -13,28 +13,21 @@ pub(super) const WHOAMI_URL: &str = "https://civitai.com/api/v1/me";
 
 static STORED_TOKEN: Mutex<Option<String>> = Mutex::new(None);
 
+/// CivitAI's front doors. A URL on one of these (or a subdomain) is a CivitAI link.
+const HOSTS: [&str; 2] = ["civitai.com", "civitai.red"];
+
+/// True for URLs whose parsed host is `civitai.com` / `civitai.red` or a subdomain. A URL
+/// that does not parse is not CivitAI, whatever text it holds.
 pub fn is_url(url: &str) -> bool {
-    let url = url.trim();
-    if let Ok(parsed) = url::Url::parse(url) {
-        let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
-        return host == "civitai.com"
-            || host == "civitai.red"
-            || host.ends_with(".civitai.com")
-            || host.ends_with(".civitai.red");
-    }
-    let lower = url.to_ascii_lowercase();
-    lower.contains("civitai.com") || lower.contains("civitai.red")
+    url::Url::parse(url.trim()).is_ok_and(|parsed| super::host_on(&parsed, &HOSTS))
 }
 
 /// Prefer the same front door (.com / .red) as the source URL for download links.
 fn download_origin(source_url: &str) -> &'static str {
-    if let Ok(parsed) = url::Url::parse(source_url.trim()) {
-        let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
-        if host == "civitai.red" || host.ends_with(".civitai.red") {
-            return "https://civitai.red";
-        }
+    match url::Url::parse(source_url.trim()) {
+        Ok(parsed) if super::host_on(&parsed, &["civitai.red"]) => "https://civitai.red",
+        _ => "https://civitai.com",
     }
-    "https://civitai.com"
 }
 
 /// Keep `token` in memory for this session. True when that changed the stored key.

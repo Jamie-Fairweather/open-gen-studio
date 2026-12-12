@@ -276,6 +276,18 @@ describe("needsProviderResolve", () => {
     ).toBe(false)
     expect(needsProviderResolve("")).toBe(false)
   })
+
+  it("goes by the URL's host, not CivitAI's name elsewhere in it", () => {
+    expect(
+      needsProviderResolve("https://civitai.com.evil.example/m.safetensors")
+    ).toBe(false)
+    expect(
+      needsProviderResolve("https://evil.example/m.safetensors?x=civitai.com")
+    ).toBe(false)
+    expect(
+      needsProviderResolve("https://image.civitai.com/m.safetensors")
+    ).toBe(true)
+  })
 })
 
 describe("draftsForArch", () => {

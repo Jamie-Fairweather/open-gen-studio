@@ -25,6 +25,18 @@ describe("hfRepoFromModelUrl", () => {
     expect(hfRepoFromModelUrl("https://example.com/org/repo")).toBeNull()
     expect(hfRepoFromModelUrl("https://huggingface.co/only-org")).toBeNull()
     expect(hfRepoFromModelUrl("not a url")).toBeNull()
+    // Hugging Face's name in the URL but not as its host.
+    for (const url of [
+      "https://huggingface.co.evil.example/org/repo/resolve/main/x",
+      "https://hf.co.evil.example/org/repo/resolve/main/x",
+      "https://evil.example/org/repo?x=huggingface.co",
+      "https://evil.example/huggingface.co/org/repo",
+      "https://nothuggingface.co/org/repo",
+      "https://nothf.co/org/repo",
+      "huggingface.co/org/repo",
+    ]) {
+      expect(hfRepoFromModelUrl(url), url).toBeNull()
+    }
   })
 
   it("keeps real repo ids with dots, dashes and underscores", () => {

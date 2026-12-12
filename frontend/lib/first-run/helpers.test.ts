@@ -371,13 +371,10 @@ describe("first-run helpers", () => {
       bp({ id: "big-open", name: "A big open one", minimumVramGb: 24 }),
       bp({ id: "small-open", name: "B small open one", minimumVramGb: 8 }),
     ]
-    // Every featured pick needs an account: Z-Image Turbo, ahead of name order.
+    // On 8 GB Ideogram doesn't fit, so the Z-Image Turbo backup is recommended and wins.
     expect(noAccountPick(catalog, 8)?.id).toBe("z-image-turbo")
-    // Z-Image Turbo doesn't fit either: the first other one (by name) that does.
-    const noZ = catalog.map((b) =>
-      b.id === "z-image-turbo" ? { ...b, minimumVramGb: 16 } : b
-    )
-    expect(noAccountPick(noZ, 8)?.id).toBe("small-open")
+    // On 24 GB every featured pick fits, so no backup: the first other one by name.
+    expect(noAccountPick(catalog, 24)?.id).toBe("big-open")
     // A featured pick that needs no account comes before the rest.
     const openKrea = catalog.map((b) =>
       b.id === "krea2-turbo" ? { ...b, requiresHfToken: false } : b
@@ -794,6 +791,20 @@ describe("first-run helpers", () => {
       "krea2-turbo",
     ])
     expect(eightGb.rest.map((b) => b.id)).toEqual(["ideogram4-6"])
+    // With the backup in the catalog, it fills in on 8 GB but not on a bigger card.
+    const withBackup = [
+      ...catalog,
+      bp({ id: "z-image-turbo", name: "Z", minimumVramGb: 8 }),
+    ]
+    expect(
+      partitionRecommended(withBackup, 8).recommended.map((b) => b.id)
+    ).toEqual(["flux3-image-klein", "krea2-turbo", "z-image-turbo"])
+    expect(
+      partitionRecommended(withBackup, 24).recommended.map((b) => b.id)
+    ).toEqual(["ideogram4-6", "flux3-image-klein", "krea2-turbo"])
+    expect(
+      partitionRecommended(withBackup).recommended.map((b) => b.id)
+    ).not.toContain("z-image-turbo")
     // Unknown VRAM can't rule anything out.
     expect(partitionRecommended(catalog).recommended).toHaveLength(3)
     expect(partitionRecommended(catalog, 24).recommended).toHaveLength(3)

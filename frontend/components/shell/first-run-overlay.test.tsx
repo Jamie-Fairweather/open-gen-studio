@@ -914,7 +914,8 @@ describe("FirstRunOverlay", () => {
 
     it("goes back to the picks on cancel, suggesting Z-Image Turbo, which needs no dialogs", async () => {
       const user = userEvent.setup()
-      useFeaturedPicks()
+      // 12 GB detected and Ideogram needs 16 GB, so the Z-Image Turbo backup is recommended.
+      useFeaturedPicks(null, 16)
       store.passInstallGates.mockResolvedValueOnce(false)
       render(<FirstRunOverlay />)
       await waitForEnabled("Continue")

@@ -63,8 +63,12 @@ impl ClientUse {
 /// When the TLS backend can't be set up.
 pub(crate) fn client(purpose: ClientUse) -> Result<Client, String> {
     let (connect, total) = purpose.timeouts();
+    // No `Referer` on redirects: it would carry the previous URL, CivitAI `token=` included,
+    // to the host redirected to. reqwest itself drops `Authorization` on a redirect to
+    // another host.
     let mut builder = crate::http_client::blocking_builder()
         .redirect(purpose.redirects())
+        .referer(false)
         .user_agent(USER_AGENT);
     if let Some(connect) = connect {
         builder = builder.connect_timeout(connect);
@@ -161,10 +165,93 @@ mod tests {
         for url in [
             "http://civitai.com/api/download/models/1",
             "https://civitai.com.evil.example/api/download/models/1",
+            "https://evil.example/api/download/models/1?src=civitai.com",
+            "https://notcivitai.com/api/download/models/1",
+            "https://huggingface.co.evil.example/org/repo/resolve/main/x",
+            "https://evil.example/?src=hf.co",
+            "civitai.com/api/download/models/1",
         ] {
-            let req = apply_auth(client.get(url), url).build().unwrap();
+            let req = apply_auth(client.get("https://example.com/"), url)
+                .build()
+                .unwrap();
             assert_eq!(req.url().query(), None, "{url}");
-            assert!(req.headers().get(reqwest::header::AUTHORIZATION).is_none());
+            assert!(
+                req.headers().get(reqwest::header::AUTHORIZATION).is_none(),
+                "{url}"
+            );
+        }
+    }
+
+    /// Answer one request on `listener` with `reply`, and hand back the request's head.
+    fn serve_once(
+        listener: std::net::TcpListener,
+        reply: String,
+    ) -> std::thread::JoinHandle<String> {
+        use std::io::{BufRead, BufReader, Write};
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut head = String::new();
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+                head.push_str(&line);
+            }
+            reader.get_mut().write_all(reply.as_bytes()).unwrap();
+            head
+        })
+    }
+
+    #[test]
+    fn credentials_never_follow_a_redirect_to_another_host() {
+        use std::net::TcpListener;
+        let secret = "redirect-test-secret";
+        for purpose in [
+            ClientUse::Transfer,
+            ClientUse::Probe,
+            ClientUse::Api,
+            ClientUse::Check,
+        ] {
+            // `first` is the provider; it sends the client on to `other`, another origin.
+            let first = TcpListener::bind("127.0.0.1:0").unwrap();
+            let other = TcpListener::bind("127.0.0.1:0").unwrap();
+            let first_url = format!(
+                "http://127.0.0.1:{}/api/download/models/1?token={secret}",
+                first.local_addr().unwrap().port()
+            );
+            let other_url = format!(
+                "http://localhost:{}/file.safetensors",
+                other.local_addr().unwrap().port()
+            );
+            let first = serve_once(
+                first,
+                format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {other_url}\r\n\
+Content-Length: 0\r\nConnection: close\r\n\r\n"
+                ),
+            );
+            let other = serve_once(
+                other,
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".into(),
+            );
+
+            // The headers `apply_auth` adds for a provider URL (it adds none for http).
+            let res = client(purpose)
+                .unwrap()
+                .get(&first_url)
+                .header(reqwest::header::AUTHORIZATION, format!("Bearer {secret}"))
+                .send()
+                .unwrap();
+            assert!(res.status().is_success(), "{purpose:?}");
+
+            let first = first.join().unwrap().to_ascii_lowercase();
+            let other = other.join().unwrap().to_ascii_lowercase();
+            assert!(first.contains("authorization: bearer"), "{purpose:?}");
+            assert!(!other.contains("authorization"), "{purpose:?}: {other}");
+            assert!(!other.contains("referer"), "{purpose:?}: {other}");
+            assert!(!other.contains(secret), "{purpose:?}: {other}");
         }
     }
 }

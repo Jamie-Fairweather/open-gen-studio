@@ -135,6 +135,22 @@ pub struct ResolvedModelUrl {
     pub requires_auth: bool,
 }
 
+/// True when `url`'s host is one of `domains` or a subdomain of one (`cdn.civitai.com` for
+/// `civitai.com`). Only the parsed host counts, never text elsewhere in the URL, so
+/// `https://civitai.com.evil.example/` and `https://evil.example/?x=civitai.com` are not on
+/// `civitai.com`. `domains` are lowercase; the parser lowercases the host.
+fn host_on(url: &url::Url, domains: &[&str]) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    domains.iter().any(|domain| {
+        host == *domain
+            || host
+                .strip_suffix(domain)
+                .is_some_and(|rest| rest.ends_with('.'))
+    })
+}
+
 /// The provider whose URL this is, or `None` for any other link.
 pub fn detect(url: &str) -> Option<ProviderKind> {
     let url = url.trim();
@@ -561,11 +577,22 @@ mod tests {
             ("https://user:pass@evil.example/huggingface.co", None),
             ("https://civitai.com/api/download/models/1", Some(CivitAi)),
             ("https://civitai.red/api/download/models/1", Some(CivitAi)),
+            ("https://image.civitai.com/x/file.png", Some(CivitAi)),
+            ("HTTPS://CivitAI.COM/api/download/models/1", Some(CivitAi)),
             ("http://civitai.com/api/download/models/1", None),
             (
                 "https://civitai.com.evil.example/api/download/models/1",
                 None,
             ),
+            ("https://civitai.red.evil.example/models/1", None),
+            ("https://evil.example/?civitai.com", None),
+            (
+                "https://evil.example/civitai.com/api/download/models/1",
+                None,
+            ),
+            ("https://notcivitai.com/models/1", None),
+            ("https://civitai.com@evil.example/models/1", None),
+            ("civitai.com/api/download/models/1", None),
             ("https://example.com/model.safetensors", None),
             ("", None),
         ];
@@ -575,6 +602,40 @@ mod tests {
                 *want,
                 "credential_provider({url:?})"
             );
+        }
+    }
+
+    #[test]
+    fn providers_are_told_apart_by_their_parsed_host_only() {
+        use ProviderKind::{CivitAi, HuggingFace};
+        let cases: &[(&str, Option<ProviderKind>)] = &[
+            ("https://civitai.com/models/1", Some(CivitAi)),
+            ("https://civitai.red/models/1", Some(CivitAi)),
+            ("https://www.civitai.com/models/1", Some(CivitAi)),
+            ("https://image.civitai.red/x.png", Some(CivitAi)),
+            ("https://huggingface.co/org/repo", Some(HuggingFace)),
+            ("https://hf.co/org/repo", Some(HuggingFace)),
+            ("https://cdn-lfs.huggingface.co/x", Some(HuggingFace)),
+            // Look-alikes: the name is in the URL but not the host.
+            ("https://civitai.com.evil.example/file", None),
+            ("https://evil.example/?x=civitai.com", None),
+            ("https://evil.example/civitai.red/models/1", None),
+            ("https://notcivitai.com/models/1", None),
+            ("https://civitai.community/models/1", None),
+            ("https://huggingface.co.evil.example/org/repo", None),
+            ("https://evil.example/?x=huggingface.co", None),
+            ("https://nothuggingface.co/org/repo", None),
+            ("https://hf.co.evil.example/org/repo", None),
+            ("https://evil.example/#hf.co", None),
+            ("https://nothf.co/org/repo", None),
+            // Not a URL at all, even with the name in it.
+            ("civitai.com/models/1", None),
+            ("not a url civitai.com", None),
+            ("https://", None),
+            ("", None),
+        ];
+        for (url, want) in cases {
+            assert_eq!(detect(url), *want, "detect({url:?})");
         }
     }
 

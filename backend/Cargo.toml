@@ -57,7 +57,7 @@ tauri = { version = "2.11.3", features = ["protocol-asset"] }
 tauri-plugin-log = "2"
 # "Images ready" / "Install finished" OS notifications while the window is in the background.
 tauri-plugin-notification = "2"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # The same major as Tauri's own reqwest, so the tree has one copy. `rustls-no-provider` keeps

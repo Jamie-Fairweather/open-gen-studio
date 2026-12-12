@@ -462,7 +462,7 @@ export function makePromptToolsModels({
   }
 }
 
-/** A Next app router whose methods are all `vi.fn`s. */
+/** A Next app router whose methods are all `vi.fn`s, with a fixed `bfcacheId`. */
 export function makeRouter() {
   return {
     back: vi.fn(),
@@ -471,5 +471,6 @@ export function makeRouter() {
     push: vi.fn(),
     replace: vi.fn(),
     prefetch: vi.fn(),
+    bfcacheId: "test-route",
   } satisfies AppRouterInstance
 }

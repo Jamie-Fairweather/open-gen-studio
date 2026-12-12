@@ -1,6 +1,7 @@
 //! Zip download helpers (GitHub codeload archives, Manager wheels).
 
 use crate::download::{self, StepError};
+use crate::safe_path;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -44,23 +45,38 @@ pub fn github_commit_zip_url(repo_url: &str, commit: &str) -> Result<String, Str
 /// Extract a zip file into `dest_dir` (created if needed). Stops between entries when the
 /// current job is paused or cancelled.
 ///
+/// The whole zip is refused, before anything is written, when its two copies of the entry
+/// list disagree (each entry's local header against the central directory: the "zip
+/// cloaking" trick, where one reader sees different files from another). An entry is
+/// refused when its name could land outside `dest_dir` (the same check as the ComfyUI 7z,
+/// [`safe_path::safe_relative_path`]) or when it is a symlink. The pinned GitHub zips have
+/// none of these.
+///
 /// # Errors
 /// [`StepError::Paused`] / [`StepError::Cancelled`] when the job is stopped, otherwise a
-/// failed read or write.
+/// failed read or write, or a zip refused for one of the reasons above.
 pub fn extract_zip(zip_path: &Path, dest_dir: &Path) -> Result<(), StepError> {
     let control = download::current_control();
     fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
     let file = File::open(zip_path).map_err(|e| format!("open zip {}: {e}", zip_path.display()))?;
     let mut archive =
         ZipArchive::new(file).map_err(|e| format!("read zip {}: {e}", zip_path.display()))?;
+    // `by_index` reads names and sizes from the central directory only; zip checks them
+    // against each local header only when asked.
+    archive
+        .validate_header_consistency()
+        .map_err(|e| format!("zip {}: {e}", zip_path.display()))?;
     for i in 0..archive.len() {
         control.check()?;
         let mut entry = archive
             .by_index(i)
             .map_err(|e| format!("zip entry {i}: {e}"))?;
-        let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
-            continue;
-        };
+        let name = entry.name().map_err(|e| format!("zip entry {i}: {e}"))?;
+        let rel = safe_path::safe_relative_path(name.trim_end_matches(['/', '\\']))
+            .map_err(|_| format!("zip entry would land outside the install folder: {name:?}"))?;
+        if entry.is_symlink() {
+            return Err(format!("zip entry is a symlink: {name:?}").into());
+        }
         let out = dest_dir.join(&rel);
         if entry.is_dir() {
             fs::create_dir_all(&out).map_err(|e| e.to_string())?;
@@ -153,10 +169,115 @@ mod tests {
         zip.finish().unwrap();
     }
 
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ogs-zip-{tag}-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Byte offset of the first central directory header (`PK\x01\x02`).
+    fn central_header(bytes: &[u8]) -> usize {
+        bytes.windows(4).position(|w| w == b"PK\x01\x02").unwrap()
+    }
+
+    #[test]
+    fn extracts_deflated_entries() {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+        let dir = temp_dir("deflate");
+        let zip_path = dir.join("node.zip");
+        let body = "print('hello')\n".repeat(200);
+        let mut zip = zip::ZipWriter::new(File::create(&zip_path).unwrap());
+        let opts =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        zip.add_directory("node/", opts).unwrap();
+        zip.start_file("node/a.py", opts).unwrap();
+        zip.write_all(body.as_bytes()).unwrap();
+        zip.finish().unwrap();
+        assert!(
+            fs::metadata(&zip_path).unwrap().len() < body.len() as u64,
+            "the entry really is compressed"
+        );
+
+        let out = dir.join("out");
+        extract_zip(&zip_path, &out).unwrap();
+        assert_eq!(
+            fs::read_to_string(out.join("node").join("a.py")).unwrap(),
+            body
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refuses_a_zip_whose_local_and_central_names_differ() {
+        let dir = temp_dir("cloak");
+        let zip_path = dir.join("node.zip");
+        write_zip(&zip_path, &[("node/a.py", b"a"), ("node/b.py", b"b")]);
+        // The central directory lists `node/c.py`; the local header still says `node/a.py`.
+        let mut bytes = fs::read(&zip_path).unwrap();
+        let name = central_header(&bytes) + 46;
+        assert_eq!(&bytes[name..name + 9], b"node/a.py");
+        bytes[name..name + 9].copy_from_slice(b"node/c.py");
+        fs::write(&zip_path, bytes).unwrap();
+
+        let out = dir.join("out");
+        let err = extract_zip(&zip_path, &out).unwrap_err();
+        assert!(
+            err.to_string().contains("header inconsistency"),
+            "unexpected error: {err}"
+        );
+        assert!(!out.join("node").exists(), "nothing unpacked");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refuses_an_entry_that_would_land_outside_the_folder() {
+        let dir = temp_dir("traversal");
+        let zip_path = dir.join("node.zip");
+        write_zip(&zip_path, &[("aa/evil.py", b"evil")]);
+        // Rename the entry in both headers, so the zip is consistent but escapes `out`.
+        let mut bytes = fs::read(&zip_path).unwrap();
+        let mut renamed = 0;
+        while let Some(at) = bytes.windows(10).position(|w| w == b"aa/evil.py") {
+            bytes[at..at + 10].copy_from_slice(b"../evil.py");
+            renamed += 1;
+        }
+        assert_eq!(renamed, 2, "local header and central directory");
+        fs::write(&zip_path, bytes).unwrap();
+
+        let out = dir.join("out");
+        let err = extract_zip(&zip_path, &out).unwrap_err();
+        assert!(
+            err.to_string().contains("outside the install folder"),
+            "unexpected error: {err}"
+        );
+        assert!(!dir.join("evil.py").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refuses_a_symlink_entry() {
+        use zip::write::SimpleFileOptions;
+        let dir = temp_dir("symlink");
+        let zip_path = dir.join("node.zip");
+        let mut zip = zip::ZipWriter::new(File::create(&zip_path).unwrap());
+        zip.add_symlink("node/link", "../../outside", SimpleFileOptions::default())
+            .unwrap();
+        zip.finish().unwrap();
+
+        let out = dir.join("out");
+        let err = extract_zip(&zip_path, &out).unwrap_err();
+        assert!(
+            err.to_string().contains("symlink"),
+            "unexpected error: {err}"
+        );
+        assert!(!out.join("node").join("link").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn extract_stops_when_the_job_is_paused_or_cancelled() {
-        let dir = std::env::temp_dir().join(format!("ogs-zip-stop-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = temp_dir("stop");
         let zip_path = dir.join("node.zip");
         write_zip(&zip_path, &[("node/a.py", b"a"), ("node/b.py", b"b")]);
 

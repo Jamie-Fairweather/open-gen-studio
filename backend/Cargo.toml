@@ -96,7 +96,10 @@ specta = { version = "=2.0.0-rc.25", features = ["derive", "function", "serde_js
 specta-serde = "=0.0.12"
 specta-typescript = "=0.0.12"
 tauri-specta = { version = "=2.0.0-rc.25", features = ["derive", "typescript"] }
-zip = { version = "2", default-features = false, features = ["deflate"] }
+# Unpacks pinned custom-node zips (`archive_zip.rs`). Keep `deflate-flate2`: zip 9's plain
+# `deflate` feature turns on flate2's zlib-rs backend, which would switch every flate2 user
+# (PNG encoding included) off miniz_oxide.
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
 # Gallery deletes go to the OS Recycle Bin / Trash instead of `fs::remove_file`.
 trash = "5"
 # CRC of the `parameters` text chunk added to exported PNGs (`gallery_export/png_text.rs`).

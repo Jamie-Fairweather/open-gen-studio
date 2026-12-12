@@ -11,7 +11,7 @@ import {
   gatedReposFromAcceptance,
   gatedReposFromUrls,
 } from "./gated-repos"
-import { isCivitaiUrl, planCatalogInstall, tokenStatusFrom } from "./plan"
+import { planCatalogInstall, tokenStatusFrom } from "./plan"
 import {
   addPendingUpscaleId,
   blueprintIdOf,
@@ -230,6 +230,21 @@ describe("planCatalogInstall", () => {
         loraUrl: "https://hf.co/y",
       })
     ).toEqual({ action: "proceed" })
+
+    // CivitAI's name somewhere in the URL is not a CivitAI host.
+    for (const loraUrl of [
+      "https://civitai.com.evil.example/x",
+      "https://evil.example/?x=civitai.com",
+    ]) {
+      expect(
+        await planCatalogInstall({
+          row: { kind: "lora", id: "l1", arch: "flux" },
+          tokens,
+          loraUrl,
+        }),
+        loraUrl
+      ).toEqual({ action: "proceed" })
+    }
   })
 
   it("gates a ControlNet or style model with a license to accept like a gated Blueprint", async () => {
@@ -650,6 +665,5 @@ describe("snapshot + uninstall helpers", () => {
     expect(
       uninstallToastDescription({ removed: 3, kept: 0, skipped: 0, failed: [] })
     ).toBe("Removed 3 file(s)")
-    expect(isCivitaiUrl("https://Civitai.com/x")).toBe(true)
   })
 })

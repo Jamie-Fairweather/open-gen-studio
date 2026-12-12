@@ -19,7 +19,7 @@ export {
   gatedReposFromAcceptance,
   gatedReposFromUrls,
 } from "./gated-repos"
-export { isCivitaiUrl, planCatalogInstall, tokenStatusFrom } from "./plan"
+export { planCatalogInstall, tokenStatusFrom } from "./plan"
 export { startCatalogInstall, type CatalogInstallResult } from "./start"
 export { notifyUninstallSummary, uninstallToastDescription } from "./uninstall"
 export { CLOSED_INSTALL_GATE, catalogGatePatch } from "./apply-gate"

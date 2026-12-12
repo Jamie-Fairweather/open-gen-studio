@@ -16,7 +16,7 @@ export const APP_LEGAL_PRIVACY_URL = `${APP_LEGAL.siteOrigin}${APP_LEGAL.privacy
 export const APP_LEGAL_TERMS_URL = `${APP_LEGAL.siteOrigin}${APP_LEGAL.termsPath}`
 
 /** Shown when Tauri `getVersion` is unavailable (e.g. browser-only tests). */
-export const APP_VERSION_FALLBACK = "0.5.1"
+export const APP_VERSION_FALLBACK = "0.6.0-rc.1"
 
 /** A notice a model's license asks the app to show, word for word (Settings → About). */
 export type ModelLicenseNotice = {
